@@ -9,6 +9,8 @@ it current.
 
 It is one-way. Nothing on your computer is ever sent back to your profile.
 
+![GNOME Settings showing a name and picture synced from a test profile](docs/gnome-settings-users.png)
+
 ## How it works
 
 - It writes through **AccountsService** (`org.freedesktop.Accounts` on D-Bus),
