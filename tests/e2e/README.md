@@ -62,3 +62,21 @@ Then use `seed_profile.py` with `--avatar`, `--name`, `--new-handle` and
 `--no-avatar` to change the profile, and check that each sync does the right
 thing. A blackhole route to the gateway (`ip route add blackhole 172.30.249.2`)
 simulates being offline.
+
+## Edge cases
+
+`edge_cases.sh` drives the failure modes against the real daemon and PDS:
+names AccountsService refuses, a deactivated account, a deleted icon, a
+polkit rule refusing changes, a masked accounts-daemon, being offline, two
+syncs at once, a corrupt or read-only state directory, `~/.face` being a
+directory, and an avatar removed and restored. Each step undoes itself, and a
+trap restores everything if it stops early. Run it as root in the VM:
+
+```sh
+ATSYNC_TEST_PASSWORD=$(cat /root/atsync-pass) \
+  tests/e2e/edge_cases.sh testuser atsync.pds1.atmosbox.test
+```
+
+Network-level faults (truncated bodies, drip-fed responses, 429 and 5xx
+statuses, oversized or garbage responses, HTTPS-to-HTTP redirects) are
+simulated with a local misbehaving HTTP server in `tests/test_atproto.py`.

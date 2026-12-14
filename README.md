@@ -40,11 +40,29 @@ Behaviour:
 - **Empty display name:** your real name is left as it is.
 - **Avatar removed:** the picture is cleared, but only if it is still the one
   this tool set. A picture you chose yourself is left alone.
-- **Offline:** nothing changes, and it exits with status 75. The systemd unit
-  treats that as success and tries again on the next run.
-- Avatars over AccountsService's 1 MiB limit are scaled to fit 512×512,
-  keeping their shape (needs GdkPixbuf). Bluesky itself caps avatars at 1 MB,
-  so this is only a safeguard.
+- **Names the system cannot store:** Linux account names cannot contain
+  commas, colons or control characters. Those become spaces, line breaks are
+  flattened, and bidirectional override characters (which can disguise a
+  name) are removed. "Smith, John" becomes "Smith John". Emoji are kept.
+- **Name and picture are independent.** If one cannot be applied (for example
+  a system policy refuses it), the other still is, and the failed one is
+  retried on the next run.
+- **Nothing is cleared on doubt.** Errors, a deactivated, suspended or
+  taken-down account, or an account moving between servers leave everything
+  as it is. The picture is only cleared when the profile is known to have no
+  avatar.
+- **Damaged downloads are refused.** The avatar is checked against its content
+  hash (CID) and fully decoded before use. WebP, GIF and other formats are
+  converted to PNG; anything over AccountsService's 1 MiB limit is scaled to
+  fit 512×512, keeping its shape. Without GdkPixbuf, only JPEG and PNG are
+  accepted.
+- **No AccountsService** (a bare window manager, say): only `~/.face` is
+  written, with a warning.
+- **One at a time.** A sync that starts while another is running backs off.
+- **Offline or server trouble:** nothing changes and it exits with status 75.
+  The systemd unit treats that as success and tries again on the next run.
+  Server errors, timeouts, interrupted downloads and slow responses (over 60
+  seconds) all count as this.
 
 ## Requirements
 
@@ -92,8 +110,17 @@ Global options, which `set` also saves to the config:
   `https://public.api.bsky.app`; pass `""` to disable it)
 - `--ca-file FILE`: extra CA certificate, for test networks with a private CA
 
-Exit codes: 0 success, 69 profile or AccountsService error, 75 offline,
-78 not configured.
+Exit codes:
+
+| Code | Meaning |
+| ---- | ------- |
+| 0 | Done, or nothing to do |
+| 69 | Needs attention: the profile cannot be used (unknown handle, deleted DID, untrusted certificate, broken image) or AccountsService refused a change |
+| 73 | A local file could not be written (read-only or full disk) |
+| 75 | Temporary: offline, server trouble, account deactivated or migrating, or another sync running. Nothing changed |
+| 78 | No account linked yet |
+
+When several things go wrong at once, the most serious code wins.
 
 ## Privacy
 
