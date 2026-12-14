@@ -1,0 +1,28 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  system-python:
+    # The distribution's Python with PyGObject and GdkPixbuf, as users run it.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get update && sudo apt-get install -y python3-gi gir1.2-gdkpixbuf-2.0
+      - run: make check PYTHON=/usr/bin/python3
+
+  oldest-python:
+    # Oldest supported Python, without PyGObject: the image tests are skipped.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.10"
+      - run: make check

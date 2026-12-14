@@ -1,0 +1,49 @@
+name: Bug Report
+description: Report a bug or unexpected behaviour
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: What happened? What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or error output
+      description: Output of `atproto-user-sync sync`, or `journalctl --user -u atproto-user-sync.service`. Please leave out anything you would rather not share.
+  - type: input
+    id: version
+    attributes:
+      label: Version / commit
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Distribution and desktop
+      description: For example "Fedora 44, KDE Plasma 6.8" or "Ubuntu 24.04, GNOME 46".
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Profile lookup (AT Protocol)
+        - Account name or picture (AccountsService, ~/.face)
+        - Login screen or desktop display
+        - Install, uninstall or systemd timer
+        - Build / CI
+        - Other
+    validations:
+      required: true
