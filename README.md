@@ -1,0 +1,126 @@
+# atproto-user-sync
+
+Keep your Linux account's name and picture in step with your Bluesky (AT Protocol) profile.
+
+Point it at a handle or DID once. From then on your display name becomes the
+account's real name, and your avatar becomes the account picture shown on the
+login screen, lock screen and in system settings. A systemd user timer keeps
+it current.
+
+It is one-way. Nothing on your computer is ever sent back to your profile.
+
+## How it works
+
+- It writes through **AccountsService** (`org.freedesktop.Accounts` on D-Bus),
+  the shared user database that GNOME, KDE Plasma, Cinnamon, MATE, Budgie, GDM,
+  SDDM and LightDM all read. One write reaches every desktop, so there is no
+  desktop-specific extension.
+- It also writes `~/.face`, with `~/.face.icon` linked to it, for software that
+  reads those files directly. If you already had a `~/.face`, it is kept once as
+  `~/.face.before-atproto-user-sync`.
+- It reads the public `app.bsky.actor.profile` record directly from your PDS,
+  after resolving your DID through the PLC directory (or `did:web`). It does not
+  depend on the Bluesky AppView, so it also works with self-hosted PDSes and
+  test networks.
+
+Behaviour:
+
+- **The DID is your identity; the handle is only a label.** If you change your
+  handle, the sync carries on and simply records the new one.
+- **The profile wins.** If the name or picture is changed locally, the next sync
+  puts the profile's back. To stop syncing, disable the timer or run `unlink`.
+- **No change, no write.** The avatar is tracked by its blob CID and only
+  downloaded when it changes.
+- **Empty display name:** your real name is left as it is.
+- **Avatar removed:** the picture is cleared, but only if it is still the one
+  this tool set. A picture you chose yourself is left alone.
+- **Offline:** nothing changes, and it exits with status 75. The systemd unit
+  treats that as success and tries again on the next run.
+- Avatars over AccountsService's 1 MiB limit are scaled to 512×512 (needs
+  GdkPixbuf).
+
+## Requirements
+
+- Linux with AccountsService (installed with every major desktop)
+- Python 3.10 or newer and PyGObject from your distribution:
+  - Debian/Ubuntu: `sudo apt install python3-gi accountsservice`
+  - Fedora: `sudo dnf install python3-gobject accountsservice`
+  - Arch: `sudo pacman -S python-gobject accountsservice`
+- systemd, for the timer (optional)
+
+No pip packages, and no root access.
+
+## Install
+
+```sh
+git clone https://github.com/ewanc26/atproto-user-sync
+cd atproto-user-sync
+make install          # into ~/.local; needs ~/.local/bin on your PATH
+atproto-user-sync set alice.bsky.social
+atproto-user-sync sync
+make enable           # sync at login and every 6 hours
+```
+
+To uninstall: `make uninstall` removes the program and timer. Your config, sync
+state and current name and picture stay as they are. Delete
+`~/.config/atproto-user-sync` and `~/.local/state/atproto-user-sync` to remove
+the rest.
+
+For a system-wide install: `sudo make install PREFIX=/usr/local UNITDIR=/usr/lib/systemd/user`.
+Each user then runs `systemctl --user enable --now atproto-user-sync.timer` themselves.
+
+## Usage
+
+```
+atproto-user-sync set <handle-or-did>   link this account to a profile
+atproto-user-sync sync [-n] [-f]        apply now (-n: dry run, -f: rewrite anyway)
+atproto-user-sync status                show the linked DID and last sync
+atproto-user-sync unlink                stop syncing; leaves name and picture in place
+```
+
+Global options, which `set` also saves to the config:
+
+- `--plc-url URL`: PLC directory (default `https://plc.directory`)
+- `--resolver-url URL`: fallback handle resolver for DNS-only handles (default
+  `https://public.api.bsky.app`)
+- `--ca-file FILE`: extra CA certificate, for test networks with a private CA
+
+Exit codes: 0 success, 69 profile or AccountsService error, 75 offline,
+78 not configured.
+
+## Privacy
+
+- Only **public** data is read: your DID document and public profile record.
+  No login, no app password, no tokens.
+- Requests go to the PLC directory, your PDS and, only for handles that cannot
+  be resolved over HTTPS, the configured resolver.
+- Nothing is uploaded. Local changes are never sent back to your profile.
+- Your DID, handle, display name, avatar CID and a hash of the picture are
+  stored in `~/.local/state/atproto-user-sync/state.json`. The account picture
+  set through AccountsService is readable by other local users, as account
+  pictures always are.
+
+## Why Python
+
+AccountsService is a D-Bus API, and Python with PyGObject (Gio) is how most of
+the Linux desktop already talks to it. It is preinstalled or one package away
+on every major distribution, and the whole tool needs only the standard
+library on top. A C build would add a compiler, libsoup or libcurl, and a JSON
+library for the same few HTTP requests and two D-Bus calls. If this ever grows
+authenticated features, that protocol code belongs in a shared library such as
+Wolfram rather than here.
+
+## Development
+
+```sh
+make check            # unit tests (no network, no D-Bus)
+```
+
+`tests/e2e/` holds the end-to-end setup used against
+[Atmosphere in a Box](https://tangled.org/kandake.africa/atmosphereinabox), a private
+local AT Protocol network: `seed_profile.py` creates a throwaway sandbox account
+and edits its profile. See `tests/e2e/README.md`.
+
+## Licence
+
+AGPL-3.0-only. See [LICENSE](LICENSE).
