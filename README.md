@@ -1,3 +1,9 @@
+<p align="center">
+  <a href="https://github.com/ewanc26/atproto-user-sync/actions/workflows/ci.yml"><img src="https://github.com/ewanc26/atproto-user-sync/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/ewanc26/atproto-user-sync?label=licence" alt="Licence"></a>
+  <a href="https://github.com/sponsors/ewanc26"><img src="https://img.shields.io/github/sponsors/ewanc26?logo=githubsponsors&logoColor=white&label=sponsors" alt="Sponsor"></a>
+</p>
+
 # atproto-user-sync
 
 Keep your Linux account's name and picture in step with your Bluesky (AT Protocol) profile.
@@ -178,6 +184,22 @@ make check            # unit tests (no network, no D-Bus)
 local AT Protocol network: `seed_profile.py` creates a throwaway sandbox account
 and edits its profile. See `tests/e2e/README.md`.
 
+## Support
+
+If you find this project useful, consider supporting its development:
+
+[![Ko-fi](https://img.shields.io/badge/Ko--fi-F16061?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/ewancroft)
+[![GitHub Sponsors](https://img.shields.io/badge/GitHub%20Sponsors-30363D?style=for-the-badge&logo=github&logoColor=white)](https://github.com/sponsors/ewanc26)
+[![Liberapay](https://img.shields.io/badge/Liberapay-A60000?style=for-the-badge&logo=liberapay&logoColor=white)](https://liberapay.com/ewanc26/)
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow and the checks required before opening a pull request.
+
 ## Licence
 
-AGPL-3.0. See [LICENSE](LICENSE).
+AGPL-3.0
+
+Copyright (C) 2026 Ewan Croft (ewanc26).
+
+Bluesky and AT Protocol are trademarks of Bluesky Social PBC; see [TRADEMARKS.md](TRADEMARKS.md).
