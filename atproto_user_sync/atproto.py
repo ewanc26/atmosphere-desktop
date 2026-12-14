@@ -63,7 +63,9 @@ class Client:
     ):
         self.plc_url = plc_url.rstrip("/")
         self.resolver_url = resolver_url.rstrip("/") if resolver_url else None
-        self._ctx = ssl.create_default_context(cafile=ca_file)
+        self._ctx = ssl.create_default_context()
+        if ca_file:
+            self._ctx.load_verify_locations(cafile=ca_file)  # in addition to system CAs
 
     # -- transport ---------------------------------------------------------
 
@@ -75,7 +77,12 @@ class Client:
                 ctype = resp.headers.get("Content-Type", "")
         except urllib.error.HTTPError as e:
             raise ProfileError(f"{url}: HTTP {e.code}") from e
-        except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+        except urllib.error.URLError as e:
+            if isinstance(e.reason, ssl.SSLCertVerificationError):
+                # Not "offline": a real problem that should not be retried silently.
+                raise ProfileError(f"{url}: TLS certificate not trusted: {e.reason.verify_message}") from e
+            raise NetworkError(f"{url}: {e.reason}") from e
+        except (TimeoutError, ConnectionError) as e:
             raise NetworkError(f"{url}: {getattr(e, 'reason', e)}") from e
         if len(body) > limit:
             raise ProfileError(f"{url}: response larger than {limit} bytes")
