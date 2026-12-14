@@ -1,3 +1,14 @@
+# Python
 __pycache__/
 *.pyc
+
+# Build output
 /build/
+
+# IDE configurations
+.idea/
+.vscode/
+
+# Local agent/worktree state
+.claude/settings.local.json
+.claude/worktrees/
