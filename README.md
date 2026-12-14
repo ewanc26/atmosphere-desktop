@@ -8,26 +8,32 @@
 
 Keep your Linux account's name and picture in step with your Bluesky (AT Protocol) profile.
 
-Point it at a handle or DID once. From then on your display name becomes the
+Point it at your DID once. From then on your display name becomes the
 account's real name, and your avatar becomes the account picture shown on the
 login screen, lock screen and in system settings. A systemd user timer keeps
 it current.
 
 It is one-way. Nothing on your computer is ever sent back to your profile.
 
-![GNOME Settings showing a name and picture synced from a test profile](docs/gnome-settings-users.png)
+<p align="center">
+  <img src="docs/gnome-lock-screen.png" alt="The GNOME lock screen showing the name and picture from an AT Protocol profile" width="100%">
+</p>
 
-![KDE Plasma's Users page showing the same synced name and picture](docs/kde-users.png)
+<p align="center">
+  <img src="docs/gdm-login.png" alt="The GDM login screen listing the account with its synced name and picture" width="32%">
+  <img src="docs/gnome-settings-users.png" alt="GNOME Settings' Users page showing the synced name and picture" width="32%">
+  <img src="docs/kde-users.png" alt="KDE Plasma's Users page showing the same synced name and picture" width="32%">
+</p>
 
-![The LightDM login screen showing the synced name and picture](docs/lightdm-greeter.png)
+<p align="center">
+  <sub>GNOME lock screen; GDM login screen, GNOME Settings and KDE Plasma.
+  Real screenshots from Ubuntu 24.04 and Fedora 44 after one sync, using a
+  test profile on a private AT Protocol network.</sub>
+</p>
 
-![GDM's login screen showing a synced name and picture](docs/gdm-login.png)
-
-![GNOME's lock screen after a sync made while locked](docs/gnome-lock-screen.png)
-
-Tested on an Ubuntu 24.04 desktop (GDM login screen, GNOME lock screen and
-GNOME Settings 46), with the LightDM 1.30 login screen, and on Fedora 44
-(KDE Plasma 6.8).
+Tested on an Ubuntu 24.04 desktop (GDM, the GNOME lock screen and GNOME
+Settings 46), with the LightDM 1.30 login screen, and on Fedora 44 (KDE
+Plasma 6.8).
 
 ## How it works
 
