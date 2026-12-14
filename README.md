@@ -84,7 +84,7 @@ Global options, which `set` also saves to the config:
 
 - `--plc-url URL`: PLC directory (default `https://plc.directory`)
 - `--resolver-url URL`: fallback handle resolver for DNS-only handles (default
-  `https://public.api.bsky.app`)
+  `https://public.api.bsky.app`; pass `""` to disable it)
 - `--ca-file FILE`: extra CA certificate, for test networks with a private CA
 
 Exit codes: 0 success, 69 profile or AccountsService error, 75 offline,
@@ -125,4 +125,4 @@ and edits its profile. See `tests/e2e/README.md`.
 
 ## Licence
 
-AGPL-3.0-only. See [LICENSE](LICENSE).
+AGPL-3.0. See [LICENSE](LICENSE).

@@ -93,5 +93,24 @@ class ResolutionTests(unittest.TestCase):
         self.assertEqual((prof.display_name, prof.avatar_cid), ("Alice", "bafkreiabcdefgh"))
 
 
+class OptionTests(unittest.TestCase):
+    def test_empty_resolver_disables_fallback(self):
+        import argparse
+
+        from atproto_user_sync.cli import make_client
+
+        args = argparse.Namespace(plc_url=None, resolver_url="", ca_file=None)
+        self.assertIsNone(make_client(args, {}).resolver_url)
+        args.resolver_url = None
+        self.assertIsNone(make_client(args, {"resolver_url": ""}).resolver_url)
+        self.assertEqual(make_client(args, {}).resolver_url, "https://public.api.bsky.app")
+
+    def test_no_resolver_means_well_known_only(self):
+        c = FakeHTTPClient({}, resolver_url=None)
+        with self.assertRaises(ProfileError):
+            c.resolve_handle("alice.test")
+        self.assertEqual(len(c.seen), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

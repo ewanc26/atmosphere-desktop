@@ -31,10 +31,18 @@ def load_config() -> dict:
         raise SystemExit(f"atproto-user-sync: {config_path()} is not valid JSON: {e}")
 
 
+def pick(args, cfg: dict, key: str, default):
+    """Command line beats config beats default. An explicit "" counts as set."""
+    if getattr(args, key) is not None:
+        return getattr(args, key)
+    return cfg[key] if cfg.get(key) is not None else default
+
+
 def make_client(args, cfg: dict) -> Client:
     return Client(
-        plc_url=args.plc_url or cfg.get("plc_url") or DEFAULT_PLC_URL,
-        resolver_url=args.resolver_url or cfg.get("resolver_url") or DEFAULT_RESOLVER_URL,
+        plc_url=pick(args, cfg, "plc_url", DEFAULT_PLC_URL) or DEFAULT_PLC_URL,
+        # "" disables the fallback resolver: only HTTPS well-known is used.
+        resolver_url=pick(args, cfg, "resolver_url", DEFAULT_RESOLVER_URL) or None,
         ca_file=args.ca_file or cfg.get("ca_file") or None,
     )
 
@@ -44,7 +52,7 @@ def cmd_set(args, cfg: dict) -> int:
     ident = client.resolve(args.actor)
     cfg["did"] = ident.did
     for key in ("plc_url", "resolver_url", "ca_file"):
-        if getattr(args, key):
+        if getattr(args, key) is not None:
             cfg[key] = getattr(args, key)
     atomic_write(config_path(), (json.dumps(cfg, indent=2, sort_keys=True) + "\n").encode(), 0o644)
     print(f"Linked to {ident.did} (@{ident.handle}). Run 'atproto-user-sync sync' to apply.")
@@ -90,7 +98,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     p.add_argument("--plc-url", help=f"PLC directory (default {DEFAULT_PLC_URL})")
-    p.add_argument("--resolver-url", help=f"fallback handle resolver (default {DEFAULT_RESOLVER_URL})")
+    p.add_argument("--resolver-url", help=f"fallback handle resolver for DNS-only handles (default {DEFAULT_RESOLVER_URL}; \"\" to disable)")
     p.add_argument("--ca-file", help="extra CA bundle to trust, e.g. for a test network")
     sub = p.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("set", help="link a handle or DID to this account")
