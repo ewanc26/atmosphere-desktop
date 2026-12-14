@@ -38,8 +38,9 @@ Behaviour:
   this tool set. A picture you chose yourself is left alone.
 - **Offline:** nothing changes, and it exits with status 75. The systemd unit
   treats that as success and tries again on the next run.
-- Avatars over AccountsService's 1 MiB limit are scaled to 512×512 (needs
-  GdkPixbuf).
+- Avatars over AccountsService's 1 MiB limit are scaled to fit 512×512,
+  keeping their shape (needs GdkPixbuf). Bluesky itself caps avatars at 1 MB,
+  so this is only a safeguard.
 
 ## Requirements
 

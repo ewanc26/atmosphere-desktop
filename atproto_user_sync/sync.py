@@ -114,7 +114,12 @@ def shrink(data: bytes) -> bytes:
         loader = GdkPixbuf.PixbufLoader()
         loader.write(data)
         loader.close()
-        pix = loader.get_pixbuf().scale_simple(512, 512, GdkPixbuf.InterpType.BILINEAR)
+        pix = loader.get_pixbuf()
+        scale = 512 / max(pix.get_width(), pix.get_height())
+        if scale < 1:  # keep the aspect ratio; avatars are not guaranteed square
+            pix = pix.scale_simple(max(1, round(pix.get_width() * scale)),
+                                   max(1, round(pix.get_height() * scale)),
+                                   GdkPixbuf.InterpType.BILINEAR)
         ok, out = pix.save_to_bufferv("png", [], [])
     except GLib.Error as e:
         raise SyncError(f"could not shrink avatar: {e.message}") from e
