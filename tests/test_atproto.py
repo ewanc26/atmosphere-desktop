@@ -112,5 +112,28 @@ class OptionTests(unittest.TestCase):
         self.assertEqual(len(c.seen), 1)
 
 
+class ErrorClassTests(unittest.TestCase):
+    def classify(self, reason):
+        import urllib.error
+        from unittest import mock
+
+        with mock.patch("urllib.request.urlopen", side_effect=urllib.error.URLError(reason)):
+            try:
+                Client().get_text("https://example.test/")
+            except ProfileError as e:
+                return type(e)
+
+    def test_unknown_host_is_not_offline(self):
+        import socket
+
+        self.assertIs(self.classify(socket.gaierror(socket.EAI_NONAME, "x")), ProfileError)
+
+    def test_dns_temporary_failure_is_offline(self):
+        import socket
+
+        self.assertIs(self.classify(socket.gaierror(socket.EAI_AGAIN, "x")), NetworkError)
+        self.assertIs(self.classify(ConnectionRefusedError()), NetworkError)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+import socket
 import ssl
 import urllib.error
 import urllib.parse
@@ -81,6 +82,9 @@ class Client:
             if isinstance(e.reason, ssl.SSLCertVerificationError):
                 # Not "offline": a real problem that should not be retried silently.
                 raise ProfileError(f"{url}: TLS certificate not trusted: {e.reason.verify_message}") from e
+            if isinstance(e.reason, socket.gaierror) and e.reason.errno == socket.EAI_NONAME:
+                # The name definitely does not exist. Being offline gives EAI_AGAIN instead.
+                raise ProfileError(f"{url}: host not found") from e
             raise NetworkError(f"{url}: {e.reason}") from e
         except (TimeoutError, ConnectionError) as e:
             raise NetworkError(f"{url}: {getattr(e, 'reason', e)}") from e
