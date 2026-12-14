@@ -1,6 +1,20 @@
+import base64
+import hashlib
+import http.client
+import json
+import socket
+import ssl
+import threading
+import time
 import unittest
+import urllib.error
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest import mock
 
-from atproto_user_sync.atproto import Client, NetworkError, ProfileError, _blob_ref, _doc_pds
+from atproto_user_sync import atproto
+from atproto_user_sync.atproto import (AccountInactive, Client, NetworkError, ProfileError, TemporaryError,
+                                       XrpcError, _blob_ref, _doc_pds, cid_matches)
 
 DID = "did:plc:aaaaaaaaaaaaaaaaaaaaaaaa"
 DOC = {
@@ -12,88 +26,188 @@ DOC = {
 }
 
 
+def raw_cid(data: bytes) -> str:
+    digest = b"\x01\x55\x12\x20" + hashlib.sha256(data).digest()
+    return "b" + base64.b32encode(digest).decode().lower().rstrip("=")
+
+
+def xrpc_err(status, error):
+    return XrpcError(f"HTTP {status} {error}", status, error)
+
+
 class FakeHTTPClient(Client):
+    """Routes URL prefixes (longest first) to bytes, or to an exception to raise."""
+
     def __init__(self, routes, **kw):
         super().__init__(**kw)
-        self.routes = routes
-        self.seen = []
+        self.routes, self.seen = routes, []
 
     def _get(self, url, limit):
         self.seen.append(url)
-        for prefix, value in self.routes.items():
+        for prefix in sorted(self.routes, key=len, reverse=True):
             if url.startswith(prefix):
+                value = self.routes[prefix]
                 if isinstance(value, Exception):
                     raise value
                 return value, ""
-        raise ProfileError(f"{url}: HTTP 404")
+        raise xrpc_err(404, None)
 
 
-class ParsingTests(unittest.TestCase):
+def client(extra=None, **kw):
+    routes = {
+        "https://alice.test/.well-known/atproto-did": DID.encode(),
+        f"https://plc.directory/{DID}": json.dumps(DOC).encode(),
+    }
+    routes.update(extra or {})
+    return FakeHTTPClient(routes, **kw)
+
+
+class Parsing(unittest.TestCase):
     def test_blob_ref(self):
         blob = {"$type": "blob", "ref": {"$link": "bafkreiabcdefgh"}, "mimeType": "image/jpeg"}
         self.assertEqual(_blob_ref(blob), ("bafkreiabcdefgh", "image/jpeg"))
         self.assertEqual(_blob_ref({"cid": "bafkreiabcdefgh", "mimeType": "image/png"}),
                          ("bafkreiabcdefgh", "image/png"))
-        self.assertEqual(_blob_ref({"ref": {"$link": "../../etc"}}), (None, None))
-        self.assertEqual(_blob_ref(None), (None, None))
+        for bad in ({"ref": {"$link": "../../etc"}}, {"ref": "bafkreiabcdefgh"}, None, "x", 5,
+                    {"ref": {"$link": 5}}):
+            self.assertEqual(_blob_ref(bad), (None, None), repr(bad))
 
     def test_pds_must_be_https(self):
         self.assertEqual(_doc_pds(DOC, DID), "https://pds.test")
-        bad = dict(DOC, service=[dict(DOC["service"][0], serviceEndpoint="http://pds.test")])
+        for svc in ([dict(DOC["service"][0], serviceEndpoint="http://pds.test")],
+                    [dict(DOC["service"][0], type="Other")], [], "nonsense", [None]):
+            with self.assertRaises(ProfileError, msg=repr(svc)):
+                _doc_pds(dict(DOC, service=svc), DID)
+
+    def test_cid_check(self):
+        data = b"avatar bytes"
+        self.assertTrue(cid_matches(raw_cid(data), data))
+        self.assertFalse(cid_matches(raw_cid(data), data[:-1]), "truncated download")
+        self.assertFalse(cid_matches("b!!!notbase32", data))
+        blake3 = "b" + base64.b32encode(b"\x01\x55\x1e\x20" + bytes(32)).decode().lower().rstrip("=")
+        self.assertTrue(cid_matches(blake3, data), "other hash functions are not judged")
+
+    def test_did_web_with_port(self):
+        doc = dict(DOC, id="did:web:localhost%3A8443")
+        c = client({"https://localhost:8443/.well-known/did.json": json.dumps(doc).encode()})
+        self.assertEqual(c.resolve_did("did:web:localhost%3A8443").did, "did:web:localhost%3A8443")
         with self.assertRaises(ProfileError):
-            _doc_pds(bad, DID)
+            c.resolve_did("did:web:example.com:user:alice")  # paths are not atproto DIDs
 
 
-class ResolutionTests(unittest.TestCase):
-    def client(self, extra=None):
-        import json
-
-        routes = {
-            "https://alice.test/.well-known/atproto-did": DID.encode(),
-            f"https://plc.directory/{DID}": json.dumps(DOC).encode(),
-        }
-        routes.update(extra or {})
-        return FakeHTTPClient(routes)
-
-    def test_resolve_handle_both_ways(self):
-        ident = self.client().resolve("@alice.test")
+class Resolution(unittest.TestCase):
+    def test_handle_both_ways(self):
+        ident = client().resolve("@alice.test")
         self.assertEqual((ident.did, ident.handle, ident.pds), (DID, "alice.test", "https://pds.test"))
 
-    def test_handle_not_claimed_by_did_is_rejected(self):
-        import json
-
-        c = self.client({f"https://plc.directory/{DID}": json.dumps(dict(DOC, alsoKnownAs=["at://bob.test"])).encode()})
+    def test_handle_not_claimed_by_did(self):
+        c = client({f"https://plc.directory/{DID}":
+                    json.dumps(dict(DOC, alsoKnownAs=["at://bob.test"])).encode()})
         with self.assertRaises(ProfileError):
             c.resolve("alice.test")
 
     def test_dns_only_handle_falls_back_to_resolver(self):
-        c = self.client({
-            "https://alice.test/.well-known": ProfileError("HTTP 404"),
-            "https://public.api.bsky.app/xrpc/com.atproto.identity.resolveHandle":
-                ('{"did": "%s"}' % DID).encode(),
-        })
+        c = client({"https://alice.test/.well-known/atproto-did": xrpc_err(404, None),
+                    "https://public.api.bsky.app/xrpc/com.atproto.identity.resolveHandle":
+                        ('{"did": "%s"}' % DID).encode()})
         self.assertEqual(c.resolve_handle("alice.test"), DID)
 
-    def test_missing_profile_record_is_an_empty_profile(self):
-        c = self.client({"https://pds.test/xrpc/com.atproto.repo.getRecord": ProfileError("x: HTTP 400")})
-        prof = c.profile(c.resolve_did(DID))
-        self.assertIsNone(prof.display_name)
-        self.assertIsNone(prof.avatar_cid)
+    def test_well_known_with_junk_falls_back(self):
+        c = client({"https://alice.test/.well-known/atproto-did": b"<html>parked domain</html>",
+                    "https://public.api.bsky.app/xrpc/com.atproto.identity.resolveHandle":
+                        ('{"did": "%s"}' % DID).encode()})
+        self.assertEqual(c.resolve_handle("alice.test"), DID)
 
-    def test_network_errors_propagate(self):
-        c = self.client({"https://pds.test/": NetworkError("offline")})
-        with self.assertRaises(NetworkError):
-            c.profile(c.resolve_did(DID))
+    def test_resolver_returning_junk(self):
+        c = client({"https://alice.test/.well-known/atproto-did": xrpc_err(404, None),
+                    "https://public.api.bsky.app/": b'{"did": "not-a-did"}'})
+        with self.assertRaises(ProfileError):
+            c.resolve_handle("alice.test")
 
-    def test_profile_fields(self):
-        c = self.client({"https://pds.test/xrpc/com.atproto.repo.getRecord": (
+    def test_tombstoned_did(self):
+        c = client({f"https://plc.directory/{DID}": xrpc_err(410, None)})
+        with self.assertRaisesRegex(ProfileError, "tombstoned") as cm:
+            c.resolve_did(DID)
+        self.assertNotIsInstance(cm.exception, TemporaryError)
+
+    def test_doc_id_mismatch(self):
+        c = client({f"https://plc.directory/{DID}":
+                    json.dumps(dict(DOC, id="did:plc:bbbbbbbbbbbbbbbbbbbbbbbb")).encode()})
+        with self.assertRaises(ProfileError):
+            c.resolve_did(DID)
+
+    def test_invalid_input(self):
+        for bad in ("", "not a handle", "did:plc:short", "did:key:z6Mk", "-bad-.com", "a" * 300 + ".com"):
+            with self.assertRaises(ProfileError, msg=bad):
+                client().resolve(bad)
+
+
+GETREC = "https://pds.test/xrpc/com.atproto.repo.getRecord"
+STATUS = "https://pds.test/xrpc/com.atproto.sync.getRepoStatus"
+NOT_FOUND = xrpc_err(400, "InvalidRequest")
+
+
+class Profiles(unittest.TestCase):
+    def profile(self, routes):
+        c = client(routes)
+        return c.profile(c.resolve_did(DID))
+
+    def test_fields(self):
+        prof = self.profile({GETREC: (
             b'{"value": {"displayName": "  Alice  ", '
             b'"avatar": {"ref": {"$link": "bafkreiabcdefgh"}, "mimeType": "image/png"}}}')})
-        prof = c.profile(c.resolve_did(DID))
-        self.assertEqual((prof.display_name, prof.avatar_cid), ("Alice", "bafkreiabcdefgh"))
+        self.assertEqual((prof.display_name.strip(), prof.avatar_cid), ("Alice", "bafkreiabcdefgh"))
+
+    def test_wrong_types_are_ignored(self):
+        prof = self.profile({GETREC: b'{"value": {"displayName": 42, "avatar": "bafkrei"}}'})
+        self.assertEqual((prof.display_name, prof.avatar_cid), (None, None))
+        self.assertIsNone(self.profile({GETREC: b'{"value": []}'}).avatar_cid)
+
+    def test_no_profile_record_on_active_account(self):
+        prof = self.profile({GETREC: NOT_FOUND, STATUS: b'{"did": "%s", "active": true}' % DID.encode()})
+        self.assertEqual((prof.display_name, prof.avatar_cid), (None, None))
+
+    def test_deactivated_account_is_temporary_not_empty(self):
+        for status in ("deactivated", "takendown", "suspended", None):
+            body = {"did": DID, "active": False}
+            if status:
+                body["status"] = status
+            with self.assertRaises(AccountInactive, msg=status):
+                self.profile({GETREC: NOT_FOUND, STATUS: json.dumps(body).encode()})
+
+    def test_repo_gone_from_pds_is_temporary(self):
+        with self.assertRaises(AccountInactive):
+            self.profile({GETREC: NOT_FOUND, STATUS: xrpc_err(400, "RepoNotFound")})
+
+    def test_pds_without_getrepostatus_is_temporary(self):
+        with self.assertRaises(AccountInactive):
+            self.profile({GETREC: NOT_FOUND, STATUS: xrpc_err(501, "MethodNotImplemented")})
+
+    def test_server_errors_are_temporary(self):
+        with self.assertRaises(NetworkError):
+            self.profile({GETREC: NetworkError("HTTP 503")})
+
+    def test_other_errors_are_lasting(self):
+        with self.assertRaises(XrpcError):
+            self.profile({GETREC: xrpc_err(403, "Forbidden")})
+
+    def test_avatar_must_match_cid(self):
+        good = b"\x89PNG real avatar"
+        c = client({"https://pds.test/xrpc/com.atproto.sync.getBlob": good[:-3]})
+        prof = atproto.Profile(c.resolve_did(DID), None, raw_cid(good), "image/png")
+        with self.assertRaises(NetworkError):
+            c.avatar(prof)
+        c.routes["https://pds.test/xrpc/com.atproto.sync.getBlob"] = good
+        self.assertEqual(c.avatar(prof), good)
+
+    def test_avatar_from_deactivated_repo(self):
+        c = client({"https://pds.test/xrpc/com.atproto.sync.getBlob": xrpc_err(400, "RepoDeactivated")})
+        prof = atproto.Profile(c.resolve_did(DID), None, "bafkreiaaaaaaaa", None)
+        with self.assertRaises(AccountInactive):
+            c.avatar(prof)
 
 
-class OptionTests(unittest.TestCase):
+class Options(unittest.TestCase):
     def test_empty_resolver_disables_fallback(self):
         import argparse
 
@@ -112,27 +226,164 @@ class OptionTests(unittest.TestCase):
         self.assertEqual(len(c.seen), 1)
 
 
-class ErrorClassTests(unittest.TestCase):
-    def classify(self, reason):
-        import urllib.error
-        from unittest import mock
+# -- real sockets -------------------------------------------------------------
 
-        with mock.patch("urllib.request.urlopen", side_effect=urllib.error.URLError(reason)):
+class Misbehaving(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def reply(self, code, body):
+        self.send_response(code)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        p = self.path
+        if p == "/ok":
+            self.reply(200, b'{"ok": true}')
+        elif p.startswith("/status/"):
+            self.reply(int(p.rsplit("/", 1)[1]), b'{"error": "SomeError", "message": "m"}')
+        elif p == "/html-error":
+            self.reply(502, b"<html>Bad gateway</html>")
+        elif p == "/truncated":
+            self.send_response(200)
+            self.send_header("Content-Length", "1000")
+            self.end_headers()
+            self.wfile.write(b'{"partial": ')
+            self.wfile.flush()
+            self.connection.shutdown(socket.SHUT_RDWR)
+        elif p == "/drip":
+            self.send_response(200)
+            self.send_header("Content-Length", "100")
+            self.end_headers()
             try:
-                Client().get_text("https://example.test/")
+                for _ in range(100):
+                    self.wfile.write(b" ")
+                    self.wfile.flush()
+                    time.sleep(0.05)
+            except OSError:
+                pass
+        elif p == "/huge":
+            self.send_response(200)
+            self.end_headers()
+            try:
+                for _ in range(3000):
+                    self.wfile.write(b"x" * 1024)
+            except OSError:
+                pass
+        elif p == "/garbage":
+            self.reply(200, b"\x00\xffnot json")
+        elif p == "/array":
+            self.reply(200, b"[1, 2]")
+        elif p == "/hang":
+            time.sleep(3)
+            try:
+                self.reply(200, b"{}")
+            except OSError:
+                pass
+        else:
+            self.reply(404, b"")
+
+
+class Transport(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.server = ThreadingHTTPServer(("127.0.0.1", 0), Misbehaving)
+        cls.server.daemon_threads = True
+        cls.base = f"http://127.0.0.1:{cls.server.server_address[1]}"
+        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+
+    def get(self, path):
+        return Client().get_json(self.base + path)
+
+    def test_ok(self):
+        self.assertEqual(self.get("/ok"), {"ok": True})
+
+    def test_temporary_statuses(self):
+        for code in (408, 429, 500, 502, 503, 504):
+            with self.assertRaises(NetworkError, msg=code):
+                self.get(f"/status/{code}")
+        with self.assertRaises(NetworkError):
+            self.get("/html-error")
+
+    def test_lasting_statuses_carry_xrpc_error(self):
+        for code in (400, 401, 403, 404, 410):
+            with self.assertRaises(XrpcError, msg=code) as cm:
+                self.get(f"/status/{code}")
+            self.assertEqual((cm.exception.status, cm.exception.error), (code, "SomeError"))
+            self.assertNotIsInstance(cm.exception, TemporaryError)
+
+    def test_truncated_body_is_temporary(self):
+        with self.assertRaises(NetworkError):
+            self.get("/truncated")
+
+    def test_drip_feed_hits_deadline(self):
+        with mock.patch.object(atproto, "DEADLINE", 1):
+            with self.assertRaises(NetworkError):
+                self.get("/drip")
+
+    def test_unresponsive_server_times_out(self):
+        with mock.patch.object(atproto, "TIMEOUT", 0.5):
+            with self.assertRaises(NetworkError):
+                self.get("/hang")
+
+    def test_oversized_response_is_refused(self):
+        with self.assertRaisesRegex(ProfileError, "larger than"):
+            self.get("/huge")
+
+    def test_garbage_and_non_object_json(self):
+        for path in ("/garbage", "/array"):
+            with self.assertRaises(ProfileError, msg=path):
+                self.get(path)
+
+    def test_connection_refused_is_temporary(self):
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+        s.close()
+        with self.assertRaises(NetworkError):
+            Client().get_json(f"http://127.0.0.1:{port}/")
+
+    def test_https_to_http_redirect_refused(self):
+        handler = atproto._HttpsOnlyRedirects()
+        req = urllib.request.Request("https://pds.test/x")
+        with self.assertRaisesRegex(ProfileError, "non-HTTPS"):
+            handler.redirect_request(req, None, 302, "Found", {}, "http://evil.test/x")
+        self.assertIsNotNone(handler.redirect_request(req, None, 302, "Found", {}, "https://ok.test/x"))
+
+
+class ErrorClasses(unittest.TestCase):
+    def classify(self, exc):
+        c = Client()
+        with mock.patch.object(c._opener, "open", side_effect=exc):
+            try:
+                c.get_text("https://example.test/")
             except ProfileError as e:
                 return type(e)
 
-    def test_unknown_host_is_not_offline(self):
-        import socket
+    def test_unknown_host_is_lasting(self):
+        err = urllib.error.URLError(socket.gaierror(socket.EAI_NONAME, "x"))
+        self.assertIs(self.classify(err), ProfileError)
 
-        self.assertIs(self.classify(socket.gaierror(socket.EAI_NONAME, "x")), ProfileError)
+    def test_offline_kinds_are_temporary(self):
+        for exc in (urllib.error.URLError(socket.gaierror(socket.EAI_AGAIN, "x")),
+                    urllib.error.URLError(ConnectionRefusedError()),
+                    TimeoutError(), ConnectionResetError(),
+                    http.client.IncompleteRead(b"x", 10),
+                    http.client.RemoteDisconnected("x"),
+                    ssl.SSLError("record layer failure")):
+            self.assertTrue(issubclass(self.classify(exc), TemporaryError), repr(exc))
 
-    def test_dns_temporary_failure_is_offline(self):
-        import socket
-
-        self.assertIs(self.classify(socket.gaierror(socket.EAI_AGAIN, "x")), NetworkError)
-        self.assertIs(self.classify(ConnectionRefusedError()), NetworkError)
+    def test_untrusted_certificate_is_lasting(self):
+        err = ssl.SSLCertVerificationError("bad")
+        err.verify_message = "self-signed certificate"
+        self.assertIs(self.classify(urllib.error.URLError(err)), ProfileError)
 
 
 if __name__ == "__main__":

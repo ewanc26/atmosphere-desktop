@@ -3,14 +3,23 @@
 Only public endpoints are used. Nothing here authenticates or writes.
 The profile is read from the account's own PDS (com.atproto.repo.getRecord),
 so no AppView is needed.
+
+Errors fall into two groups. TemporaryError means "nothing is known to be
+wrong with the profile; try again later" (offline, server trouble, account
+deactivated or mid-migration). Any other ProfileError is a lasting problem
+the user should see.
 """
 
 from __future__ import annotations
 
+import base64
+import hashlib
+import http.client
 import json
 import re
 import socket
 import ssl
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -21,23 +30,39 @@ DEFAULT_PLC_URL = "https://plc.directory"
 # The result is always checked against the DID document.
 DEFAULT_RESOLVER_URL = "https://public.api.bsky.app"
 USER_AGENT = "atproto-user-sync/0.1 (+https://github.com/ewanc26/atproto-user-sync)"
-TIMEOUT = 20
+TIMEOUT = 20  # per socket operation
+DEADLINE = 60  # whole response, so a server dripping bytes cannot stall the sync
 MAX_JSON_BYTES = 1 << 20
 MAX_BLOB_BYTES = 10 << 20
+TEMPORARY_HTTP = {408, 425, 429, 500, 502, 503, 504}
 
-DID_RE = re.compile(r"^did:(plc:[a-z2-7]{24}|web:[A-Za-z0-9.\-%:]+)$")
+DID_RE = re.compile(r"^did:(plc:[a-z2-7]{24}|web:[A-Za-z0-9.\-%]+)$")
 HANDLE_RE = re.compile(
     r"^([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$"
 )
-CID_RE = re.compile(r"^[a-z2-7]{8,}$")
+CID_RE = re.compile(r"^b[a-z2-7]{8,}$")
 
 
 class ProfileError(Exception):
     """The profile could not be looked up (bad input, missing data, protocol error)."""
 
 
-class NetworkError(ProfileError):
-    """A network failure, usually temporary (offline, DNS, timeout)."""
+class TemporaryError(ProfileError):
+    """Nothing changed and nothing is known to be wrong: try again later."""
+
+
+class NetworkError(TemporaryError):
+    """Offline, DNS trouble, timeouts, interrupted transfers, server errors."""
+
+
+class AccountInactive(TemporaryError):
+    """The repository is deactivated, suspended, taken down or migrating."""
+
+
+class XrpcError(ProfileError):
+    def __init__(self, msg: str, status: int, error: str | None):
+        super().__init__(msg)
+        self.status, self.error = status, error
 
 
 @dataclass(frozen=True)
@@ -55,6 +80,15 @@ class Profile:
     avatar_mime: str | None
 
 
+class _HttpsOnlyRedirects(urllib.request.HTTPRedirectHandler):
+    max_redirections = 5
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not newurl.lower().startswith("https://") and req.full_url.lower().startswith("https://"):
+            raise ProfileError(f"{req.full_url}: refusing redirect to non-HTTPS {newurl}")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 class Client:
     def __init__(
         self,
@@ -67,29 +101,37 @@ class Client:
         self._ctx = ssl.create_default_context()
         if ca_file:
             self._ctx.load_verify_locations(cafile=ca_file)  # in addition to system CAs
+        self._opener = urllib.request.build_opener(
+            urllib.request.HTTPSHandler(context=self._ctx), _HttpsOnlyRedirects()
+        )
 
     # -- transport ---------------------------------------------------------
 
     def _get(self, url: str, limit: int) -> tuple[bytes, str]:
         req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
         try:
-            with urllib.request.urlopen(req, timeout=TIMEOUT, context=self._ctx) as resp:
-                body = resp.read(limit + 1)
+            with self._opener.open(req, timeout=TIMEOUT) as resp:
+                body = _read_limited(resp, limit, url)
                 ctype = resp.headers.get("Content-Type", "")
+                expected = resp.headers.get("Content-Length")
+                # http.client returns a short body, not an error, when the
+                # connection closes early.
+                if expected and expected.isdigit() and int(expected) != len(body):
+                    raise NetworkError(f"{url}: connection closed after {len(body)} of {expected} bytes")
         except urllib.error.HTTPError as e:
-            raise ProfileError(f"{url}: HTTP {e.code}") from e
+            raise _http_error(url, e) from e
         except urllib.error.URLError as e:
-            if isinstance(e.reason, ssl.SSLCertVerificationError):
+            reason = e.reason
+            if isinstance(reason, ssl.SSLCertVerificationError):
                 # Not "offline": a real problem that should not be retried silently.
-                raise ProfileError(f"{url}: TLS certificate not trusted: {e.reason.verify_message}") from e
-            if isinstance(e.reason, socket.gaierror) and e.reason.errno == socket.EAI_NONAME:
+                raise ProfileError(f"{url}: TLS certificate not trusted: {reason.verify_message}") from e
+            if isinstance(reason, socket.gaierror) and reason.errno == socket.EAI_NONAME:
                 # The name definitely does not exist. Being offline gives EAI_AGAIN instead.
                 raise ProfileError(f"{url}: host not found") from e
-            raise NetworkError(f"{url}: {e.reason}") from e
-        except (TimeoutError, ConnectionError) as e:
-            raise NetworkError(f"{url}: {getattr(e, 'reason', e)}") from e
-        if len(body) > limit:
-            raise ProfileError(f"{url}: response larger than {limit} bytes")
+            raise NetworkError(f"{url}: {reason}") from e
+        except (http.client.HTTPException, ssl.SSLError, OSError) as e:
+            # Timeouts, resets and truncated bodies part-way through a response.
+            raise NetworkError(f"{url}: {type(e).__name__}: {e}") from e
         return body, ctype
 
     def get_json(self, url: str) -> dict:
@@ -124,6 +166,8 @@ class Client:
             raise ProfileError(f"not a valid handle: {handle!r}")
         try:
             did = self.get_text(f"https://{handle}/.well-known/atproto-did")
+            if not DID_RE.match(did):
+                raise ProfileError(f"{handle}: well-known file does not hold a DID")
         except ProfileError:
             if not self.resolver_url:
                 raise
@@ -138,11 +182,15 @@ class Client:
         if not DID_RE.match(did):
             raise ProfileError(f"not a supported DID: {did!r}")
         if did.startswith("did:plc:"):
-            doc = self.get_json(f"{self.plc_url}/{did}")
+            try:
+                doc = self.get_json(f"{self.plc_url}/{did}")
+            except XrpcError as e:
+                if e.status == 410:
+                    raise ProfileError(f"{did} has been deleted (tombstoned in the PLC directory)") from e
+                raise
         else:
+            # did:web:host[%3Aport]. Paths (further colons) are not allowed for atproto.
             host = urllib.parse.unquote(did[len("did:web:"):])
-            if ":" in host:
-                raise ProfileError("did:web with a path is not supported")
             doc = self.get_json(f"https://{host}/.well-known/did.json")
         if doc.get("id") != did:
             raise ProfileError(f"DID document id does not match {did}")
@@ -170,28 +218,97 @@ class Client:
 
     # -- profile -----------------------------------------------------------
 
+    def repo_status(self, ident: Identity) -> tuple[bool, str | None]:
+        """(active, status) from com.atproto.sync.getRepoStatus."""
+        q = urllib.parse.urlencode({"did": ident.did})
+        res = self.get_json(f"{ident.pds}/xrpc/com.atproto.sync.getRepoStatus?{q}")
+        status = res.get("status") if isinstance(res.get("status"), str) else None
+        return res.get("active") is True, status
+
     def profile(self, ident: Identity) -> Profile:
         q = urllib.parse.urlencode(
             {"repo": ident.did, "collection": "app.bsky.actor.profile", "rkey": "self"}
         )
         try:
             rec = self.get_json(f"{ident.pds}/xrpc/com.atproto.repo.getRecord?{q}")
-            value = rec.get("value") or {}
-        except ProfileError as e:
-            if isinstance(e, NetworkError) or "HTTP 400" not in str(e):
+            value = rec.get("value") if isinstance(rec.get("value"), dict) else {}
+        except XrpcError as e:
+            if e.status not in (400, 404):
                 raise
-            value = {}  # no profile record: treat as an empty profile
+            # A PDS answers "Could not locate record" alike for a missing profile,
+            # a deactivated account and a repo it no longer hosts. Only a
+            # confirmed-active repo means "this person has no profile".
+            self._require_active(ident)
+            value = {}
         name = value.get("displayName")
-        name = name.strip() if isinstance(name, str) and name.strip() else None
+        name = name if isinstance(name, str) and name.strip() else None
         cid, mime = _blob_ref(value.get("avatar"))
         return Profile(identity=ident, display_name=name, avatar_cid=cid, avatar_mime=mime)
+
+    def _require_active(self, ident: Identity) -> None:
+        try:
+            active, status = self.repo_status(ident)
+        except XrpcError as e:
+            if e.error == "RepoNotFound":
+                raise AccountInactive(f"{ident.pds} does not host {ident.did} (migrating?)") from e
+            # Older or non-standard PDS without getRepoStatus: we cannot tell,
+            # so do not risk treating it as an empty profile.
+            raise AccountInactive(f"cannot confirm {ident.did} is active: {e}") from e
+        if not active:
+            raise AccountInactive(f"account {ident.did} is {status or 'inactive'}")
 
     def avatar(self, prof: Profile) -> bytes:
         if not prof.avatar_cid:
             raise ProfileError("profile has no avatar")
         q = urllib.parse.urlencode({"did": prof.identity.did, "cid": prof.avatar_cid})
-        data, _ = self.get_bytes(f"{prof.identity.pds}/xrpc/com.atproto.sync.getBlob?{q}")
+        try:
+            data, _ = self.get_bytes(f"{prof.identity.pds}/xrpc/com.atproto.sync.getBlob?{q}")
+        except XrpcError as e:
+            if e.error in ("RepoDeactivated", "RepoTakendown", "RepoSuspended"):
+                raise AccountInactive(f"account {prof.identity.did}: {e.error}") from e
+            raise
+        if not cid_matches(prof.avatar_cid, data):
+            raise NetworkError(f"avatar {prof.avatar_cid}: downloaded data does not match its CID")
         return data
+
+
+def _read_limited(resp, limit: int, url: str) -> bytes:
+    start, chunks, size = time.monotonic(), [], 0
+    while True:
+        chunk = resp.read(65536)
+        if not chunk:
+            return b"".join(chunks)
+        size += len(chunk)
+        if size > limit:
+            raise ProfileError(f"{url}: response larger than {limit} bytes")
+        if time.monotonic() - start > DEADLINE:
+            raise NetworkError(f"{url}: response took longer than {DEADLINE}s")
+        chunks.append(chunk)
+
+
+def _http_error(url: str, e: urllib.error.HTTPError) -> ProfileError:
+    error = None
+    try:
+        body = json.loads(e.read(65536))
+        error = body.get("error") if isinstance(body, dict) and isinstance(body.get("error"), str) else None
+    except (ValueError, OSError, http.client.HTTPException):
+        pass
+    msg = f"{url}: HTTP {e.code}" + (f" {error}" if error else "")
+    if e.code in TEMPORARY_HTTP:
+        return NetworkError(msg)
+    return XrpcError(msg, e.code, error)
+
+
+def cid_matches(cid: str, data: bytes) -> bool:
+    """Check data against a CIDv1 (base32, sha2-256). Unknown forms pass."""
+    try:
+        raw = base64.b32decode(cid[1:].upper() + "=" * (-len(cid[1:]) % 8))
+    except ValueError:
+        return False
+    # version 1, codec raw (0x55) or dag-pb/cbor are single-byte varints, then sha2-256 (0x12, 32)
+    if len(raw) == 36 and raw[0] == 0x01 and raw[2:4] == b"\x12\x20":
+        return raw[4:] == hashlib.sha256(data).digest()
+    return True
 
 
 def _doc_handle(doc: dict) -> str | None:
