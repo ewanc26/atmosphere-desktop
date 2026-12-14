@@ -15,7 +15,9 @@ It is one-way. Nothing on your computer is ever sent back to your profile.
 
 ![The LightDM login screen showing the synced name and picture](docs/lightdm-greeter.png)
 
-![GDM's login screen and GNOME's lock screen showing a synced name and picture](docs/gdm-login.png)
+![GDM's login screen showing a synced name and picture](docs/gdm-login.png)
+
+![GNOME's lock screen after a sync made while locked](docs/gnome-lock-screen.png)
 
 Tested on an Ubuntu 24.04 desktop (GDM login screen, GNOME lock screen and
 GNOME Settings 46), with the LightDM 1.30 login screen, and on Fedora 44
