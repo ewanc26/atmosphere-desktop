@@ -1,0 +1,10 @@
+[Unit]
+Description=Sync account name and picture from your AT Protocol profile
+Documentation=https://github.com/ewanc26/atproto-user-sync
+
+[Service]
+Type=oneshot
+ExecStart=@BINDIR@/atproto-user-sync sync
+# 75 (EX_TEMPFAIL) means offline: nothing changed, try again next time.
+SuccessExitStatus=75
+NoNewPrivileges=yes
