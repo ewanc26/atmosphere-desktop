@@ -13,7 +13,10 @@ It is one-way. Nothing on your computer is ever sent back to your profile.
 
 ![KDE Plasma's Users page showing the same synced name and picture](docs/kde-users.png)
 
-Tested on Ubuntu 24.04 (GNOME Settings 46) and Fedora 44 (KDE Plasma 6.8).
+![The LightDM login screen showing the synced name and picture](docs/lightdm-greeter.png)
+
+Tested on Ubuntu 24.04 (GNOME Settings 46, LightDM 1.30 login screen) and
+Fedora 44 (KDE Plasma 6.8).
 
 ## How it works
 
@@ -58,6 +61,9 @@ Behaviour:
   accepted.
 - **No AccountsService** (a bare window manager, say): only `~/.face` is
   written, with a warning.
+- **Login screens:** a login screen already on display picks up a new name
+  straight away, but may keep showing the old picture until it next starts,
+  which normally happens when you log out.
 - **One at a time.** A sync that starts while another is running backs off.
 - **Offline or server trouble:** nothing changes and it exits with status 75.
   The systemd unit treats that as success and tries again on the next run.

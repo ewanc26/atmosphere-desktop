@@ -80,3 +80,30 @@ ATSYNC_TEST_PASSWORD=$(cat /root/atsync-pass) \
 Network-level faults (truncated bodies, drip-fed responses, 429 and 5xx
 statuses, oversized or garbage responses, HTTPS-to-HTTP redirects) are
 simulated with a local misbehaving HTTP server in `tests/test_atproto.py`.
+
+## Login screen
+
+LightDM's greeter reads users and pictures from AccountsService, and it runs
+without a GPU, so it can be checked headless in the same VM:
+
+```sh
+apt-get install -y --no-install-recommends lightdm lightdm-gtk-greeter xvfb imagemagick
+# Xvfb stands in for Xorg; drop the Xorg-only options LightDM passes.
+cat > /usr/local/bin/xvfb-for-lightdm <<'EOF'
+#!/bin/sh
+args=""; skip=0
+for a in "$@"; do
+  if [ $skip = 1 ]; then skip=0; continue; fi
+  case "$a" in -seat|-layout) skip=1;; vt*|-novtswitch|-keeptty) ;; *) args="$args $a";; esac
+done
+exec Xvfb $args -screen 0 1100x750x24
+EOF
+chmod 755 /usr/local/bin/xvfb-for-lightdm
+printf '[Seat:*]\nxserver-command=/usr/local/bin/xvfb-for-lightdm\ngreeter-hide-users=false\n' \
+  > /etc/lightdm/lightdm.conf.d/90-test.conf
+systemctl restart lightdm
+DISPLAY=:0 XAUTHORITY=/var/run/lightdm/root/:0 import -window root greeter.png
+```
+
+A running greeter shows a changed name at once, and a changed picture after
+`systemctl restart lightdm`.
