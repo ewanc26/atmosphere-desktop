@@ -44,15 +44,15 @@ ATSYNC_TEST_PASSWORD=$(cat /root/atsync-pass) python3 tests/e2e/seed_profile.py 
 
 ## 4. Sync as the fresh user
 
-The sandbox gateway only has certificates for the hostnames it was seeded with,
-so a new handle cannot be resolved through its HTTPS well-known file. Use the
-PDS itself as the fallback resolver:
+Link by the DID that `seed_profile.py` printed: no handle lookup is needed.
+(Linking by handle also works, but the sandbox gateway only has certificates
+for the hostnames it was seeded with, so a new handle needs
+`--resolver-url https://pds1.atmosbox.test`.)
 
 ```sh
 su - testuser
 make install && export PATH=$HOME/.local/bin:$PATH
-atproto-user-sync --plc-url https://plc.atmosbox.test \
-  --resolver-url https://pds1.atmosbox.test set atsync.pds1.atmosbox.test
+atproto-user-sync --plc-url https://plc.atmosbox.test set did:plc:...
 atproto-user-sync sync
 busctl get-property org.freedesktop.Accounts /org/freedesktop/Accounts/User$(id -u) \
   org.freedesktop.Accounts.User RealName IconFile

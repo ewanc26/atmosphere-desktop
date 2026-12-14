@@ -93,7 +93,7 @@ No pip packages, and no root access.
 git clone https://github.com/ewanc26/atproto-user-sync
 cd atproto-user-sync
 make install          # into ~/.local; needs ~/.local/bin on your PATH
-atproto-user-sync set alice.bsky.social
+atproto-user-sync set did:plc:abc123...   # your DID; a handle also works
 atproto-user-sync sync
 make enable           # sync at login and every 6 hours
 ```
@@ -109,11 +109,22 @@ Each user then runs `systemctl --user enable --now atproto-user-sync.timer` them
 ## Usage
 
 ```
-atproto-user-sync set <handle-or-did>   link this account to a profile
+atproto-user-sync set <did>             link this account to a profile
 atproto-user-sync sync [-n] [-f]        apply now (-n: dry run, -f: rewrite anyway)
 atproto-user-sync status                show the linked DID and last sync
 atproto-user-sync unlink                stop syncing; leaves name and picture in place
 ```
+
+### Give your DID
+
+`set` asks for your DID (`did:plc:...` or `did:web:...`). That is your
+permanent identity and needs no handle lookup, so it works however your
+handle is set up and keeps working if you change handle. You can find it
+after `at://` in a link to any of your posts or your profile record.
+
+A handle is accepted too and resolved if possible (HTTPS well-known file,
+then the fallback resolver for handles that exist only in DNS). If it cannot
+be resolved, the tool asks for the DID. Either way only the DID is stored.
 
 Global options, which `set` also saves to the config:
 

@@ -10,10 +10,10 @@ from pathlib import Path
 
 from . import __version__
 from .accounts import AccountsError, AccountsService, AccountsUnavailable
-from .atproto import DEFAULT_PLC_URL, DEFAULT_RESOLVER_URL, Client, ProfileError, TemporaryError
+from .atproto import DEFAULT_PLC_URL, DEFAULT_RESOLVER_URL, DID_RE, Client, ProfileError, TemporaryError
 from .sync import LocalWriteError, Paths, SyncError, atomic_write, load_state, sync
 
-EX_UNAVAILABLE, EX_CANTCREAT, EX_TEMPFAIL, EX_CONFIG = 69, 73, 75, 78
+EX_USAGE, EX_UNAVAILABLE, EX_CANTCREAT, EX_TEMPFAIL, EX_CONFIG = 64, 69, 73, 75, 78
 
 
 def exit_code(e: Exception) -> int:
@@ -62,20 +62,38 @@ def make_client(args, cfg: dict) -> Client:
 
 def cmd_set(args, cfg: dict) -> int:
     client = make_client(args, cfg)
-    ident = client.resolve(args.actor)
+    actor = args.actor.strip().lstrip("@")
+    if not actor.startswith("did:"):
+        # A DID is preferred; a handle is resolved if possible.
+        try:
+            ident = client.resolve(actor)
+        except ProfileError as e:
+            print(f"atproto-user-sync: could not resolve the handle {actor!r} ({e}).\n"
+                  "Give your account's DID instead (did:plc:... or did:web:...): it needs no "
+                  "handle lookup. It is the part after at:// in a link to any of your posts or "
+                  "your profile record.",
+                  file=sys.stderr)
+            return EX_TEMPFAIL if isinstance(e, TemporaryError) else EX_USAGE
+    elif not DID_RE.match(actor):
+        print(f"atproto-user-sync: {actor!r} is not a supported DID (did:plc:... or did:web:...)",
+              file=sys.stderr)
+        return EX_USAGE
+    else:
+        ident = client.resolve_did(actor)
     cfg["did"] = ident.did
     for key in ("plc_url", "resolver_url", "ca_file"):
         if getattr(args, key) is not None:
             cfg[key] = getattr(args, key)
     atomic_write(config_path(), (json.dumps(cfg, indent=2, sort_keys=True) + "\n").encode(), 0o644)
-    print(f"Linked to {ident.did} (@{ident.handle}). Run 'atproto-user-sync sync' to apply.")
+    label = f" (@{ident.handle})" if ident.handle else ""
+    print(f"Linked to {ident.did}{label}. Run 'atproto-user-sync sync' to apply.")
     return 0
 
 
 def cmd_sync(args, cfg: dict) -> int:
     did = cfg.get("did")
     if not did:
-        print("atproto-user-sync: no account linked; run 'atproto-user-sync set <handle>' first",
+        print("atproto-user-sync: no account linked; run 'atproto-user-sync set <did>' first",
               file=sys.stderr)
         return EX_CONFIG
     try:
@@ -124,8 +142,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--resolver-url", help=f"fallback handle resolver for DNS-only handles (default {DEFAULT_RESOLVER_URL}; \"\" to disable)")
     p.add_argument("--ca-file", help="extra CA bundle to trust, e.g. for a test network")
     sub = p.add_subparsers(dest="cmd", required=True)
-    s = sub.add_parser("set", help="link a handle or DID to this account")
-    s.add_argument("actor", help="handle (alice.bsky.social) or DID")
+    s = sub.add_parser("set", help="link this account to a profile, by DID (preferred) or handle")
+    s.add_argument("actor", metavar="did", help="did:plc:... or did:web:...; a handle is resolved if possible")
     s = sub.add_parser("sync", help="fetch the profile and update the account")
     s.add_argument("-n", "--dry-run", action="store_true", help="show what would change")
     s.add_argument("-f", "--force", action="store_true", help="rewrite even if nothing changed")
