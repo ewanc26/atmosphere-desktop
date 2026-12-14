@@ -9,11 +9,24 @@ import sys
 from pathlib import Path
 
 from . import __version__
-from .accounts import AccountsError, AccountsService
-from .atproto import DEFAULT_PLC_URL, DEFAULT_RESOLVER_URL, Client, NetworkError, ProfileError
-from .sync import Paths, SyncError, atomic_write, load_state, sync
+from .accounts import AccountsError, AccountsService, AccountsUnavailable
+from .atproto import DEFAULT_PLC_URL, DEFAULT_RESOLVER_URL, Client, ProfileError, TemporaryError
+from .sync import LocalWriteError, Paths, SyncError, atomic_write, load_state, sync
 
-EX_UNAVAILABLE, EX_TEMPFAIL, EX_CONFIG = 69, 75, 78
+EX_UNAVAILABLE, EX_CANTCREAT, EX_TEMPFAIL, EX_CONFIG = 69, 73, 75, 78
+
+
+def exit_code(e: Exception) -> int:
+    if isinstance(e, TemporaryError):
+        return EX_TEMPFAIL
+    if isinstance(e, (LocalWriteError, OSError)):
+        return EX_CANTCREAT
+    return EX_UNAVAILABLE
+
+
+# When several things fail, report the most serious: a lasting problem beats a
+# local write failure, which beats "try again later".
+SEVERITY = {EX_UNAVAILABLE: 3, EX_CANTCREAT: 2, EX_TEMPFAIL: 1, 0: 0}
 
 
 def config_path() -> Path:
@@ -65,15 +78,25 @@ def cmd_sync(args, cfg: dict) -> int:
         print("atproto-user-sync: no account linked; run 'atproto-user-sync set <handle>' first",
               file=sys.stderr)
         return EX_CONFIG
-    accounts = AccountsService()
+    try:
+        accounts = AccountsService()
+    except AccountsUnavailable as e:
+        accounts = None
+        print(f"atproto-user-sync: {e}", file=sys.stderr)
     result = sync(did, make_client(args, cfg), accounts, Paths.default(),
                   dry_run=args.dry_run, force=args.force)
     label = f"@{result.handle}" if result.handle else did
-    if not result.changes:
+    for w in result.warnings:
+        print(f"atproto-user-sync: warning: {w}", file=sys.stderr)
+    if not result.changes and not result.errors:
         print(f"{label}: up to date")
     for c in result.changes:
         print(f"{label}: {'would change' if args.dry_run else 'changed'} {c}")
-    return 0
+    code = 0
+    for e in result.errors:
+        print(f"atproto-user-sync: {e}", file=sys.stderr)
+        code = max(code, exit_code(e), key=SEVERITY.get)
+    return code
 
 
 def cmd_status(args, cfg: dict) -> int:
@@ -113,9 +136,9 @@ def main(argv: list[str] | None = None) -> int:
     handler = {"set": cmd_set, "sync": cmd_sync, "status": cmd_status, "unlink": cmd_unlink}[args.cmd]
     try:
         return handler(args, cfg)
-    except NetworkError as e:
-        print(f"atproto-user-sync: network unavailable, nothing changed: {e}", file=sys.stderr)
+    except TemporaryError as e:
+        print(f"atproto-user-sync: nothing changed, will retry later: {e}", file=sys.stderr)
         return EX_TEMPFAIL
-    except (ProfileError, SyncError, AccountsError) as e:
+    except (ProfileError, SyncError, AccountsError, OSError) as e:
         print(f"atproto-user-sync: {e}", file=sys.stderr)
-        return EX_UNAVAILABLE
+        return exit_code(e)

@@ -22,6 +22,15 @@ class AccountsError(Exception):
     pass
 
 
+class AccountsUnavailable(AccountsError):
+    """AccountsService is not installed or not running (e.g. a bare window manager)."""
+
+
+_ABSENT = ("org.freedesktop.DBus.Error.ServiceUnknown", "org.freedesktop.DBus.Error.NameHasNoOwner",
+           "org.freedesktop.DBus.Error.SpawnFailed", "org.freedesktop.systemd1.NoSuchUnit",
+           "org.freedesktop.systemd1.UnitMasked")
+
+
 class AccountsService:
     """Thin wrapper over the AccountsService D-Bus API for one user."""
 
@@ -42,7 +51,10 @@ class AccountsService:
             (path,) = self._call(ROOT_PATH, "org.freedesktop.Accounts", "FindUserById",
                                  GLib.Variant("(x)", (uid,)), "(o)")
         except GLib.Error as e:
-            raise AccountsError(f"AccountsService is not available: {e.message}") from e
+            remote = Gio.DBusError.get_remote_error(e) or ""
+            if remote in _ABSENT or "masked" in e.message or "not provided by any" in e.message:
+                raise AccountsUnavailable(f"AccountsService is not available: {e.message}") from e
+            raise AccountsError(f"AccountsService: {e.message}") from e
         self._path = path
 
     def _call(self, path, iface, method, args, reply):
