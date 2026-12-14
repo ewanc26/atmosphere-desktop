@@ -107,3 +107,25 @@ DISPLAY=:0 XAUTHORITY=/var/run/lightdm/root/:0 import -window root greeter.png
 
 A running greeter shows a changed name at once, and a changed picture after
 `systemctl restart lightdm`.
+
+## Full desktop (GDM and the GNOME lock screen)
+
+This needs a VM with a virtual GPU. On a Mac, QEMU from Homebrew is enough
+(UTM is a front end for it):
+
+1. Download `noble-server-cloudimg-arm64.img` and check it against
+   `SHA256SUMS` from cloud-images.ubuntu.com.
+2. Make a cloud-init seed (`hdiutil makehybrid -iso -joliet
+   -default-volume-name cidata`) that creates `testuser`, adds the sandbox
+   CA and hosts entries, and installs `ubuntu-desktop-minimal`,
+   `python3-gi` and `make`.
+3. Boot with `qemu-system-aarch64 -machine virt -accel hvf -cpu host
+   -device virtio-gpu-pci -device qemu-xhci -device usb-kbd -device
+   usb-tablet -display none -monitor unix:monitor.sock,server,nowait`, plus
+   the UEFI firmware, the disk and seed, and an SSH port forward.
+4. Screenshots: `echo "screendump shot.ppm" | nc -U monitor.sock`. Send
+   `sendkey shift` first if the screen has blanked. Keys can be typed the
+   same way to log in.
+
+If the sandbox network is only reachable from another VM (as with OrbStack),
+relay port 443 through it with `socat` and point the hosts entries there.
