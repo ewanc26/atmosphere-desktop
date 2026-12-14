@@ -11,6 +11,10 @@ It is one-way. Nothing on your computer is ever sent back to your profile.
 
 ![GNOME Settings showing a name and picture synced from a test profile](docs/gnome-settings-users.png)
 
+![KDE Plasma's Users page showing the same synced name and picture](docs/kde-users.png)
+
+Tested on Ubuntu 24.04 (GNOME Settings 46) and Fedora 44 (KDE Plasma 6.8).
+
 ## How it works
 
 - It writes through **AccountsService** (`org.freedesktop.Accounts` on D-Bus),
