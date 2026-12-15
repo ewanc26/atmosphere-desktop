@@ -185,3 +185,41 @@ with `atmosphere-desktop login --password-stdin`.
 - Post window: run `compose` with `WAYLAND_DISPLAY=wayland-0`, and click and
   type with a Clutter virtual pointer and keyboard created through `Eval`
   (`imports.gi.Clutter.get_default_backend().get_default_seat()`).
+
+## OAuth and app-password results
+
+What was run, and on which machine. Nothing here is claimed beyond that.
+
+**Verified**
+
+- **Unit suite:** macOS 3.9 with no libwolfram: 6 skipped, OK. macOS with
+  libwolfram: 139 run, 1 skipped, OK. Python 3.10 in `python:3.10-slim`, no
+  libwolfram: 139 run, 8 skipped, OK. Ubuntu 24.04 system Python with libwolfram
+  built from source in the VM: 139 run, OK.
+- **OAuth sign-in:** Fedora 44 KDE VM against the full-stack sandbox, sign-in
+  through the browser, session kept in the keyring. Post, image post, and
+  notification check over OAuth also worked there (earlier round).
+- **Logout revocation:** a session copied before logout gets HTTP 400 from
+  `/oauth/token`. A control session that was not logged out gets HTTP 200 and
+  status 0 from the same script. The 400 body was not logged, so the exact server
+  error name is not confirmed.
+- **App-password fallback on GNOME (Ubuntu 24.04, `robin`'s GNOME session):**
+  `login --password-stdin` with an app password, a post (returns a post URL),
+  `notifications check` (returned "No new notifications"), and actor search for
+  `@user1` (one result, `user1.pds1.atmosbox.test`).
+
+**Not verified**
+
+- **OAuth on GNOME:** the browser approval in Epiphany did not complete. One
+  attempt was denied (the keypress reached "Deny access"), and the pointer
+  clicks on the consent page did not register. So post, notifications and search
+  over OAuth are not run on GNOME.
+- **Notification pop-up and Dolphin "Post to Bluesky" over OAuth on KDE:** not
+  re-run. The KDE VM was stopped by the background time limit. The pop-up click
+  has not been automated; earlier rounds used the keyboard path only.
+- **Server-side revocation, the exact error:** as above.
+- **Profile sync and search:** still unauthenticated public reads. Whether they
+  should use the OAuth session is an open decision.
+- **Real DNS outage, WebP from a real PDS, moving between two real PDSes:** as
+  in earlier rounds, unit-tested only.
+
