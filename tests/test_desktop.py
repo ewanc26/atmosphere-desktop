@@ -340,15 +340,20 @@ class Notifications(unittest.TestCase):
         self.assertEqual(self.poll([fresh]), 1)
         self.assertEqual(self.shown[0].summary, "Bob followed you")
 
-    def test_only_new_unread_shown_once(self):
+    def test_only_new_shown_once(self):
         self.poll([note("like", 1)])
-        notes = [note("reply", 3), note("follow", 2), note("like", 4, read=True), note("like", 1)]
+        notes = [note("reply", 3), note("follow", 2), note("like", 1)]
         self.assertEqual(self.poll(notes), 2)
         self.assertEqual([i.summary for i in self.shown], ["Bob followed you", "Bob replied to you"])
         self.assertEqual(self.shown[0].url, f"https://bsky.app/profile/{OTHER}")
         self.assertEqual(self.shown[1].url, f"https://bsky.app/profile/{OTHER}/post/r3")
         self.assertEqual(self.shown[1].body, "hello <b>there</b>")
         self.assertEqual(self.poll(notes), 0)
+
+    def test_is_read_is_ignored(self):
+        # An AppView reporting seenAt as the newest item marks all older ones read.
+        self.poll([note("like", 1)])
+        self.assertEqual(self.poll([note("mention", 4), note("reply", 3, read=True), note("follow", 2, read=True)]), 3)
 
     def test_like_links_to_liked_post_without_body(self):
         self.poll([note("like", 1)])
@@ -369,6 +374,22 @@ class Notifications(unittest.TestCase):
         self.assertEqual(len(self.shown), 1)
         self.assertEqual(self.shown[0].summary, "Someone liked your post")
         self.assertIsNone(self.shown[0].url)
+
+    def test_failure_part_way_does_not_repeat_shown_ones(self):
+        self.poll([note("like", 1)])
+        notes = [note("follow", 2), note("reply", 3)]
+
+        def flaky(item):
+            if "replied" in item.summary:
+                raise RuntimeError("notification server went away")
+            self.shown.append(item)
+        self.pds.notifications = notes
+        with self.assertRaises(RuntimeError):
+            notify.poll(self.session, self.cursor, flaky)
+        self.assertEqual(self.cursor.load(), "2026-12-15T10:00:02Z")
+        self.shown.clear()
+        self.assertEqual(self.poll(notes), 1)
+        self.assertEqual([i.summary for i in self.shown], ["Bob replied to you"])
 
     def test_offline_keeps_cursor(self):
         self.poll([note("like", 1)])
@@ -392,6 +413,8 @@ class Search(unittest.TestCase):
         actors = s.search("ali")
         self.assertEqual(len(actors), 1)
         self.assertEqual(search.title(actors[0]), "@alice.test")
+        self.assertEqual(search.subtitle(actors[0]), DID)
+        self.assertEqual(search.subtitle({"did": DID, "handle": "a.test", "displayName": "Alice"}), "@a.test")
         self.assertIn(DID, s.cache)
 
     def test_search_offline_is_empty(self):
