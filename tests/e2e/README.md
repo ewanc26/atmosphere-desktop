@@ -129,3 +129,59 @@ This needs a VM with a virtual GPU. On a Mac, QEMU from Homebrew is enough
 
 If the sandbox network is only reachable from another VM (as with OrbStack),
 relay port 443 through it with `socat` and point the hosts entries there.
+
+## Desktop layer (sign-in, posting, notifications, links, search)
+
+Tested on Ubuntu 24.04 in OrbStack, as a fresh user with a headless GNOME
+Shell session.
+
+**Reaching the sandbox.** If the sandbox network is `internal`, VMs cannot
+reach the gateway directly. Relay it through a container on the default bridge,
+then forward to it inside the VM:
+
+```sh
+docker run -d --name atsync-relay -p 127.0.0.1:8443:8443 alpine/socat \
+  tcp-listen:8443,fork,reuseaddr tcp:172.30.249.2:443
+docker network connect atproto-sandbox_atmosinabox atsync-relay
+# in the VM, as root:
+echo "127.0.0.1 pds1.atmosbox.test plc.atmosbox.test" >> /etc/hosts
+systemd-run --unit aiab-relay socat tcp-listen:443,fork,reuseaddr,bind=127.0.0.1 tcp:host.orb.internal:8443
+```
+
+**Packages.** `python3-gi gir1.2-secret-1 gir1.2-gtk-4.0 gir1.2-gdkpixbuf-2.0
+gnome-keyring libsecret-tools gnome-shell gjs mesa-utils libgl1-mesa-dri
+xdg-utils accountsservice`. `gjs` is what runs GNOME Shell's notification
+service; without it nothing owns `org.freedesktop.Notifications`.
+
+**Session.** As the test user, unlock a keyring and start GNOME Shell
+headless, in unsafe mode so the test can take screenshots and drive input:
+
+```sh
+echo -n test | gnome-keyring-daemon --unlock --components=secrets
+systemd-run --user --unit gs -E XDG_SESSION_TYPE=wayland -E LIBGL_ALWAYS_SOFTWARE=1 \
+  gnome-shell --headless --wayland --unsafe-mode --virtual-monitor 1280x800
+```
+
+**Account.** `seed_profile.py --create` makes the sandbox account; create an
+app password for it with `com.atproto.server.createAppPassword` and sign in
+with `atproto-user-sync login --password-stdin`.
+
+**Checks.**
+
+- Posting: post with a mention, link, hashtag and images, then read the record
+  and blob back with `com.atproto.repo.getRecord` and `com.atproto.sync.getBlob`.
+  Insert a recognisable string into a JPEG's EXIF and confirm it is absent from
+  the uploaded blob.
+- Links: register a logging stand-in browser as the `x-scheme-handler/https`
+  default, then `gio open at://...`.
+- Notifications: the sandbox has no AppView, so run
+  `tests/e2e/fake_appview.py FEED.json` instead of the daemon. It is the real
+  daemon with only `listNotifications` answered from the file. Watch
+  `dbus-monitor "interface=org.freedesktop.Notifications"`, and use
+  `org.gnome.Shell.Eval` to open the message list and activate a notification.
+- Search: `sudo make install-gnome-search`, restart GNOME Shell, then set the
+  overview search text to `@something` through `Eval`. KRunner's interface can
+  be called directly with `gdbus` on `/uk/ewancroft/AtprotoUserSync/krunner`.
+- Post window: run `compose` with `WAYLAND_DISPLAY=wayland-0`, and click and
+  type with a Clutter virtual pointer and keyboard created through `Eval`
+  (`imports.gi.Clutter.get_default_backend().get_default_seat()`).
