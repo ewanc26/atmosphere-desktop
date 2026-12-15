@@ -235,7 +235,8 @@ class OAuthSession:
                     transport, ctypes.byref(server), ctypes.byref(auth),
                     ctypes.byref(session), int(time.time()))
                 if status != wolfram.WF_OK:
-                    raise OAuthError(f"session refresh failed (wolfram status {status}); sign in again")
+                    raise OAuthError(f"session refresh failed (wolfram status {status}"
+                                     f"{_why(lib, transport)}); sign in again")
                 self._save(wolfram.session_to_json(session))
             finally:
                 lib.wf_xrpc_client_free(transport)
