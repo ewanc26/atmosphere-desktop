@@ -23,7 +23,8 @@ check:
 install:
 	install -d $(DESTDIR)$(BINDIR) $(DESTDIR)$(LIBDIR)/atproto_user_sync $(DESTDIR)$(UNITDIR) \
 		$(DESTDIR)$(DATADIR)/applications $(DESTDIR)$(DATADIR)/dbus-1/services \
-		$(DESTDIR)$(DATADIR)/krunner/dbusplugins
+		$(DESTDIR)$(DATADIR)/krunner/dbusplugins $(DESTDIR)$(DATADIR)/kio/servicemenus \
+		$(DESTDIR)$(DATADIR)/nautilus/scripts $(DESTDIR)$(DATADIR)/nemo/actions
 	install -m 644 atproto_user_sync/*.py $(DESTDIR)$(LIBDIR)/atproto_user_sync/
 	$(SUBST) scripts/atproto-user-sync.in > $(DESTDIR)$(BINDIR)/atproto-user-sync
 	chmod 755 $(DESTDIR)$(BINDIR)/atproto-user-sync
@@ -34,6 +35,12 @@ install:
 	$(SUBST) data/$(APP).Open.desktop.in > $(DESTDIR)$(DATADIR)/applications/$(APP).Open.desktop
 	$(SUBST) data/$(APP).service.in > $(DESTDIR)$(DATADIR)/dbus-1/services/$(APP).service
 	install -m 644 data/$(APP).krunner.desktop $(DESTDIR)$(DATADIR)/krunner/dbusplugins/$(APP).desktop
+	@# File manager "Post to Bluesky" actions (Dolphin wants service menus executable).
+	$(SUBST) data/$(APP).servicemenu.desktop.in > $(DESTDIR)$(DATADIR)/kio/servicemenus/$(APP).desktop
+	chmod 755 $(DESTDIR)$(DATADIR)/kio/servicemenus/$(APP).desktop
+	$(SUBST) data/nautilus-script.in > "$(DESTDIR)$(DATADIR)/nautilus/scripts/Post to Bluesky"
+	chmod 755 "$(DESTDIR)$(DATADIR)/nautilus/scripts/Post to Bluesky"
+	$(SUBST) data/post-to-bluesky.nemo_action.in > $(DESTDIR)$(DATADIR)/nemo/actions/post-to-bluesky.nemo_action
 	-[ -n "$(DESTDIR)" ] || update-desktop-database -q $(DATADIR)/applications 2>/dev/null
 	-[ -n "$(DESTDIR)" ] || xdg-mime default $(APP).Open.desktop x-scheme-handler/at 2>/dev/null
 	@echo "Installed. Next: atproto-user-sync set <did> && make enable"
@@ -64,6 +71,8 @@ uninstall: disable
 		$(DESTDIR)$(UNITDIR)/atproto-user-sync-daemon.service
 	rm -f $(DESTDIR)$(DATADIR)/applications/$(APP).desktop $(DESTDIR)$(DATADIR)/applications/$(APP).Open.desktop \
 		$(DESTDIR)$(DATADIR)/dbus-1/services/$(APP).service \
-		$(DESTDIR)$(DATADIR)/krunner/dbusplugins/$(APP).desktop
+		$(DESTDIR)$(DATADIR)/krunner/dbusplugins/$(APP).desktop \
+		$(DESTDIR)$(DATADIR)/kio/servicemenus/$(APP).desktop "$(DESTDIR)$(DATADIR)/nautilus/scripts/Post to Bluesky" \
+		$(DESTDIR)$(DATADIR)/nemo/actions/post-to-bluesky.nemo_action
 	-[ -n "$(DESTDIR)" ] || update-desktop-database -q $(DATADIR)/applications 2>/dev/null
 	-systemctl --user daemon-reload
