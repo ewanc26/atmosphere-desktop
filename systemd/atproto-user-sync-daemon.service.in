@@ -1,0 +1,15 @@
+[Unit]
+Description=AT Protocol desktop service (search and notifications)
+Documentation=https://github.com/ewanc26/atproto-user-sync
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+Type=dbus
+BusName=uk.ewancroft.AtprotoUserSync
+ExecStart=@BINDIR@/atproto-user-sync daemon
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=graphical-session.target
