@@ -6,6 +6,7 @@ import struct
 import tempfile
 import time
 import unittest
+import unittest.mock
 import zlib
 from pathlib import Path
 
@@ -332,6 +333,13 @@ class Notifications(unittest.TestCase):
         self.assertEqual(self.shown, [])
         self.assertEqual(self.cursor.load(), "2026-12-15T10:00:02Z")
 
+    def test_first_run_with_no_notifications_still_shows_the_first_ones(self):
+        self.assertEqual(self.poll([]), 0)
+        self.assertIsNotNone(self.cursor.load())
+        fresh = note("follow", 1, indexedAt=post.now())
+        self.assertEqual(self.poll([fresh]), 1)
+        self.assertEqual(self.shown[0].summary, "Bob followed you")
+
     def test_only_new_unread_shown_once(self):
         self.poll([note("like", 1)])
         notes = [note("reply", 3), note("follow", 2), note("like", 4, read=True), note("like", 1)]
@@ -404,3 +412,35 @@ class Composer(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DaemonPoller(unittest.TestCase):
+    """The daemon's poller opens its session lazily and retries."""
+
+    def test_locked_keyring_and_offline_are_temporary_then_recover(self):
+        from atproto_user_sync import cli
+        from atproto_user_sync.atproto import TemporaryError
+        from atproto_user_sync.keyring import KeyringUnavailable
+
+        attempts = []
+
+        def flaky_open(args, cfg):
+            attempts.append(1)
+            if len(attempts) == 1:
+                raise KeyringUnavailable("keyring locked")
+            if len(attempts) == 2:
+                raise NetworkError("offline")
+            pds = FakePDS()
+            pds.notifications = []
+            return Session.login(pds, IDENT, "app-pass", MemoryStore())
+
+        with tempfile.TemporaryDirectory() as d, unittest.mock.patch.object(cli, "open_session", flaky_open), \
+                unittest.mock.patch.dict("os.environ", {"XDG_STATE_HOME": d}):
+            check = cli.notification_poller(None, {}, lambda item: None)
+            with self.assertRaises(TemporaryError):
+                check()
+            with self.assertRaises(TemporaryError):
+                check()
+            self.assertEqual(check(), 0)
+            self.assertEqual(check(), 0)
+        self.assertEqual(len(attempts), 3)  # the session is kept once it works
