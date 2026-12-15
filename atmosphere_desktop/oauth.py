@@ -222,12 +222,15 @@ class OAuthSession:
             if session.expires_at and session.expires_at - time.time() >= REFRESH_MARGIN:
                 return
             lib = wolfram._lib_or_raise()
+            # Wolfram checks the token's subject DID, so use the same PLC
+            # directory as sign-in; a new process starts on plc.directory.
+            wolfram.set_plc_directory(self.client.plc_url)
             server_doc = self._material["server"].encode()
             server = wolfram.parse_server_metadata(server_doc, self.ident.pds)
             transport = lib.wf_xrpc_client_new(self.ident.pds.encode())
             if self.client.ca_file:
                 lib.wf_xrpc_client_set_ca_bundle(transport, self.client.ca_file.encode())
-            auth = wolfram.ClientAuth(client_id=self._material["client_id"].encode(),
+            auth =wolfram.ClientAuth(client_id=self._material["client_id"].encode(),
                                       authorization_server_issuer=None,
                                       signing_key=None, key_id=None)
             try:

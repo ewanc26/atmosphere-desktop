@@ -133,10 +133,11 @@ class OAuthSessionCallTests(unittest.TestCase):
 
 class RefreshTests(unittest.TestCase):
 
-    def _refresh(self, status, last_error):
+    def _refresh(self, status, last_error, plc_url=None):
         store = MemoryStore()
         store.save(DID, _oauth_secret())
-        session = oauth.OAuthSession(Client(), IDENT, store, _oauth_secret(), "x")
+        client = Client(plc_url=plc_url) if plc_url else Client()
+        session = oauth.OAuthSession(client, IDENT, store, _oauth_secret(), "x")
         lib = mock.Mock()
         lib.wf_oauth_session_refresh.return_value = status
         lib.wf_xrpc_last_error.return_value = last_error
@@ -145,10 +146,16 @@ class RefreshTests(unittest.TestCase):
              mock.patch("atmosphere_desktop.oauth.wolfram.session_from_json", return_value=expired), \
              mock.patch("atmosphere_desktop.oauth.wolfram.parse_server_metadata"), \
              mock.patch("atmosphere_desktop.oauth.wolfram.session_free"), \
+             mock.patch("atmosphere_desktop.oauth.wolfram.set_plc_directory") as plc, \
              mock.patch("atmosphere_desktop.oauth.ctypes.byref", side_effect=lambda o: o):
             with self.assertRaises(oauth.OAuthError) as cm:
                 session._refresh_if_due()
+        self.plc = plc
         return str(cm.exception), lib
+
+    def test_a_refresh_uses_the_configured_plc_directory(self):
+        self._refresh(4, None, plc_url="https://plc.sandbox.test")
+        self.plc.assert_called_once_with("https://plc.sandbox.test")
 
     def test_a_failed_refresh_names_the_servers_error(self):
         message, lib = self._refresh(4, b"invalid_grant")
