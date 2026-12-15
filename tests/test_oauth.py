@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from atmosphere_desktop import oauth
-from atmosphere_desktop.atproto import Client, Identity, XrpcError
+from atmosphere_desktop.atproto import Client, Identity, ProfileError, XrpcError
 from atmosphere_desktop.keyring import MemoryStore
 from atmosphere_desktop.session import Session, open_session
 
@@ -129,6 +129,17 @@ class OAuthSessionCallTests(unittest.TestCase):
             with self.assertRaises(XrpcError):
                 session.call("app.test.query")
         self.assertEqual(client.json_request.call_count, 1)
+
+
+class LogoutTests(unittest.TestCase):
+
+    def test_a_failed_revocation_still_clears_the_local_session(self):
+        store = MemoryStore()
+        store.save(DID, _oauth_secret())
+        session = oauth.OAuthSession(Client(), IDENT, store, _oauth_secret(), "x")
+        with mock.patch.object(oauth.OAuthSession, "_revoke", side_effect=ProfileError("offline")):
+            session.logout()
+        self.assertIsNone(store.load(DID))
 
 
 class SessionDispatchTests(unittest.TestCase):
