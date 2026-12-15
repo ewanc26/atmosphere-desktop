@@ -1,4 +1,0 @@
-[D-BUS Service]
-Name=uk.ewancroft.AtprotoUserSync
-Exec=@BINDIR@/atproto-user-sync daemon
-SystemdService=atproto-user-sync-daemon.service
