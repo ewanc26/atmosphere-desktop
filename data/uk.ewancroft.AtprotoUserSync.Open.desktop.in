@@ -1,9 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=AT Protocol links
-Comment=Open at:// links in your web client
-Exec=@BINDIR@/atproto-user-sync open %u
-Icon=web-browser
-Terminal=false
-NoDisplay=true
-MimeType=x-scheme-handler/at;x-scheme-handler/web+at;
