@@ -16,9 +16,9 @@ import json
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path.home() / ".local/lib/atproto-user-sync"))
+sys.path.insert(0, str(Path.home() / ".local/lib/atmosphere-desktop"))
 
-from atproto_user_sync import cli, session  # noqa: E402
+from atmosphere_desktop import cli, session  # noqa: E402
 
 feed = Path(sys.argv[1])
 real_call = session.Session.call

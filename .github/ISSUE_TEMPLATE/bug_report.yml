@@ -20,7 +20,7 @@ body:
     id: logs
     attributes:
       label: Logs or error output
-      description: Output of `atproto-user-sync sync`, or `journalctl --user -u atproto-user-sync.service`. Please leave out anything you would rather not share.
+      description: Output of `atmosphere-desktop sync`, or `journalctl --user -u atmosphere-desktop.service`. Please leave out anything you would rather not share.
   - type: input
     id: version
     attributes:

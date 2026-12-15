@@ -5,8 +5,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from atproto_user_sync.atproto import ProfileError, TemporaryError
-from atproto_user_sync.sync import (LocalWriteError, Paths, SyncError, load_state, normalise_name,
+from atmosphere_desktop.atproto import ProfileError, TemporaryError
+from atmosphere_desktop.sync import (LocalWriteError, Paths, SyncError, load_state, normalise_name,
                                     prepare_image, sha256, sync)
 from tests.fakes import DID, IMG_A, IMG_B, AccountInactive, FakeAccounts, FakeClient, NetworkError, png
 
@@ -120,7 +120,7 @@ class Drift(Base):
     def test_unreadable_icon_is_not_rewritten_every_run(self):
         self.run_sync()
         self.accounts.writes.clear()
-        with mock.patch("atproto_user_sync.sync.file_sha256",
+        with mock.patch("atmosphere_desktop.sync.file_sha256",
                         side_effect=lambda p: None if str(p) == self.accounts.icon else sha256(Path(p).read_bytes())):
             r = self.run_sync()
         self.assertEqual((r.changes, self.accounts.writes), ([], []))
@@ -266,14 +266,14 @@ class PartialFailure(Base):
         self.run_sync()
         self.assertEqual(target.read_bytes(), IMG_B)
         self.assertFalse(self.paths.face.is_symlink())
-        self.assertTrue((self.paths.home / ".face.before-atproto-user-sync").is_symlink())
+        self.assertTrue((self.paths.home / ".face.before-atmosphere-desktop").is_symlink())
 
     def test_existing_face_is_backed_up_once(self):
         self.paths.face.write_bytes(IMG_B)
         self.run_sync()
         self.client.cid, self.client.data = "bafkreibbbbbbbb", png((0, 255, 0))
         self.run_sync()
-        self.assertEqual((self.paths.home / ".face.before-atproto-user-sync").read_bytes(), IMG_B)
+        self.assertEqual((self.paths.home / ".face.before-atmosphere-desktop").read_bytes(), IMG_B)
 
     @unittest.skipIf(os.geteuid() == 0, "root ignores permissions")
     def test_read_only_home(self):
@@ -304,7 +304,7 @@ class PartialFailure(Base):
                 raise OSError(28, "No space left on device")
             return real(src, dst)
 
-        with mock.patch("atproto_user_sync.sync.os.replace", side_effect=replace):
+        with mock.patch("atmosphere_desktop.sync.os.replace", side_effect=replace):
             r = self.run_sync()
         self.assertTrue(any("No space" in str(e) for e in r.errors))
         self.assertEqual(self.icon_bytes(), IMG_A)
@@ -336,7 +336,7 @@ class Concurrency(Base):
 
 class Images(unittest.TestCase):
     def test_fallback_checks_without_pixbuf(self):
-        from atproto_user_sync.sync import _check_without_pixbuf
+        from atmosphere_desktop.sync import _check_without_pixbuf
 
         self.assertEqual(_check_without_pixbuf(IMG_A), IMG_A)
         for bad in (IMG_A[:-12], b"GIF89a....", b"\xff\xd8\xff\xe0 no end marker", b"RIFF\x00\x00\x00\x00WEBP"):

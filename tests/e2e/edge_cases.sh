@@ -37,7 +37,7 @@ hash_of() { if [ -f "$1" ]; then sha256sum "$1" | cut -c1-12; else echo none; fi
 icon_hash() { hash_of "/var/lib/AccountsService/icons/$USER_NAME"; }
 face_hash() { hash_of "$HOME_/.face"; }
 said() { grep -qi -- "$1" <<<"$OUT"; }
-sync_() { OUT=$(U "atproto-user-sync sync 2>&1"); CODE=$?; echo "$OUT" | sed 's/^/    | /'; }
+sync_() { OUT=$(U "atmosphere-desktop sync 2>&1"); CODE=$?; echo "$OUT" | sed 's/^/    | /'; }
 check() {  # description, condition...
   local what=$1; shift
   if "$@"; then echo "  PASS $what"; PASS=$((PASS + 1)); else echo "  FAIL $what"; FAIL=$((FAIL + 1)); fi
@@ -47,7 +47,7 @@ restore() {
   systemctl unmask accounts-daemon >/dev/null 2>&1; systemctl start accounts-daemon
   ip route del blackhole "$GATEWAY" 2>/dev/null
   xrpc_auth com.atproto.server.activateAccount 2>/dev/null
-  chmod -R u+w "$HOME_/.local/state/atproto-user-sync" 2>/dev/null
+  chmod -R u+w "$HOME_/.local/state/atmosphere-desktop" 2>/dev/null
   rmdir "$HOME_/.face" 2>/dev/null
 }
 trap restore EXIT
@@ -109,18 +109,18 @@ ip route add blackhole "$GATEWAY"; sync_; ip route del blackhole "$GATEWAY"
 check "exit 75" [ "$CODE" = 75 ]
 
 echo "== 8. two syncs at once"
-U "atproto-user-sync sync >/tmp/edge-1.log 2>&1 & atproto-user-sync sync >/tmp/edge-2.log 2>&1; wait"
+U "atmosphere-desktop sync >/tmp/edge-1.log 2>&1 & atmosphere-desktop sync >/tmp/edge-2.log 2>&1; wait"
 check "one ran, the other backed off" grep -q "already running" /tmp/edge-1.log /tmp/edge-2.log
 check "the other one finished normally" grep -qv "already running" /tmp/edge-1.log /tmp/edge-2.log
 
 echo "== 9. corrupt state file"
-echo '{broken' > "$HOME_/.local/state/atproto-user-sync/state.json"
+echo '{broken' > "$HOME_/.local/state/atmosphere-desktop/state.json"
 sync_; check "recovers with exit 0" [ "$CODE" = 0 ]
 
 echo "== 10. read-only state directory"
 seed --name "Edge RO"
-chmod a-w "$HOME_/.local/state/atproto-user-sync"
-sync_; chmod u+w "$HOME_/.local/state/atproto-user-sync"
+chmod a-w "$HOME_/.local/state/atmosphere-desktop"
+sync_; chmod u+w "$HOME_/.local/state/atmosphere-desktop"
 check "exit 73" [ "$CODE" = 73 ]; check "says why" said "permission denied"
 sync_
 

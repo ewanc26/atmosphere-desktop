@@ -1,10 +1,10 @@
 <p align="center">
-  <a href="https://github.com/ewanc26/atproto-user-sync/actions/workflows/ci.yml"><img src="https://github.com/ewanc26/atproto-user-sync/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/ewanc26/atproto-user-sync?label=licence" alt="Licence"></a>
+  <a href="https://github.com/ewanc26/atmosphere-desktop/actions/workflows/ci.yml"><img src="https://github.com/ewanc26/atmosphere-desktop/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/ewanc26/atmosphere-desktop?label=licence" alt="Licence"></a>
   <a href="https://github.com/sponsors/ewanc26"><img src="https://img.shields.io/github/sponsors/ewanc26?logo=githubsponsors&logoColor=white&label=sponsors" alt="Sponsor"></a>
 </p>
 
-# atproto-user-sync
+# atmosphere-desktop
 
 Bluesky and the AT Protocol, built into the Linux desktop.
 
@@ -44,7 +44,7 @@ extension for one of them.
 | ------- | --- | ------------- | ---------- |
 | Account name and picture | Your display name and avatar become the account's real name and picture, everywhere the desktop shows them | AccountsService (D-Bus), `~/.face` | No |
 | Notifications | Replies, mentions, quotes, likes, reposts and follows appear as desktop notifications; clicking one opens it | `org.freedesktop.Notifications` | Yes |
-| Posting | `atproto-user-sync post`, or the post window, with links, mentions, hashtags, up to four images and alt text | Desktop entry | Yes |
+| Posting | `atmosphere-desktop post`, or the post window, with links, mentions, hashtags, up to four images and alt text | Desktop entry | Yes |
 | Sharing | "Post to Bluesky" on images and text files in Nautilus, Dolphin and Nemo | Each file manager's own action format | Yes |
 | `at://` links | Any `at://` link opens in your web client, from browsers, chat apps or `xdg-open` | `x-scheme-handler/at` | No |
 | Account search | Type `@` and a name in GNOME's Activities search or KRunner | GNOME `SearchProvider2`, KDE `krunner1` | No |
@@ -76,11 +76,11 @@ search.
 ## Install
 
 ```sh
-git clone https://github.com/ewanc26/atproto-user-sync
-cd atproto-user-sync
+git clone https://github.com/ewanc26/atmosphere-desktop
+cd atmosphere-desktop
 make install                              # into ~/.local; needs ~/.local/bin on your PATH
-atproto-user-sync set did:plc:abc123...   # your DID; a handle also works
-atproto-user-sync sync
+atmosphere-desktop set did:plc:abc123...   # your DID; a handle also works
+atmosphere-desktop sync
 make enable                               # sync at login and every 6 hours, start the background service
 ```
 
@@ -89,8 +89,8 @@ To post and get notifications, sign in with an
 password):
 
 ```sh
-atproto-user-sync login
-atproto-user-sync notifications on
+atmosphere-desktop login
+atmosphere-desktop notifications on
 make enable                               # again, so the service picks it up
 ```
 
@@ -100,27 +100,35 @@ log out and in. KRunner needs nothing extra.
 
 To uninstall: `make uninstall` (and `sudo make uninstall-gnome-search` if you
 installed it). Your config, state, keyring entry and current name and picture
-stay as they are. `atproto-user-sync logout` removes the keyring entry; delete
-`~/.config/atproto-user-sync` and `~/.local/state/atproto-user-sync` to remove
+stay as they are. `atmosphere-desktop logout` removes the keyring entry; delete
+`~/.config/atmosphere-desktop` and `~/.local/state/atmosphere-desktop` to remove
 the rest.
 
 For a system-wide install: `sudo make install PREFIX=/usr/local UNITDIR=/usr/lib/systemd/user`.
 
+Renamed from atproto-user-sync: if you installed that, run `make uninstall`
+from this checkout first (it removes the old command, units and desktop
+files too), then `make install && make enable`. Your existing config in
+`~/.config/atproto-user-sync`, state in `~/.local/state/atproto-user-sync`
+and keyring entry are still read, so the linked account and sign-in carry
+over. Move the two directories to `atmosphere-desktop` whenever you like;
+the new name wins if both exist.
+
 ## Usage
 
 ```
-atproto-user-sync set <did>               link this account to a profile
-atproto-user-sync sync [-n] [-f]          apply the profile now (-n: dry run, -f: rewrite anyway)
-atproto-user-sync status                  show the linked DID and last sync
-atproto-user-sync unlink                  stop syncing; leaves name and picture in place
+atmosphere-desktop set <did>               link this account to a profile
+atmosphere-desktop sync [-n] [-f]          apply the profile now (-n: dry run, -f: rewrite anyway)
+atmosphere-desktop status                  show the linked DID and last sync
+atmosphere-desktop unlink                  stop syncing; leaves name and picture in place
 
-atproto-user-sync login                   sign in with an app password (kept in the keyring)
-atproto-user-sync logout                  sign out and remove it from the keyring
-atproto-user-sync post "text" [-i IMG -a ALT]...   publish a post ("-" reads standard input)
-atproto-user-sync compose [FILES...]      open the post window, optionally with files attached
-atproto-user-sync open <at://...>         open an at:// link (--print to just show the address)
-atproto-user-sync notifications on|off|check
-atproto-user-sync daemon                  the background service (started for you)
+atmosphere-desktop login                   sign in with an app password (kept in the keyring)
+atmosphere-desktop logout                  sign out and remove it from the keyring
+atmosphere-desktop post "text" [-i IMG -a ALT]...   publish a post ("-" reads standard input)
+atmosphere-desktop compose [FILES...]      open the post window, optionally with files attached
+atmosphere-desktop open <at://...>         open an at:// link (--print to just show the address)
+atmosphere-desktop notifications on|off|check
+atmosphere-desktop daemon                  the background service (started for you)
 ```
 
 ### Give your DID
@@ -143,7 +151,7 @@ Global options, which `set` also saves to the config:
   `https://public.api.bsky.app`; pass `""` to disable it)
 - `--ca-file FILE`: extra CA certificate, for test networks with a private CA
 
-Further settings live in `~/.config/atproto-user-sync/config.json`:
+Further settings live in `~/.config/atmosphere-desktop/config.json`:
 
 | Key | Default | Meaning |
 | --- | ------- | ------- |
@@ -257,7 +265,7 @@ When several things go wrong at once, the most serious code wins.
 - **Nothing is written to your account** except posts and images you choose
   to publish. Your profile is never changed.
 - **Stored locally:** your DID, handle, display name, avatar CID and a hash of
-  the picture in `~/.local/state/atproto-user-sync/state.json`, and the time
+  the picture in `~/.local/state/atmosphere-desktop/state.json`, and the time
   of the newest notification shown in `notifications.json` beside it. The
   account picture set through AccountsService is readable by other local
   users, as account pictures always are.
@@ -274,8 +282,8 @@ When several things go wrong at once, the most serious code wins.
   client and can be built as a shared library, so the next step is a small
   ctypes binding to it; that is future work. Until then, a revocable app
   password in the keyring is the safer simple option.
-- **One background service.** `atproto-user-sync daemon` owns
-  `uk.ewancroft.AtprotoUserSync` on the session bus, serves both search
+- **One background service.** `atmosphere-desktop daemon` owns
+  `uk.ewancroft.AtmosphereDesktop` on the session bus, serves both search
   interfaces and polls notifications. D-Bus starts it on demand for search;
   `make enable` starts it at login. With notifications off it exits after five
   idle minutes.

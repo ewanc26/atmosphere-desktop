@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Guidance for AI coding agents working in **atproto-user-sync**.
+Guidance for AI coding agents working in **atmosphere-desktop**.
 
 ## Project overview
 

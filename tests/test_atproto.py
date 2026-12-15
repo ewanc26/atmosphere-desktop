@@ -12,8 +12,8 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest import mock
 
-from atproto_user_sync import atproto
-from atproto_user_sync.atproto import (AccountInactive, Client, NetworkError, ProfileError, TemporaryError,
+from atmosphere_desktop import atproto
+from atmosphere_desktop.atproto import (AccountInactive, Client, NetworkError, ProfileError, TemporaryError,
                                        XrpcError, _blob_ref, _doc_pds, cid_matches)
 
 DID = "did:plc:aaaaaaaaaaaaaaaaaaaaaaaa"
@@ -211,7 +211,7 @@ class Options(unittest.TestCase):
     def test_empty_resolver_disables_fallback(self):
         import argparse
 
-        from atproto_user_sync.cli import make_client
+        from atmosphere_desktop.cli import make_client
 
         args = argparse.Namespace(plc_url=None, resolver_url="", ca_file=None)
         self.assertIsNone(make_client(args, {}).resolver_url)

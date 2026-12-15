@@ -7,8 +7,8 @@ import struct
 import zlib
 from pathlib import Path
 
-from atproto_user_sync.accounts import MAX_ICON_BYTES, AccountsError
-from atproto_user_sync.atproto import AccountInactive, Identity, NetworkError, Profile
+from atmosphere_desktop.accounts import MAX_ICON_BYTES, AccountsError
+from atmosphere_desktop.atproto import AccountInactive, Identity, NetworkError, Profile
 
 DID = "did:plc:aaaaaaaaaaaaaaaaaaaaaaaa"
 
