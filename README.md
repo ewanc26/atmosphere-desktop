@@ -45,14 +45,17 @@ extension for one of them.
 | Account name and picture | Your display name and avatar become the account's real name and picture, everywhere the desktop shows them | AccountsService (D-Bus), `~/.face` | No |
 | Notifications | Replies, mentions, quotes, likes, reposts and follows appear as desktop notifications; clicking one opens it | `org.freedesktop.Notifications` | Yes |
 | Posting | `atproto-user-sync post`, or the post window, with links, mentions, hashtags, up to four images and alt text | Desktop entry | Yes |
-| Sharing | "Open with AT Protocol" on images and text files in any file manager | Desktop entry `MimeType` | Yes |
+| Sharing | "Post to Bluesky" on images and text files in Nautilus, Dolphin and Nemo | Each file manager's own action format | Yes |
 | `at://` links | Any `at://` link opens in your web client, from browsers, chat apps or `xdg-open` | `x-scheme-handler/at` | No |
 | Account search | Type `@` and a name in GNOME's Activities search or KRunner | GNOME `SearchProvider2`, KDE `krunner1` | No |
-| Credentials | Your app password is kept in the desktop keyring | Secret Service (GNOME Keyring, KWallet, KeePassXC) | n/a |
+| Credentials | Your app password is kept in the desktop keyring | Secret Service (GNOME Keyring; KWallet and KeePassXC also provide it) | n/a |
 
-Search is the only part with desktop-specific code, because there is no
-cross-desktop search standard; GNOME and KDE each get a small D-Bus
-interface on the same background service.
+Search and the file manager actions are the only desktop-specific parts,
+because there is no cross-desktop standard for either. Search is a small
+D-Bus interface each for GNOME and KDE on the same background service. The
+file manager entries are small files in each one's own format. The post
+window deliberately does not register for image types: that would make it
+the default app for opening photos.
 
 Everything that only reads public data works without signing in.
 
@@ -218,8 +221,9 @@ Further settings live in `~/.config/atproto-user-sync/config.json`:
   your web client; anything else opens in a record browser. Malformed links
   are refused, and only `https` addresses are ever opened.
 - **Search only leaves your computer when you ask it to.** Desktop search sees
-  everything you type, so only queries starting with `@` are sent to the
-  search API. Searching for files and apps is never sent anywhere.
+  everything you type (KRunner passes every query to every runner), so the
+  service itself drops anything not starting with `@` before it reaches the
+  network. Searching for files and apps is never sent anywhere.
 
 ### Exit codes
 
@@ -265,9 +269,10 @@ When several things go wrong at once, the most serious code wins.
   whole tool needs only the standard library on top, with no build step.
 - **Why app passwords and not OAuth.** OAuth for AT Protocol needs DPoP-bound
   tokens and pushed authorisation requests. That protocol code belongs in
-  [Wolfram](https://github.com/ewanc26/wolfram), a C SDK for the AT Protocol, rather than
-  being written a second time here; once Wolfram has Python bindings or a
-  small helper binary, sign-in can move to it. Until then, a revocable app
+  [Wolfram](https://github.com/ewanc26/wolfram), a C SDK for the AT Protocol,
+  rather than being written a second time here. Wolfram already has the OAuth
+  client and can be built as a shared library, so the next step is a small
+  ctypes binding to it; that is future work. Until then, a revocable app
   password in the keyring is the safer simple option.
 - **One background service.** `atproto-user-sync daemon` owns
   `uk.ewancroft.AtprotoUserSync` on the session bus, serves both search
@@ -290,16 +295,31 @@ private AT Protocol network:
   back;
 - `at://` links through `gio open` to the default browser;
 - notifications shown by GNOME Shell, with escaped markup, and clicking one
-  opening the right post;
-- GNOME Activities search and the KRunner interface returning accounts, and
-  opening a result;
-- D-Bus activation and `make enable`.
+  opening the right post; the service started offline and with no
+  notifications yet, then catching up by itself once the network returned;
+- GNOME Activities search returning accounts, and opening a result;
+- D-Bus activation, `make enable`, and that image and text files still open
+  in their usual apps after installing.
 
-The sandbox has no AppView, so notifications used a stand-in for the one
-AppView query (`tests/e2e/fake_appview.py`); everything else in that path was
-real. KRunner was tested over D-Bus but not inside Plasma. Account sync was
-tested earlier on GDM, LightDM, the GNOME lock screen, GNOME Settings and KDE
-Plasma 6.8.
+On Fedora 44 with KDE Plasma 6.8:
+
+- the real KRunner loading the runner and querying it for `@` searches;
+- the `at:` link handler registration, and that Gwenview and Kate stay the
+  defaults for images and text.
+
+Not yet tested:
+
+- **KWallet.** Plasma 6's `ksecretd` provides the Secret Service and was
+  running, but creating the first wallet needs its setup dialog, which could
+  not be completed headless. GNOME Keyring is the only keyring verified.
+- **Plasma's notification pop-ups and the Dolphin and Nemo menu entries**,
+  which need a full Plasma or Cinnamon session.
+- **A real AppView.** The sandbox has none, so notifications used a stand-in
+  for the one AppView query (`tests/e2e/fake_appview.py`); everything else in
+  that path was real.
+
+Account sync was tested earlier on GDM, LightDM, the GNOME lock screen, GNOME
+Settings and KDE Plasma 6.8.
 
 ## Development
 
