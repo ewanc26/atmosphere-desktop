@@ -1,0 +1,7 @@
+[Nemo Action]
+Name=Post to Bluesky
+Comment=Share the selected files to your AT Protocol account
+Exec=@BINDIR@/atproto-user-sync compose %F
+Icon-Name=document-send
+Selection=notnone
+Extensions=png;jpg;jpeg;webp;gif;bmp;avif;txt;
