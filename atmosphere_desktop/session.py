@@ -25,6 +25,18 @@ class AuthError(ProfileError):
     """Not signed in, or the stored app password no longer works."""
 
 
+def pds_transport(client):
+    """The transport for PDS calls: libwolfram's when it is installed, else `client`.
+
+    Only a real atproto.Client is swapped, so test doubles keep their own
+    `json_request`. Without libwolfram the app-password path is unchanged."""
+    from . import wolfram
+    if isinstance(client, Client) and wolfram.available():
+        from .xrpc import WolframPds
+        return WolframPds(ca_file=client.ca_file)
+    return client
+
+
 def _jwt_expiry(token: str) -> float | None:
     try:
         payload = token.split(".")[1]
@@ -38,6 +50,7 @@ def _jwt_expiry(token: str) -> float | None:
 class Session:
     def __init__(self, client: Client, ident: Identity, store, appview: str = DEFAULT_APPVIEW):
         self.client, self.ident, self.store, self.appview = client, ident, store, appview
+        self.http = pds_transport(client)
         self._secret = store.load(ident.did)
         if not self._secret or not self._secret.get("password"):
             raise AuthError(f"not signed in as {ident.did}; run 'atmosphere-desktop login'")
@@ -47,7 +60,7 @@ class Session:
     @classmethod
     def login(cls, client: Client, ident: Identity, password: str, store,
               appview: str = DEFAULT_APPVIEW) -> "Session":
-        tokens = cls._create(client, ident, password)
+        tokens = cls._create(pds_transport(client), ident, password)
         store.save(ident.did, {"password": password, **tokens})
         return cls(client, ident, store, appview)
 
@@ -73,7 +86,7 @@ class Session:
         refresh = self._secret.get("refreshJwt")
         if refresh:
             try:
-                self.client.json_request(f"{self.ident.pds}/xrpc/com.atproto.server.deleteSession",
+                self.http.json_request(f"{self.ident.pds}/xrpc/com.atproto.server.deleteSession",
                                          data=b"", headers={"Authorization": f"Bearer {refresh}"})
             except ProfileError:
                 pass  # the keyring entry goes either way
@@ -89,7 +102,7 @@ class Session:
         refresh = self._secret.get("refreshJwt")
         if refresh:
             try:
-                res = self.client.json_request(
+                res = self.http.json_request(
                     f"{self.ident.pds}/xrpc/com.atproto.server.refreshSession",
                     data=b"", headers={"Authorization": f"Bearer {refresh}"})
                 if isinstance(res.get("accessJwt"), str) and isinstance(res.get("refreshJwt"), str):
@@ -97,7 +110,7 @@ class Session:
                     return
             except XrpcError:
                 pass  # expired or revoked: fall back to the app password
-        self._save(self._create(self.client, self.ident, self._secret["password"]))
+        self._save(self._create(self.http, self.ident, self._secret["password"]))
 
     def _access(self) -> str:
         token = self._secret.get("accessJwt")
@@ -126,7 +139,7 @@ class Session:
             if content_type:
                 headers["Content-Type"] = content_type
             try:
-                return self.client.json_request(url, body=body, data=data, headers=headers)
+                return self.http.json_request(url, body=body, data=data, headers=headers)
             except XrpcError as e:
                 if attempt == 0 and (e.status == 401 or e.error in ("ExpiredToken", "InvalidToken")):
                     self._renew()

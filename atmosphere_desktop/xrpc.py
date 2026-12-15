@@ -1,13 +1,15 @@
 """Generic XRPC calls through libwolfram's transport.
 
 Wolfram (https://github.com/ewanc26/wolfram) owns the HTTP, JSON envelope and
-retry handling. This module only exposes three calls, query, procedure and
-blob upload, with JSON in and JSON out, so the app does not build its own
-HTTP requests for the PDS. Bearer-token sessions (app passwords) attach their
-access token with `Xrpc.set_bearer`.
+retry handling. This module exposes query, procedure and blob upload with JSON
+in and JSON out, so the app does not build its own HTTP requests for the PDS.
 
-The module needs libwolfram (see `wolfram.available()`). Callers that must
-work without it should check that first.
+`WolframPds` has the same `json_request` shape as `atproto.Client`, so the
+app-password session can use either transport. It is used only when the real
+client is in use and libwolfram is installed; without the library the app
+keeps using `atproto.Client` (see session.pds_transport).
+
+The module needs libwolfram (see `wolfram.available()`).
 """
 
 from __future__ import annotations
@@ -15,20 +17,22 @@ from __future__ import annotations
 import ctypes
 import json
 from ctypes import POINTER, Structure, byref, c_char_p, c_long, c_size_t, c_uint, c_void_p
+from urllib.parse import parse_qsl, urlsplit
 
-from . import wolfram
+from . import atproto
 from .wolfram import WF_OK, WolframError, _check, _lib_or_raise
 
 
 class XrpcError(Exception):
     """The server answered with a non-2xx status, or the call failed."""
 
-    def __init__(self, nsid: str, status: int, message: str | None):
-        text = message or f"status {status}"
+    def __init__(self, nsid: str, status: int, message: str | None, error: str | None = None):
+        text = message or error or f"status {status}"
         super().__init__(f"{nsid} failed: {text}")
         self.nsid = nsid
         self.status = status
         self.message = message
+        self.error = error
 
 
 class Param(Structure):
@@ -53,7 +57,11 @@ _SIGNATURES = {
     "wf_xrpc_client_set_user_agent": (ctypes.c_int, [c_void_p, c_char_p]),
     "wf_xrpc_query_params": (ctypes.c_int, [c_void_p, c_char_p, POINTER(Param), c_size_t,
                                            POINTER(Response)]),
+    "wf_xrpc_query_params_via": (ctypes.c_int, [c_void_p, c_char_p, c_char_p, POINTER(Param),
+                                               c_size_t, POINTER(Response)]),
     "wf_xrpc_procedure": (ctypes.c_int, [c_void_p, c_char_p, c_char_p, POINTER(Response)]),
+    "wf_xrpc_procedure_via": (ctypes.c_int, [c_void_p, c_char_p, c_char_p, c_char_p,
+                                            POINTER(Response)]),
     "wf_xrpc_upload_blob": (ctypes.c_int, [c_void_p, c_char_p, c_void_p, c_size_t, c_char_p,
                                           POINTER(Response)]),
     "wf_response_free": (None, [POINTER(Response)]),
@@ -74,14 +82,15 @@ def _body_text(resp: Response) -> str:
     return ctypes.string_at(resp.body, resp.body_len).decode("utf-8", "replace")
 
 
-def _error_message(body: str) -> str | None:
+def _error_fields(body: str) -> tuple[str | None, str | None]:
+    """(error name, message) from an XRPC error envelope, when there is one."""
     try:
         obj = json.loads(body)
     except ValueError:
-        return body.strip() or None
+        return None, (body.strip() or None)
     if isinstance(obj, dict):
-        return obj.get("message") or obj.get("error")
-    return None
+        return obj.get("error"), obj.get("message")
+    return None, None
 
 
 class Xrpc:
@@ -125,8 +134,8 @@ class Xrpc:
         finally:
             self._lib.wf_response_free(byref(resp))
         if status != WF_OK or not (200 <= code < 300):
-            raise XrpcError(nsid, code, _error_message(body) or
-                            self._last_error())
+            error, message = _error_fields(body)
+            raise XrpcError(nsid, code, message or self._last_error(), error)
         if not body:
             return {}
         try:
@@ -141,27 +150,42 @@ class Xrpc:
         text = self._lib.wf_xrpc_last_error(self._client)
         return text.decode("utf-8", "replace") if text else None
 
-    def query(self, nsid: str, params: dict | None = None) -> dict:
-        """GET an XRPC query. Lists become repeated parameters."""
+    @staticmethod
+    def _params(params: dict | None) -> list[tuple[bytes, bytes]]:
         pairs = []
         for key, value in (params or {}).items():
             values = value if isinstance(value, (list, tuple)) else [value]
             for item in values:
                 if item is None:
                     continue
-                pairs.append((str(key).encode(),
-                              (str(item).lower() if isinstance(item, bool) else str(item)).encode()))
+                text = str(item).lower() if isinstance(item, bool) else str(item)
+                pairs.append((str(key).encode(), text.encode()))
+        return pairs
+
+    def query(self, nsid: str, params: dict | None = None, *, proxy: str | None = None) -> dict:
+        """GET an XRPC query. Lists become repeated parameters.
+
+        `proxy` is an atproto-proxy service, e.g. "did:web:api.bsky.app#bsky_appview"."""
+        pairs = self._params(params)
         arr = (Param * len(pairs))(*[Param(k, v) for k, v in pairs])
         resp = Response()
-        status = self._lib.wf_xrpc_query_params(self._client, nsid.encode(), arr, len(pairs),
-                                                byref(resp))
+        if proxy:
+            status = self._lib.wf_xrpc_query_params_via(self._client, proxy.encode(),
+                                                        nsid.encode(), arr, len(pairs), byref(resp))
+        else:
+            status = self._lib.wf_xrpc_query_params(self._client, nsid.encode(), arr, len(pairs),
+                                                    byref(resp))
         return self._finish(nsid, status, resp)
 
-    def procedure(self, nsid: str, body: dict | None = None) -> dict:
-        """POST an XRPC procedure with a JSON body."""
+    def procedure(self, nsid: str, body: dict | None = None, *, proxy: str | None = None) -> dict:
+        """POST an XRPC procedure with a JSON body (an empty object when none is given)."""
         payload = json.dumps(body if body is not None else {}).encode()
         resp = Response()
-        status = self._lib.wf_xrpc_procedure(self._client, nsid.encode(), payload, byref(resp))
+        if proxy:
+            status = self._lib.wf_xrpc_procedure_via(self._client, proxy.encode(), nsid.encode(),
+                                                     payload, byref(resp))
+        else:
+            status = self._lib.wf_xrpc_procedure(self._client, nsid.encode(), payload, byref(resp))
         return self._finish(nsid, status, resp)
 
     def upload_blob(self, data: bytes, mime: str, nsid: str = "com.atproto.repo.uploadBlob") -> dict:
@@ -174,4 +198,52 @@ class Xrpc:
         return self._finish(nsid, status, resp)
 
 
-__all__ = ["Xrpc", "XrpcError", "Response", "Param"]
+class WolframPds:
+    """`atproto.Client`-shaped transport that sends PDS calls through libwolfram.
+
+    Each service base URL gets its own Wolfram client, created on first use.
+    Bearer tokens come from the request's Authorization header, so refresh and
+    delete calls, which carry the refresh token, behave as they do with Client."""
+
+    def __init__(self, *, ca_file: str | None = None):
+        self.ca_file = ca_file
+        self._clients: dict[str, Xrpc] = {}
+
+    def close(self) -> None:
+        for client in self._clients.values():
+            client.close()
+        self._clients.clear()
+
+    def _client_for(self, base: str) -> Xrpc:
+        if base not in self._clients:
+            self._clients[base] = Xrpc(base, ca_file=self.ca_file)
+        return self._clients[base]
+
+    def json_request(self, url: str, *, body: dict | None = None, data: bytes | None = None,
+                     headers: dict | None = None) -> dict:
+        """As `atproto.Client.json_request`: GET, or POST a JSON body or raw data."""
+        headers = dict(headers or {})
+        parts = urlsplit(url)
+        base = f"{parts.scheme}://{parts.netloc}"
+        nsid = parts.path.partition("/xrpc/")[2]
+        grouped: dict[str, list[str]] = {}
+        for key, value in parse_qsl(parts.query, keep_blank_values=True):
+            grouped.setdefault(key, []).append(value)
+        client = self._client_for(base)
+        auth = headers.get("Authorization", "")
+        client.set_bearer(auth[len("Bearer "):] if auth.startswith("Bearer ") else None)
+        proxy = headers.get("atproto-proxy")
+        try:
+            if body is not None:
+                return client.procedure(nsid, body, proxy=proxy)
+            if data is not None:
+                mime = headers.get("Content-Type", "application/octet-stream")
+                if nsid == "com.atproto.repo.uploadBlob":
+                    return client.upload_blob(data, mime, nsid)
+                return client.procedure(nsid, None, proxy=proxy)
+            return client.query(nsid, grouped or None, proxy=proxy)
+        except XrpcError as exc:
+            raise atproto.XrpcError(str(exc), exc.status, exc.error) from exc
+
+
+__all__ = ["Xrpc", "XrpcError", "WolframPds", "Response", "Param"]
