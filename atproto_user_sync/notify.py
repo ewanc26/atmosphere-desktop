@@ -74,10 +74,14 @@ def describe(n: dict, web_client: str = DEFAULT_WEB_CLIENT) -> Item | None:
 
 
 def new_items(notifications: list, cursor: str | None, web_client: str = DEFAULT_WEB_CLIENT) -> list[Item]:
-    """Notifications newer than the cursor and still unread, oldest first."""
+    """Notifications newer than the cursor, oldest first.
+
+    isRead is not used: AppViews derive it from a seenAt that some report as
+    simply the newest notification, which would hide everything older. The
+    cursor alone decides what is new."""
     items = []
     for n in notifications:
-        if not isinstance(n, dict) or n.get("isRead") is True:
+        if not isinstance(n, dict):
             continue
         item = describe(n, web_client)
         if item and (cursor is None or item.indexed_at > cursor):
@@ -128,6 +132,9 @@ def poll(session, cursor: Cursor, show, web_client: str = DEFAULT_WEB_CLIENT) ->
     else:
         for item in items:
             show(item)
+            # Advance as each one is shown, so a notification server that fails
+            # part-way through never causes the earlier ones to repeat.
+            cursor.save(item.indexed_at)
     if top and top > last:
         cursor.save(top)
     return len(items)
