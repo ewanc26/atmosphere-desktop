@@ -1,0 +1,406 @@
+"""Tests for the desktop layer: links, posting, media, sign-in, notifications, search."""
+
+import base64
+import json
+import struct
+import tempfile
+import time
+import unittest
+import zlib
+from pathlib import Path
+
+from atproto_user_sync import links, media, notify, post, search
+from atproto_user_sync.atproto import Client, Identity, NetworkError, ProfileError, XrpcError
+from atproto_user_sync.composer import split_files
+from atproto_user_sync.keyring import MemoryStore
+from atproto_user_sync.session import AuthError, Session
+
+DID = "did:plc:abcdefghijklmnopqrstuvwx"
+OTHER = "did:plc:zzzzzzzzzzzzzzzzzzzzzzzz"
+IDENT = Identity(did=DID, handle="alice.test", pds="https://pds.test")
+
+
+def jwt(exp: float) -> str:
+    claims = base64.urlsafe_b64encode(json.dumps({"exp": exp}).encode()).decode().rstrip("=")
+    return f"e30.{claims}.sig"
+
+
+class Links(unittest.TestCase):
+    def test_post(self):
+        self.assertEqual(links.web_url(f"at://{DID}/app.bsky.feed.post/3kabc"),
+                         f"https://bsky.app/profile/{DID}/post/3kabc")
+
+    def test_profile_and_handle(self):
+        self.assertEqual(links.web_url("at://alice.test"), "https://bsky.app/profile/alice.test")
+        self.assertEqual(links.web_url(f"at://{DID}/app.bsky.actor.profile/self"),
+                         f"https://bsky.app/profile/{DID}")
+
+    def test_lists_feeds_starter_packs(self):
+        self.assertTrue(links.web_url(f"at://{DID}/app.bsky.graph.list/3x").endswith(f"/profile/{DID}/lists/3x"))
+        self.assertTrue(links.web_url(f"at://{DID}/app.bsky.feed.generator/f").endswith(f"/profile/{DID}/feed/f"))
+        self.assertTrue(links.web_url(f"at://{DID}/app.bsky.graph.starterpack/s").endswith(f"/starter-pack/{DID}/s"))
+
+    def test_other_records_go_to_record_viewer(self):
+        self.assertEqual(links.web_url(f"at://{DID}/sh.tangled.repo/abc"),
+                         f"https://pdsls.dev/at://{DID}/sh.tangled.repo/abc")
+
+    def test_web_plus_at_and_custom_client(self):
+        self.assertEqual(links.web_url(f"web+at://{DID}/app.bsky.feed.post/x", "https://deer.social/"),
+                         f"https://deer.social/profile/{DID}/post/x")
+
+    def test_rejects_junk(self):
+        for bad in ("https://bsky.app", "at://", "at://not a handle", f"at://{DID}/no_dots/x",
+                    f"at://{DID}/app.bsky.feed.post/bad key", f"at://{DID}/a.b/c/d",
+                    "at://javascript:alert(1)"):
+            with self.assertRaises(links.LinkError, msg=bad):
+                links.web_url(bad)
+
+    def test_open_refuses_non_https(self):
+        with self.assertRaises(links.LinkError):
+            links.open_url("file:///etc/passwd")
+
+
+class Graphemes(unittest.TestCase):
+    def test_counts(self):
+        self.assertEqual(post.grapheme_count("hello"), 5)
+        self.assertEqual(post.grapheme_count("é"), 1)  # e + combining acute
+        self.assertEqual(post.grapheme_count("👍🏽"), 1)  # skin tone
+        self.assertEqual(post.grapheme_count("👨‍👩‍👧"), 1)  # ZWJ family
+        self.assertEqual(post.grapheme_count("🇬🇧"), 1)  # flag
+        self.assertEqual(post.grapheme_count("❤️"), 1)  # variation selector
+
+
+class Facets(unittest.TestCase):
+    def resolve(self, handle):
+        if handle == "bob.test":
+            return OTHER
+        raise ProfileError("no such handle")
+
+    def test_link_mention_tag_with_byte_offsets(self):
+        text = "héllo @bob.test see https://example.com/a. #atproto!"
+        f = post.facets(text, self.resolve)
+        kinds = [x["features"][0]["$type"].split("#")[1] for x in f]
+        self.assertEqual(kinds, ["mention", "link", "tag"])
+        raw = text.encode()
+        mention, link, tag = f
+        self.assertEqual(raw[mention["index"]["byteStart"]:mention["index"]["byteEnd"]], b"@bob.test")
+        self.assertEqual(mention["features"][0]["did"], OTHER)
+        self.assertEqual(link["features"][0]["uri"], "https://example.com/a")
+        self.assertEqual(raw[tag["index"]["byteStart"]:tag["index"]["byteEnd"]], b"#atproto")
+
+    def test_unresolvable_mention_stays_plain(self):
+        self.assertEqual(post.facets("hi @nobody.test", self.resolve), [])
+
+    def test_no_facets_inside_links(self):
+        f = post.facets("https://example.com/@bob.test#frag", self.resolve)
+        self.assertEqual(len(f), 1)
+        self.assertEqual(f[0]["features"][0]["$type"], "app.bsky.richtext.facet#link")
+
+    def test_balanced_brackets_kept(self):
+        f = post.facets("(see https://en.wikipedia.org/wiki/Foo_(bar))", self.resolve)
+        self.assertEqual(f[0]["features"][0]["uri"], "https://en.wikipedia.org/wiki/Foo_(bar)")
+
+    def test_numeric_and_email_not_tags_or_mentions(self):
+        self.assertEqual(post.facets("issue #123 mail me@bob.test", self.resolve), [])
+
+
+def tiny_png(text_chunk=True) -> bytes:
+    def chunk(t, d):
+        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
+    ihdr = struct.pack(">IIBBBBB", 3, 2, 8, 2, 0, 0, 0)
+    idat = zlib.compress(b"\x00" + b"\x00" * 9 + b"\x00" + b"\x00" * 9)
+    parts = [media.PNG, chunk(b"IHDR", ihdr)]
+    if text_chunk:
+        parts.append(chunk(b"tEXt", b"Location\x0051.5,-0.12"))
+        parts.append(chunk(b"eXIf", b"MM\x00*secret"))
+    parts += [chunk(b"IDAT", idat), chunk(b"IEND", b"")]
+    return b"".join(parts)
+
+
+def tiny_jpeg(orientation=None) -> bytes:
+    def seg(marker, payload):
+        return bytes((0xFF, marker)) + struct.pack(">H", len(payload) + 2) + payload
+    exif = b"Exif\x00\x00MM\x00*" + struct.pack(">I", 8)
+    if orientation:
+        exif += struct.pack(">H", 1) + struct.pack(">HHI", 0x0112, 3, 1) + struct.pack(">HH", orientation, 0) + b"\0\0\0\0"
+    else:
+        exif += struct.pack(">H", 1) + struct.pack(">HHI", 0x8825, 4, 1) + b"GPS!" + b"\0\0\0\0"
+    sof = struct.pack(">BHHB", 8, 20, 40, 1) + b"\x01\x11\x00"
+    return (b"\xff\xd8" + seg(0xE0, b"JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00")
+            + seg(0xE1, exif) + seg(0xFE, b"taken at home") + seg(0xC0, sof)
+            + seg(0xDA, b"\x01\x01\x00\x00\x3f\x00") + b"\x12\x34" + b"\xff\xd9")
+
+
+class Media(unittest.TestCase):
+    def test_png_text_and_exif_removed(self):
+        out = media.strip_png(tiny_png())
+        self.assertNotIn(b"Location", out)
+        self.assertNotIn(b"secret", out)
+        self.assertEqual(out, tiny_png(text_chunk=False))
+        self.assertEqual(media.dimensions(out), (3, 2))
+
+    def test_jpeg_exif_and_comment_removed(self):
+        src = tiny_jpeg()
+        out = media.strip_jpeg(src)
+        self.assertNotIn(b"Exif", out)
+        self.assertNotIn(b"taken at home", out)
+        self.assertIn(b"JFIF", out)
+        self.assertTrue(out.endswith(b"\x12\x34\xff\xd9"))
+        self.assertEqual(media.dimensions(out), (40, 20))
+
+    def test_orientation(self):
+        self.assertEqual(media.exif_orientation(tiny_jpeg(6)), 6)
+        self.assertEqual(media.exif_orientation(tiny_jpeg()), 1)
+
+    def test_prepare_upright_jpeg_needs_no_pixbuf(self):
+        data, mime, dims = media.prepare_post_image(tiny_jpeg())
+        self.assertEqual((mime, dims), ("image/jpeg", (40, 20)))
+        self.assertNotIn(b"GPS!", data)
+
+    def test_truncated(self):
+        with self.assertRaises(media.MediaError):
+            media.strip_png(tiny_png()[:-10])
+        with self.assertRaises(media.MediaError):
+            media.strip_jpeg(tiny_jpeg()[:30])
+
+
+class FakePDS(Client):
+    """Answers XRPC calls in memory and records them."""
+
+    def __init__(self, password="app-pass", expire_access=False):
+        super().__init__()
+        self.password, self.calls, self.records, self.blobs = password, [], [], []
+        self.expire_access, self.n = expire_access, 0
+
+    def _tokens(self):
+        self.n += 1
+        exp = time.time() + 3600
+        return {"accessJwt": jwt(exp) + str(self.n), "refreshJwt": f"refresh{self.n}"}
+
+    def json_request(self, url, *, body=None, data=None, headers=None):
+        nsid = url.split("/xrpc/")[1].split("?")[0]
+        auth = (headers or {}).get("Authorization", "")
+        self.calls.append((nsid, auth, dict(headers or {})))
+        if nsid == "com.atproto.server.createSession":
+            if body["password"] != self.password:
+                raise XrpcError("bad", 401, "AuthenticationRequired")
+            return {"did": DID, **self._tokens()}
+        if nsid == "com.atproto.server.refreshSession":
+            if auth != f"Bearer refresh{self.n}":
+                raise XrpcError("expired", 400, "ExpiredToken")
+            return self._tokens()
+        if self.expire_access:
+            self.expire_access = False
+            raise XrpcError("expired", 400, "ExpiredToken")
+        if nsid == "com.atproto.repo.uploadBlob":
+            self.blobs.append((data, headers["Content-Type"]))
+            return {"blob": {"$type": "blob", "ref": {"$link": "bafkblob"}, "mimeType": headers["Content-Type"],
+                             "size": len(data)}}
+        if nsid == "com.atproto.repo.createRecord":
+            self.records.append(body)
+            return {"uri": f"at://{DID}/app.bsky.feed.post/3kpost", "cid": "bafy"}
+        if nsid == "app.bsky.notification.listNotifications":
+            return {"notifications": self.notifications}
+        raise XrpcError("unknown", 400, "MethodNotImplemented")
+
+    def resolve_handle(self, handle):
+        if handle == "bob.test":
+            return OTHER
+        raise ProfileError("no")
+
+
+class Sessions(unittest.TestCase):
+    def test_login_stores_password_and_tokens(self):
+        store, pds = MemoryStore(), FakePDS()
+        Session.login(pds, IDENT, "app-pass", store)
+        saved = store.load(DID)
+        self.assertEqual(saved["password"], "app-pass")
+        self.assertIn("accessJwt", saved)
+
+    def test_wrong_password(self):
+        with self.assertRaises(AuthError):
+            Session.login(FakePDS(), IDENT, "nope", MemoryStore())
+
+    def test_main_password_with_2fa_is_explained(self):
+        pds = FakePDS()
+        pds.json_request = lambda *a, **k: (_ for _ in ()).throw(XrpcError("x", 401, "AuthFactorTokenRequired"))
+        with self.assertRaisesRegex(AuthError, "app password"):
+            Session.login(pds, IDENT, "main", MemoryStore())
+
+    def test_not_signed_in(self):
+        with self.assertRaisesRegex(AuthError, "login"):
+            Session(FakePDS(), IDENT, MemoryStore())
+
+    def test_expired_token_is_refreshed_once(self):
+        store, pds = MemoryStore(), FakePDS()
+        s = Session.login(pds, IDENT, "app-pass", store)
+        pds.expire_access = True
+        s.call("com.atproto.repo.createRecord", body={"repo": DID, "collection": "x.y", "record": {}})
+        names = [c[0] for c in pds.calls]
+        self.assertEqual(names.count("com.atproto.server.refreshSession"), 1)
+        self.assertEqual(len(pds.records), 1)
+        self.assertEqual(store.load(DID)["refreshJwt"], "refresh2")
+
+    def test_dead_refresh_token_falls_back_to_password(self):
+        store, pds = MemoryStore(), FakePDS()
+        Session.login(pds, IDENT, "app-pass", store)
+        store.items[DID]["accessJwt"] = jwt(time.time() - 10)
+        store.items[DID]["refreshJwt"] = "revoked"
+        pds.notifications = []
+        Session(pds, IDENT, store).call("app.bsky.notification.listNotifications", appview=True)
+        names = [c[0] for c in pds.calls]
+        self.assertEqual(names.count("com.atproto.server.createSession"), 2)
+
+    def test_appview_proxy_header(self):
+        store, pds = MemoryStore(), FakePDS()
+        pds.notifications = []
+        s = Session.login(pds, IDENT, "app-pass", store, appview="did:web:appview.test#bsky_appview")
+        s.call("app.bsky.notification.listNotifications", appview=True)
+        self.assertEqual(pds.calls[-1][2]["atproto-proxy"], "did:web:appview.test#bsky_appview")
+
+    def test_session_for_wrong_account_refused(self):
+        pds = FakePDS()
+        orig = pds.json_request
+        pds.json_request = lambda url, **k: {**orig(url, **k), "did": OTHER}
+        with self.assertRaisesRegex(AuthError, "not " + DID):
+            Session.login(pds, IDENT, "app-pass", MemoryStore())
+
+
+class Publishing(unittest.TestCase):
+    def setUp(self):
+        self.pds = FakePDS()
+        self.session = Session.login(self.pds, IDENT, "app-pass", MemoryStore())
+
+    def test_text_post(self):
+        uri = post.publish(self.session, "  hello @bob.test #test  ", langs=["en-GB"])
+        self.assertEqual(uri, f"at://{DID}/app.bsky.feed.post/3kpost")
+        body = self.pds.records[0]
+        rec = body["record"]
+        self.assertEqual((body["repo"], body["collection"]), (DID, "app.bsky.feed.post"))
+        self.assertEqual(rec["text"], "hello @bob.test #test")
+        self.assertEqual(rec["langs"], ["en-GB"])
+        self.assertEqual(len(rec["facets"]), 2)
+        self.assertTrue(rec["createdAt"].endswith("Z"))
+
+    def test_image_post_strips_metadata_and_sets_aspect_ratio(self):
+        post.publish(self.session, "", [(tiny_jpeg(), "a tiny test")], langs=[])
+        data, ctype = self.pds.blobs[0]
+        self.assertEqual(ctype, "image/jpeg")
+        self.assertNotIn(b"GPS!", data)
+        embed = self.pds.records[0]["record"]["embed"]
+        self.assertEqual(embed["$type"], "app.bsky.embed.images")
+        self.assertEqual(embed["images"][0]["alt"], "a tiny test")
+        self.assertEqual(embed["images"][0]["aspectRatio"], {"width": 40, "height": 20})
+        self.assertNotIn("langs", self.pds.records[0]["record"])
+
+    def test_limits(self):
+        for text, images in (("", []), ("x" * 301, []), ("ok", [(b"", "")] * 5), ("ok", [(b"", "x" * 2001)])):
+            with self.assertRaises(post.PostError):
+                post.publish(self.session, text, images, langs=[])
+        self.assertEqual(self.pds.records, [])
+
+    def test_300_graphemes_of_emoji_allowed(self):
+        post.publish(self.session, "👍🏽" * 300, langs=[])
+        self.assertEqual(len(self.pds.records), 1)
+
+
+def note(reason, at, read=False, **extra):
+    n = {"uri": f"at://{OTHER}/app.bsky.feed.post/r{at}", "reason": reason, "indexedAt": f"2026-12-15T10:00:{at:02d}Z",
+         "isRead": read, "author": {"did": OTHER, "handle": "bob.test", "displayName": "Bob"},
+         "record": {"text": "hello <b>there</b>"}}
+    n.update(extra)
+    return n
+
+
+class Notifications(unittest.TestCase):
+    def setUp(self):
+        self.pds = FakePDS()
+        self.session = Session.login(self.pds, IDENT, "app-pass", MemoryStore())
+        self.dir = tempfile.TemporaryDirectory()
+        self.cursor = notify.Cursor(Path(self.dir.name) / "n.json")
+        self.shown = []
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def poll(self, notes):
+        self.pds.notifications = notes
+        return notify.poll(self.session, self.cursor, self.shown.append)
+
+    def test_first_run_sets_cursor_without_showing(self):
+        self.assertEqual(self.poll([note("like", 1), note("reply", 2)]), 0)
+        self.assertEqual(self.shown, [])
+        self.assertEqual(self.cursor.load(), "2026-12-15T10:00:02Z")
+
+    def test_only_new_unread_shown_once(self):
+        self.poll([note("like", 1)])
+        notes = [note("reply", 3), note("follow", 2), note("like", 4, read=True), note("like", 1)]
+        self.assertEqual(self.poll(notes), 2)
+        self.assertEqual([i.summary for i in self.shown], ["Bob followed you", "Bob replied to you"])
+        self.assertEqual(self.shown[0].url, f"https://bsky.app/profile/{OTHER}")
+        self.assertEqual(self.shown[1].url, f"https://bsky.app/profile/{OTHER}/post/r3")
+        self.assertEqual(self.shown[1].body, "hello <b>there</b>")
+        self.assertEqual(self.poll(notes), 0)
+
+    def test_like_links_to_liked_post_without_body(self):
+        self.poll([note("like", 1)])
+        self.poll([note("like", 2, reasonSubject=f"at://{DID}/app.bsky.feed.post/mine")])
+        self.assertEqual(self.shown[0].url, f"https://bsky.app/profile/{DID}/post/mine")
+        self.assertEqual(self.shown[0].body, "")
+
+    def test_burst_is_summarised(self):
+        self.poll([note("like", 1)])
+        self.poll([note("like", i) for i in range(2, 12)])
+        self.assertEqual(len(self.shown), 1)
+        self.assertEqual(self.shown[0].summary, "10 new notifications")
+        self.assertEqual(self.shown[0].url, "https://bsky.app/notifications")
+
+    def test_junk_ignored(self):
+        self.poll([note("like", 1)])
+        self.poll(["junk", {"reason": 3}, note("like", 5, author="x", uri=5, reasonSubject="javascript:x")])
+        self.assertEqual(len(self.shown), 1)
+        self.assertEqual(self.shown[0].summary, "Someone liked your post")
+        self.assertIsNone(self.shown[0].url)
+
+    def test_offline_keeps_cursor(self):
+        self.poll([note("like", 1)])
+        self.pds.json_request = lambda *a, **k: (_ for _ in ()).throw(NetworkError("offline"))
+        with self.assertRaises(NetworkError):
+            notify.poll(self.session, self.cursor, self.shown.append)
+        self.assertEqual(self.cursor.load(), "2026-12-15T10:00:01Z")
+
+
+class Search(unittest.TestCase):
+    def test_only_at_prefixed_queries_leave_the_machine(self):
+        self.assertIsNone(search.query_from(["holiday", "photos"]))
+        self.assertIsNone(search.query_from(["@a"]))
+        self.assertEqual(search.query_from(["@alice", "smith"]), "alice smith")
+        self.assertEqual(search.query_from("@ bob"), "bob")
+
+    def test_search_caches_and_filters(self):
+        c = Client()
+        c.get_json = lambda url: {"actors": [{"did": DID, "handle": "alice.test", "displayName": " "}, {"did": 3}]}
+        s = search.Searcher(c)
+        actors = s.search("ali")
+        self.assertEqual(len(actors), 1)
+        self.assertEqual(search.title(actors[0]), "@alice.test")
+        self.assertIn(DID, s.cache)
+
+    def test_search_offline_is_empty(self):
+        c = Client()
+        c.get_json = lambda url: (_ for _ in ()).throw(NetworkError("offline"))
+        self.assertEqual(search.Searcher(c).search("ali"), [])
+
+
+class Composer(unittest.TestCase):
+    def test_split_files(self):
+        with tempfile.TemporaryDirectory() as d:
+            t = Path(d) / "note.txt"
+            t.write_text("shared text\n")
+            text, images = split_files([f"file://{t}", f"{d}/photo.JPG", f"{d}/missing.txt"])
+            self.assertEqual(text, "shared text")
+            self.assertEqual([p.name for p in images], ["photo.JPG"])
+
+
+if __name__ == "__main__":
+    unittest.main()
