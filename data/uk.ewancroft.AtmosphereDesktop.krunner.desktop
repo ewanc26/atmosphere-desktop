@@ -1,0 +1,16 @@
+[Desktop Entry]
+Name=AT Protocol accounts
+Comment=Find Bluesky and other AT Protocol accounts; type @ then a name
+Icon=im-user
+X-KDE-ServiceTypes=Plasma/Runner
+Type=Service
+X-KDE-PluginInfo-Author=Ewan Croft
+X-KDE-PluginInfo-Name=uk.ewancroft.AtmosphereDesktop
+X-KDE-PluginInfo-License=AGPL-3.0-only
+X-KDE-PluginInfo-EnabledByDefault=true
+X-Plasma-API=DBus
+X-Plasma-API-Minimum-Version=2.0
+X-Plasma-DBusRunner-Service=uk.ewancroft.AtmosphereDesktop
+X-Plasma-DBusRunner-Path=/uk/ewancroft/AtmosphereDesktop/krunner
+X-Plasma-Runner-Match-Regex=^@
+X-Plasma-Request-Actions-Once=true

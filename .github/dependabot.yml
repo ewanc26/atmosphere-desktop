@@ -1,5 +1,5 @@
 version: 2
-# Dependabot version-update config for atproto-user-sync.
+# Dependabot version-update config for atmosphere-desktop.
 #
 # The tool has no package dependencies, so only the CI actions are tracked.
 # A 7-day cooldown lets newly published releases age so compromised

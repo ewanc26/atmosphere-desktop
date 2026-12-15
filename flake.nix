@@ -1,4 +1,4 @@
-# flake.nix — Nix dev shell for atproto-user-sync.
+# flake.nix — Nix dev shell for atmosphere-desktop.
 #
 # Python 3 with PyGObject, GdkPixbuf, libsecret and GTK 4, so `make check`
 # runs the image tests and the keyring, post window and search code can be
@@ -6,7 +6,7 @@
 # notification server.
 
 {
-  description = "atproto-user-sync — AT Protocol on the Linux desktop";
+  description = "atmosphere-desktop — AT Protocol on the Linux desktop";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-25.11";
 
@@ -29,7 +29,7 @@
             ];
 
             shellHook = ''
-              echo "atproto-user-sync dev shell ready (Python 3 + PyGObject)"
+              echo "atmosphere-desktop dev shell ready (Python 3 + PyGObject)"
             '';
           };
         }

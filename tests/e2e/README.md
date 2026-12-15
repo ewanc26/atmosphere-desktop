@@ -52,8 +52,8 @@ for the hostnames it was seeded with, so a new handle needs
 ```sh
 su - testuser
 make install && export PATH=$HOME/.local/bin:$PATH
-atproto-user-sync --plc-url https://plc.atmosbox.test set did:plc:...
-atproto-user-sync sync
+atmosphere-desktop --plc-url https://plc.atmosbox.test set did:plc:...
+atmosphere-desktop sync
 busctl get-property org.freedesktop.Accounts /org/freedesktop/Accounts/User$(id -u) \
   org.freedesktop.Accounts.User RealName IconFile
 ```
@@ -164,7 +164,7 @@ systemd-run --user --unit gs -E XDG_SESSION_TYPE=wayland -E LIBGL_ALWAYS_SOFTWAR
 
 **Account.** `seed_profile.py --create` makes the sandbox account; create an
 app password for it with `com.atproto.server.createAppPassword` and sign in
-with `atproto-user-sync login --password-stdin`.
+with `atmosphere-desktop login --password-stdin`.
 
 **Checks.**
 
@@ -181,7 +181,7 @@ with `atproto-user-sync login --password-stdin`.
   `org.gnome.Shell.Eval` to open the message list and activate a notification.
 - Search: `sudo make install-gnome-search`, restart GNOME Shell, then set the
   overview search text to `@something` through `Eval`. KRunner's interface can
-  be called directly with `gdbus` on `/uk/ewancroft/AtprotoUserSync/krunner`.
+  be called directly with `gdbus` on `/uk/ewancroft/AtmosphereDesktop/krunner`.
 - Post window: run `compose` with `WAYLAND_DISPLAY=wayland-0`, and click and
   type with a Clutter virtual pointer and keyboard created through `Eval`
   (`imports.gi.Clutter.get_default_backend().get_default_seat()`).

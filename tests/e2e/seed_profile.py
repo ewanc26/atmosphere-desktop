@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Test helper: set up a profile on a SANDBOX PDS (e.g. Atmosphere in a Box).
 
-Not part of the tool, and not for real accounts. atproto-user-sync itself
+Not part of the tool, and not for real accounts. atmosphere-desktop itself
 never logs in; this exists only to give the end-to-end test a profile to read.
 
   ATSYNC_TEST_PASSWORD=... seed_profile.py --pds https://pds1.atmosbox.test \\

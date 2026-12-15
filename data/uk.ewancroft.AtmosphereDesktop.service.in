@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=uk.ewancroft.AtmosphereDesktop
+Exec=@BINDIR@/atmosphere-desktop daemon
+SystemdService=atmosphere-desktop-daemon.service

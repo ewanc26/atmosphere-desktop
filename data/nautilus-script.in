@@ -3,4 +3,4 @@
 set -f
 IFS='
 '
-exec @BINDIR@/atproto-user-sync compose $NAUTILUS_SCRIPT_SELECTED_FILE_PATHS
+exec @BINDIR@/atmosphere-desktop compose $NAUTILUS_SCRIPT_SELECTED_FILE_PATHS

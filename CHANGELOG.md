@@ -1,10 +1,17 @@
 # Changelog
 
-All notable changes to atproto-user-sync are documented here. The version
-is in `atproto_user_sync/__init__.py` and printed by
-`atproto-user-sync --version`.
+All notable changes to atmosphere-desktop are documented here. The version
+is in `atmosphere_desktop/__init__.py` and printed by
+`atmosphere-desktop --version`.
 
 ## Unreleased
+
+### Changed
+
+- **Renamed** from atproto-user-sync to atmosphere-desktop: command, Python
+  package, D-Bus name (`uk.ewancroft.AtmosphereDesktop`), desktop files and
+  systemd units. Existing config, state and keyring entries under the old
+  name are still read; see the README for the migration steps.
 
 ### Added
 

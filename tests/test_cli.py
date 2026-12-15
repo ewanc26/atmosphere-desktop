@@ -6,8 +6,8 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
 
-from atproto_user_sync import cli
-from atproto_user_sync.atproto import Identity, NetworkError, ProfileError
+from atmosphere_desktop import cli
+from atmosphere_desktop.atproto import Identity, NetworkError, ProfileError
 
 DID = "did:plc:aaaaaaaaaaaaaaaaaaaaaaaa"
 
@@ -58,6 +58,14 @@ class SetCommand(unittest.TestCase):
         code, out, _, _ = self.run_set("alice.test", resolve=NetworkError("offline"))
         self.assertEqual(code, cli.EX_TEMPFAIL)
         self.assertIn("DID", out)
+
+    def test_legacy_config_is_still_used(self):
+        legacy = os.path.join(self.tmp.name, "atproto-user-sync")
+        os.makedirs(legacy)
+        with open(os.path.join(legacy, "config.json"), "w") as f:
+            json.dump({"did": DID}, f)
+        self.assertEqual(cli.config_path(), cli.Path(legacy) / "config.json")
+        self.assertEqual(cli.load_config()["did"], DID)
 
     def test_malformed_did(self):
         code, out, _, rd = self.run_set("did:plc:short")

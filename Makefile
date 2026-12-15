@@ -3,14 +3,14 @@
 #   sudo make install PREFIX=/usr/local UNITDIR=/usr/lib/systemd/user
 PREFIX  ?= $(HOME)/.local
 BINDIR  ?= $(PREFIX)/bin
-LIBDIR  ?= $(PREFIX)/lib/atproto-user-sync
+LIBDIR  ?= $(PREFIX)/lib/atmosphere-desktop
 DATADIR ?= $(PREFIX)/share
 UNITDIR ?= $(HOME)/.config/systemd/user
 # GNOME Shell only reads search providers from system data directories.
 GNOME_SEARCH_DIR ?= /usr/local/share/gnome-shell/search-providers
 PYTHON  ?= python3
 
-APP = uk.ewancroft.AtprotoUserSync
+APP = uk.ewancroft.AtmosphereDesktop
 SUBST = sed -e 's|@BINDIR@|$(BINDIR)|g' -e 's|@LIBDIR@|$(LIBDIR)|g'
 
 .PHONY: all check install uninstall enable disable install-gnome-search uninstall-gnome-search
@@ -21,16 +21,16 @@ check:
 	$(PYTHON) -m unittest discover -s tests -t .
 
 install:
-	install -d $(DESTDIR)$(BINDIR) $(DESTDIR)$(LIBDIR)/atproto_user_sync $(DESTDIR)$(UNITDIR) \
+	install -d $(DESTDIR)$(BINDIR) $(DESTDIR)$(LIBDIR)/atmosphere_desktop $(DESTDIR)$(UNITDIR) \
 		$(DESTDIR)$(DATADIR)/applications $(DESTDIR)$(DATADIR)/dbus-1/services \
 		$(DESTDIR)$(DATADIR)/krunner/dbusplugins $(DESTDIR)$(DATADIR)/kio/servicemenus \
 		$(DESTDIR)$(DATADIR)/nautilus/scripts $(DESTDIR)$(DATADIR)/nemo/actions
-	install -m 644 atproto_user_sync/*.py $(DESTDIR)$(LIBDIR)/atproto_user_sync/
-	$(SUBST) scripts/atproto-user-sync.in > $(DESTDIR)$(BINDIR)/atproto-user-sync
-	chmod 755 $(DESTDIR)$(BINDIR)/atproto-user-sync
-	$(SUBST) systemd/atproto-user-sync.service.in > $(DESTDIR)$(UNITDIR)/atproto-user-sync.service
-	$(SUBST) systemd/atproto-user-sync-daemon.service.in > $(DESTDIR)$(UNITDIR)/atproto-user-sync-daemon.service
-	install -m 644 systemd/atproto-user-sync.timer $(DESTDIR)$(UNITDIR)/
+	install -m 644 atmosphere_desktop/*.py $(DESTDIR)$(LIBDIR)/atmosphere_desktop/
+	$(SUBST) scripts/atmosphere-desktop.in > $(DESTDIR)$(BINDIR)/atmosphere-desktop
+	chmod 755 $(DESTDIR)$(BINDIR)/atmosphere-desktop
+	$(SUBST) systemd/atmosphere-desktop.service.in > $(DESTDIR)$(UNITDIR)/atmosphere-desktop.service
+	$(SUBST) systemd/atmosphere-desktop-daemon.service.in > $(DESTDIR)$(UNITDIR)/atmosphere-desktop-daemon.service
+	install -m 644 systemd/atmosphere-desktop.timer $(DESTDIR)$(UNITDIR)/
 	$(SUBST) data/$(APP).desktop.in > $(DESTDIR)$(DATADIR)/applications/$(APP).desktop
 	$(SUBST) data/$(APP).Open.desktop.in > $(DESTDIR)$(DATADIR)/applications/$(APP).Open.desktop
 	$(SUBST) data/$(APP).service.in > $(DESTDIR)$(DATADIR)/dbus-1/services/$(APP).service
@@ -43,7 +43,7 @@ install:
 	$(SUBST) data/post-to-bluesky.nemo_action.in > $(DESTDIR)$(DATADIR)/nemo/actions/post-to-bluesky.nemo_action
 	-[ -n "$(DESTDIR)" ] || update-desktop-database -q $(DATADIR)/applications 2>/dev/null
 	-[ -n "$(DESTDIR)" ] || xdg-mime default $(APP).Open.desktop x-scheme-handler/at 2>/dev/null
-	@echo "Installed. Next: atproto-user-sync set <did> && make enable"
+	@echo "Installed. Next: atmosphere-desktop set <did> && make enable"
 	@echo "GNOME search needs one system file: sudo make install-gnome-search"
 
 install-gnome-search:
@@ -55,19 +55,23 @@ uninstall-gnome-search:
 
 enable:
 	systemctl --user daemon-reload
-	systemctl --user enable --now atproto-user-sync.timer
-	systemctl --user enable atproto-user-sync-daemon.service
-	-systemctl --user restart atproto-user-sync-daemon.service
+	systemctl --user enable --now atmosphere-desktop.timer
+	systemctl --user enable atmosphere-desktop-daemon.service
+	-systemctl --user restart atmosphere-desktop-daemon.service
 
 disable:
+	-systemctl --user disable --now atmosphere-desktop.timer
+	-systemctl --user disable --now atmosphere-desktop-daemon.service
 	-systemctl --user disable --now atproto-user-sync.timer
 	-systemctl --user disable --now atproto-user-sync-daemon.service
 
 # Leaves your config, sync state, keyring entry and current name/picture in place.
 uninstall: disable
-	rm -f $(DESTDIR)$(BINDIR)/atproto-user-sync
-	rm -rf $(DESTDIR)$(LIBDIR)
-	rm -f $(DESTDIR)$(UNITDIR)/atproto-user-sync.service $(DESTDIR)$(UNITDIR)/atproto-user-sync.timer \
+	rm -f $(DESTDIR)$(BINDIR)/atmosphere-desktop $(DESTDIR)$(BINDIR)/atproto-user-sync
+	rm -rf $(DESTDIR)$(LIBDIR) $(DESTDIR)$(PREFIX)/lib/atproto-user-sync
+	rm -f $(DESTDIR)$(UNITDIR)/atmosphere-desktop.service $(DESTDIR)$(UNITDIR)/atmosphere-desktop.timer \
+		$(DESTDIR)$(UNITDIR)/atmosphere-desktop-daemon.service \
+		$(DESTDIR)$(UNITDIR)/atproto-user-sync.service $(DESTDIR)$(UNITDIR)/atproto-user-sync.timer \
 		$(DESTDIR)$(UNITDIR)/atproto-user-sync-daemon.service
 	rm -f $(DESTDIR)$(DATADIR)/applications/$(APP).desktop $(DESTDIR)$(DATADIR)/applications/$(APP).Open.desktop \
 		$(DESTDIR)$(DATADIR)/dbus-1/services/$(APP).service \

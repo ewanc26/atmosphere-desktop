@@ -1,4 +1,4 @@
-# Contributing to atproto-user-sync
+# Contributing to atmosphere-desktop
 
 ## Project context
 

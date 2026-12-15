@@ -10,11 +10,11 @@ import unittest.mock
 import zlib
 from pathlib import Path
 
-from atproto_user_sync import links, media, notify, post, search
-from atproto_user_sync.atproto import Client, Identity, NetworkError, ProfileError, XrpcError
-from atproto_user_sync.composer import split_files
-from atproto_user_sync.keyring import MemoryStore
-from atproto_user_sync.session import AuthError, Session
+from atmosphere_desktop import links, media, notify, post, search
+from atmosphere_desktop.atproto import Client, Identity, NetworkError, ProfileError, XrpcError
+from atmosphere_desktop.composer import split_files
+from atmosphere_desktop.keyring import MemoryStore
+from atmosphere_desktop.session import AuthError, Session
 
 DID = "did:plc:abcdefghijklmnopqrstuvwx"
 OTHER = "did:plc:zzzzzzzzzzzzzzzzzzzzzzzz"
@@ -441,9 +441,9 @@ class DaemonPoller(unittest.TestCase):
     """The daemon's poller opens its session lazily and retries."""
 
     def test_locked_keyring_and_offline_are_temporary_then_recover(self):
-        from atproto_user_sync import cli
-        from atproto_user_sync.atproto import TemporaryError
-        from atproto_user_sync.keyring import KeyringUnavailable
+        from atmosphere_desktop import cli
+        from atmosphere_desktop.atproto import TemporaryError
+        from atmosphere_desktop.keyring import KeyringUnavailable
 
         attempts = []
 
