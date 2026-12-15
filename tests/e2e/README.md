@@ -213,6 +213,12 @@ What was run, and on which machine. Nothing here is claimed beyond that.
   `/oauth/token`. A control session that was not logged out gets HTTP 200 and
   status 0 from the same script. The 400 body was not logged, so the exact server
   error name is not confirmed.
+- **Wolfram app-password transport, live (KDE VM, Fedora 44, sandbox account):**
+  sign-in through `WolframPds`, `getSession`, `listNotifications` without the
+  AppView proxy, a `createRecord` followed by `deleteRecord`, and logout. All
+  OK. The same `listNotifications` call with the AppView proxy returns HTTP 500
+  on the sandbox through both transports, so it is a sandbox fault, not the
+  transport. Not yet investigated.
 - **App-password fallback on GNOME (Ubuntu 24.04, `robin`'s GNOME session):**
   `login --password-stdin` with an app password, a post (returns a post URL),
   `notifications check` (returned "No new notifications"), and actor search for

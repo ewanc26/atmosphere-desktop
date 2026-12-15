@@ -15,6 +15,9 @@ is in `atmosphere_desktop/__init__.py` and printed by
 
 ### Added
 
+- App-password sign-in, token renewal and all PDS requests go through
+  libwolfram's XRPC transport when it is installed. Without it the app uses its
+  own HTTP code, as before.
 - Sign in with OAuth in your browser (`login`, the default). The protocol runs in libwolfram through the new ctypes binding; `login --app-password` keeps the old path. The session is kept in the keyring, and every command works with either kind of sign-in. Requires libwolfram; see the README.
 - `logout` revokes the OAuth session on the server before clearing it locally.
   A failed revocation is reported and the local session is still removed.
