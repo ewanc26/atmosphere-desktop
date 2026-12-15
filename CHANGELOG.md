@@ -20,16 +20,16 @@ is in `atproto_user_sync/__init__.py` and printed by
   with alt text, and the language from the locale. Image metadata (EXIF, GPS,
   XMP, comments) is removed before upload; sideways photos are rotated;
   oversized or unusual formats are converted.
-- **Post window and sharing**: `compose` opens a GTK 4 window, registered for
-  images and text files so file managers offer "Open with AT Protocol".
+- **Post window and sharing**: `compose` opens a GTK 4 window. Nautilus,
+  Dolphin and Nemo get a "Post to Bluesky" action for images and text files;
+  the window does not register as an image handler, so photos still open in
+  the usual viewer.
 - **`at://` links**: registered as the `at:` scheme handler; posts, profiles,
   feeds, lists and starter packs open in the configured web client.
 - **Desktop search**: type `@name` in GNOME Activities (SearchProvider2) or
   KRunner (`krunner1`) to find accounts. Only `@` queries leave the machine.
 - **Background service**: `daemon`, D-Bus activated or started at login by a
   systemd user unit, serving search and polling notifications.
-
-### Added (account sync)
 
 - **Sync**: the account's real name and picture follow a public AT Protocol
   profile through AccountsService, with `~/.face` written too. One way only;
