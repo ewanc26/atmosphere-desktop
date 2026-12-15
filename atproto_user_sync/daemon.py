@@ -13,7 +13,7 @@ import threading
 
 from .atproto import ProfileError, TemporaryError
 from .links import DEFAULT_WEB_CLIENT, open_url, profile_url
-from .search import GNOME_XML, KRUNNER_XML, Searcher, query_from, title
+from .search import GNOME_XML, KRUNNER_XML, Searcher, query_from, subtitle, title
 
 BUS_NAME = "uk.ewancroft.AtprotoUserSync"
 GNOME_PATH = "/uk/ewancroft/AtprotoUserSync/SearchProvider"
@@ -98,7 +98,7 @@ class Daemon:
                 a = self.searcher.cache.get(did)
                 if a:
                     metas.append({"id": GLib.Variant("s", did), "name": GLib.Variant("s", title(a)),
-                                  "description": GLib.Variant("s", f"@{a['handle']}")})
+                                  "description": GLib.Variant("s", subtitle(a))})
             invocation.return_value(GLib.Variant("(aa{sv})", (metas,)))
         elif method == "ActivateResult":
             open_url(profile_url(args[0], self.web_client))
@@ -128,7 +128,7 @@ class Daemon:
                 rows = []
                 for i, a in enumerate(self.searcher.search(q) if q else []):
                     rows.append((a["did"], title(a), "im-user", 30, 0.9 - i * 0.05,
-                                 {"subtext": GLib.Variant("s", f"@{a['handle']}")}))
+                                 {"subtext": GLib.Variant("s", subtitle(a))}))
                 return GLib.Variant("(a(sssida{sv}))", (rows,))
             self._in_thread(invocation, match)
         elif method == "Run":

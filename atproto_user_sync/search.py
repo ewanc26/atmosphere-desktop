@@ -53,6 +53,12 @@ def title(actor: dict) -> str:
     return name.strip() if isinstance(name, str) and name.strip() else f"@{actor['handle']}"
 
 
+def subtitle(actor: dict) -> str:
+    """The handle, or the DID when the title already is the handle."""
+    handle = f"@{actor['handle']}"
+    return actor["did"] if title(actor) == handle else handle
+
+
 def GNOME_XML() -> str:
     return """<node>
   <interface name="org.gnome.Shell.SearchProvider2">
