@@ -103,7 +103,9 @@ log out and in. KRunner needs nothing extra.
 
 To uninstall: `make uninstall` (and `sudo make uninstall-gnome-search` if you
 installed it). Your config, state, keyring entry and current name and picture
-stay as they are. `atmosphere-desktop logout` removes the keyring entry; delete
+stay as they are. `atmosphere-desktop logout` asks the server to revoke the OAuth
+session (best effort, so a failed revocation still clears the local copy) and
+removes the keyring entry; delete
 `~/.config/atmosphere-desktop` and `~/.local/state/atmosphere-desktop` to remove
 the rest.
 
