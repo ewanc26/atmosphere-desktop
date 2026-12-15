@@ -1,7 +1,7 @@
-"""Read-only AT Protocol lookups: identity resolution and public profile data.
+"""AT Protocol transport, identity resolution and public profile data.
 
-Only public endpoints are used. Nothing here authenticates or writes.
-The profile is read from the account's own PDS (com.atproto.repo.getRecord),
+Everything in this module is public and unauthenticated; signed-in calls
+live in session.py and reuse the transport here. The profile is read from the account's own PDS (com.atproto.repo.getRecord),
 so no AppView is needed.
 
 Errors fall into two groups. TemporaryError means "nothing is known to be
@@ -107,8 +107,11 @@ class Client:
 
     # -- transport ---------------------------------------------------------
 
-    def _get(self, url: str, limit: int) -> tuple[bytes, str]:
-        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    def request(self, url: str, limit: int, *, data: bytes | None = None,
+                headers: dict | None = None) -> tuple[bytes, str]:
+        """GET, or POST when data is given. Returns (body, content type)."""
+        h = {"User-Agent": USER_AGENT, **(headers or {})}
+        req = urllib.request.Request(url, data=data, headers=h, method="POST" if data is not None else "GET")
         try:
             with self._opener.open(req, timeout=TIMEOUT) as resp:
                 body = _read_limited(resp, limit, url)
@@ -134,15 +137,32 @@ class Client:
             raise NetworkError(f"{url}: {type(e).__name__}: {e}") from e
         return body, ctype
 
-    def get_json(self, url: str) -> dict:
-        body, _ = self._get(url, MAX_JSON_BYTES)
+    def _get(self, url: str, limit: int) -> tuple[bytes, str]:
+        return self.request(url, limit)
+
+    def json_request(self, url: str, *, body: dict | None = None, data: bytes | None = None,
+                     headers: dict | None = None) -> dict:
+        """GET (or POST a JSON body or raw data) and parse a JSON object reply."""
+        h = dict(headers or {})
+        if body is not None:
+            data = json.dumps(body).encode()
+            h["Content-Type"] = "application/json"
+        if data is None and not h:
+            raw, _ = self._get(url, MAX_JSON_BYTES)
+        else:
+            raw, _ = self.request(url, MAX_JSON_BYTES, data=data, headers=h)
+        if not raw.strip() and data is not None:
+            return {}  # procedures with no output
         try:
-            data = json.loads(body)
+            res = json.loads(raw)
         except ValueError as e:
             raise ProfileError(f"{url}: invalid JSON") from e
-        if not isinstance(data, dict):
+        if not isinstance(res, dict):
             raise ProfileError(f"{url}: expected a JSON object")
-        return data
+        return res
+
+    def get_json(self, url: str) -> dict:
+        return self.json_request(url)
 
     def get_bytes(self, url: str) -> tuple[bytes, str]:
         return self._get(url, MAX_BLOB_BYTES)
