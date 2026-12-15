@@ -19,7 +19,8 @@ from pathlib import Path
 
 from .links import DEFAULT_WEB_CLIENT, profile_url, web_url
 
-MAX_INDIVIDUAL = 4  # more new notifications than this are shown as one summary
+MAX_INDIVIDUAL = 4
+EPOCH = "1970-01-01T00:00:00.000Z"  # more new notifications than this are shown as one summary
 
 REASONS = {
     "like": "liked your post",
@@ -114,8 +115,10 @@ def poll(session, cursor: Cursor, show, web_client: str = DEFAULT_WEB_CLIENT) ->
     last = cursor.load()
     top = newest(notes)
     if last is None:
-        if top:
-            cursor.save(top)  # first run: start from now
+        # First run: start from the newest existing notification. An account
+        # with none yet starts from the beginning, not the local clock, so its
+        # first real notifications are shown even if this clock runs fast.
+        cursor.save(top or EPOCH)
         return 0
     items = new_items(notes, last, web_client)
     if len(items) > MAX_INDIVIDUAL:
