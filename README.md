@@ -65,8 +65,11 @@ Everything that only reads public data works without signing in.
   notification server, which is all of them)
 - Python 3.10 or newer, and GObject bindings from your distribution:
   - Debian/Ubuntu: `sudo apt install python3-gi gir1.2-secret-1 gir1.2-gtk-4.0 accountsservice`
-  - Fedora: `sudo dnf install python3-gobject libsecret gtk4 accountsservice`
+  - Fedora: `sudo dnf install python3-gobject libsecret gtk4 mesa-libGLES accountsservice`
   - Arch: `sudo pacman -S python-gobject libsecret gtk4 accountsservice`
+  - GTK 4 loads `libGLESv2.so.2` at startup. On Fedora that comes from `mesa-libGLES`,
+    which a minimal install may not pull in. Without it the post window and the
+    file-manager "Post to Bluesky" action crash before showing anything.
 - For WebP images, your distribution's `webp-pixbuf-loader`
 - systemd, for the timer and background service (optional)
 
