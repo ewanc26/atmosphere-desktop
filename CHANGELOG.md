@@ -15,6 +15,10 @@ is in `atmosphere_desktop/__init__.py` and printed by
 
 ### Added
 
+- A stdlib ctypes binding to libwolfram's OAuth and DPoP functions (PKCE,
+  DPoP proofs, PAR, server metadata). The app still runs with app passwords
+  when the library is absent. Groundwork for Wolfram-backed sign-in.
+
 - **Sign-in**: `login` and `logout` with an app password, stored only in the
   desktop keyring through the Secret Service API. Tokens are renewed
   automatically, falling back to the app password when the refresh token has
