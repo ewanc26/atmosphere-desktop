@@ -6,17 +6,24 @@
 
 # atproto-user-sync
 
-Keep your Linux account's name and picture in step with your Bluesky (AT Protocol) profile.
+Bluesky and the AT Protocol, built into the Linux desktop.
 
-Point it at your DID once. From then on your display name becomes the
-account's real name, and your avatar becomes the account picture shown on the
-login screen, lock screen and in system settings. A systemd user timer keeps
-it current.
+Your Linux account takes its name and picture from your profile. New replies,
+mentions and follows appear as desktop notifications. You can post, or share
+images from your file manager, without opening a browser. `at://` links open
+wherever you click them, and typing `@name` in desktop search finds accounts.
 
-It is one-way. Nothing on your computer is ever sent back to your profile.
+Every piece uses a freedesktop standard where one exists, so it works across
+GNOME, KDE Plasma and the other mainstream desktops rather than being an
+extension for one of them.
 
 <p align="center">
   <img src="docs/gnome-lock-screen.png" alt="The GNOME lock screen showing the name and picture from an AT Protocol profile" width="100%">
+</p>
+
+<p align="center">
+  <img src="docs/gnome-notifications.png" alt="GNOME's notification list showing a reply, a like and a follow from an AT Protocol account" width="49%">
+  <img src="docs/post-window.png" alt="The post window with text, hashtags, an attached image and its alt text" width="49%">
 </p>
 
 <p align="center">
@@ -26,105 +33,91 @@ It is one-way. Nothing on your computer is ever sent back to your profile.
 </p>
 
 <p align="center">
-  <sub>GNOME lock screen; GDM login screen, GNOME Settings and KDE Plasma.
-  Real screenshots from Ubuntu 24.04 and Fedora 44 after one sync, using a
-  test profile on a private AT Protocol network.</sub>
+  <sub>Lock screen; notifications and the post window; GDM, GNOME Settings and
+  KDE Plasma. Real screenshots from Ubuntu 24.04 (GNOME 46) and Fedora 44 (KDE
+  Plasma 6.8), using test accounts on a private AT Protocol network.</sub>
 </p>
 
-Tested on an Ubuntu 24.04 desktop (GDM, the GNOME lock screen and GNOME
-Settings 46), with the LightDM 1.30 login screen, and on Fedora 44 (KDE
-Plasma 6.8).
+## What it does
 
-## How it works
+| Feature | How | Standard used | Signed in? |
+| ------- | --- | ------------- | ---------- |
+| Account name and picture | Your display name and avatar become the account's real name and picture, everywhere the desktop shows them | AccountsService (D-Bus), `~/.face` | No |
+| Notifications | Replies, mentions, quotes, likes, reposts and follows appear as desktop notifications; clicking one opens it | `org.freedesktop.Notifications` | Yes |
+| Posting | `atproto-user-sync post`, or the post window, with links, mentions, hashtags, up to four images and alt text | Desktop entry | Yes |
+| Sharing | "Open with AT Protocol" on images and text files in any file manager | Desktop entry `MimeType` | Yes |
+| `at://` links | Any `at://` link opens in your web client, from browsers, chat apps or `xdg-open` | `x-scheme-handler/at` | No |
+| Account search | Type `@` and a name in GNOME's Activities search or KRunner | GNOME `SearchProvider2`, KDE `krunner1` | No |
+| Credentials | Your app password is kept in the desktop keyring | Secret Service (GNOME Keyring, KWallet, KeePassXC) | n/a |
 
-- It writes through **AccountsService** (`org.freedesktop.Accounts` on D-Bus),
-  the shared user database that GNOME, KDE Plasma, Cinnamon, MATE, Budgie, GDM,
-  SDDM and LightDM all read. One write reaches every desktop, so there is no
-  desktop-specific extension.
-- It also writes `~/.face`, with `~/.face.icon` linked to it, for software that
-  reads those files directly. If you already had a `~/.face`, it is kept once as
-  `~/.face.before-atproto-user-sync`.
-- It reads the public `app.bsky.actor.profile` record directly from your PDS,
-  after resolving your DID through the PLC directory (or `did:web`). It does not
-  depend on the Bluesky AppView, so it also works with self-hosted PDSes and
-  test networks.
+Search is the only part with desktop-specific code, because there is no
+cross-desktop search standard; GNOME and KDE each get a small D-Bus
+interface on the same background service.
 
-Behaviour:
-
-- **The DID is your identity; the handle is only a label.** If you change your
-  handle, the sync carries on and simply records the new one.
-- **The profile wins.** If the name or picture is changed locally, the next sync
-  puts the profile's back. To stop syncing, disable the timer or run `unlink`.
-- **No change, no write.** The avatar is tracked by its blob CID and only
-  downloaded when it changes.
-- **Empty display name:** your real name is left as it is.
-- **Avatar removed:** the picture is cleared, but only if it is still the one
-  this tool set. A picture you chose yourself is left alone.
-- **Names the system cannot store:** Linux account names cannot contain
-  commas, colons or control characters. Those become spaces, line breaks are
-  flattened, and bidirectional override characters (which can disguise a
-  name) are removed. "Smith, John" becomes "Smith John". Emoji are kept.
-- **Name and picture are independent.** If one cannot be applied (for example
-  a system policy refuses it), the other still is, and the failed one is
-  retried on the next run.
-- **Nothing is cleared on doubt.** Errors, a deactivated, suspended or
-  taken-down account, or an account moving between servers leave everything
-  as it is. The picture is only cleared when the profile is known to have no
-  avatar.
-- **Damaged downloads are refused.** The avatar is checked against its content
-  hash (CID) and fully decoded before use. WebP, GIF and other formats are
-  converted to PNG; anything over AccountsService's 1 MiB limit is scaled to
-  fit 512×512, keeping its shape. Without GdkPixbuf, only JPEG and PNG are
-  accepted.
-- **No AccountsService** (a bare window manager, say): only `~/.face` is
-  written, with a warning.
-- **Login screens:** GDM and the GNOME lock screen pick up changes straight
-  away, even while the session is locked. LightDM shows a new name at once
-  but keeps the old picture until it next starts, which normally happens
-  when you log out.
-- **One at a time.** A sync that starts while another is running backs off.
-- **Offline or server trouble:** nothing changes and it exits with status 75.
-  The systemd unit treats that as success and tries again on the next run.
-  Server errors, timeouts, interrupted downloads and slow responses (over 60
-  seconds) all count as this.
+Everything that only reads public data works without signing in.
 
 ## Requirements
 
-- Linux with AccountsService (installed with every major desktop)
-- Python 3.10 or newer and PyGObject from your distribution:
-  - Debian/Ubuntu: `sudo apt install python3-gi accountsservice`
-  - Fedora: `sudo dnf install python3-gobject accountsservice`
-  - Arch: `sudo pacman -S python-gobject accountsservice`
-- systemd, for the timer (optional)
+- Linux with a mainstream desktop (anything with AccountsService and a
+  notification server, which is all of them)
+- Python 3.10 or newer, and GObject bindings from your distribution:
+  - Debian/Ubuntu: `sudo apt install python3-gi gir1.2-secret-1 gir1.2-gtk-4.0 accountsservice`
+  - Fedora: `sudo dnf install python3-gobject libsecret gtk4 accountsservice`
+  - Arch: `sudo pacman -S python-gobject libsecret gtk4 accountsservice`
+- For WebP images, your distribution's `webp-pixbuf-loader`
+- systemd, for the timer and background service (optional)
 
-No pip packages, and no root access.
+No pip packages, and no root access, except for one file if you want GNOME
+search.
 
 ## Install
 
 ```sh
 git clone https://github.com/ewanc26/atproto-user-sync
 cd atproto-user-sync
-make install          # into ~/.local; needs ~/.local/bin on your PATH
+make install                              # into ~/.local; needs ~/.local/bin on your PATH
 atproto-user-sync set did:plc:abc123...   # your DID; a handle also works
 atproto-user-sync sync
-make enable           # sync at login and every 6 hours
+make enable                               # sync at login and every 6 hours, start the background service
 ```
 
-To uninstall: `make uninstall` removes the program and timer. Your config, sync
-state and current name and picture stay as they are. Delete
+To post and get notifications, sign in with an
+[app password](https://bsky.app/settings/app-passwords) (never your main
+password):
+
+```sh
+atproto-user-sync login
+atproto-user-sync notifications on
+make enable                               # again, so the service picks it up
+```
+
+GNOME Shell reads search providers only from system directories, so GNOME
+search needs one file installed as root: `sudo make install-gnome-search`, then
+log out and in. KRunner needs nothing extra.
+
+To uninstall: `make uninstall` (and `sudo make uninstall-gnome-search` if you
+installed it). Your config, state, keyring entry and current name and picture
+stay as they are. `atproto-user-sync logout` removes the keyring entry; delete
 `~/.config/atproto-user-sync` and `~/.local/state/atproto-user-sync` to remove
 the rest.
 
 For a system-wide install: `sudo make install PREFIX=/usr/local UNITDIR=/usr/lib/systemd/user`.
-Each user then runs `systemctl --user enable --now atproto-user-sync.timer` themselves.
 
 ## Usage
 
 ```
-atproto-user-sync set <did>             link this account to a profile
-atproto-user-sync sync [-n] [-f]        apply now (-n: dry run, -f: rewrite anyway)
-atproto-user-sync status                show the linked DID and last sync
-atproto-user-sync unlink                stop syncing; leaves name and picture in place
+atproto-user-sync set <did>               link this account to a profile
+atproto-user-sync sync [-n] [-f]          apply the profile now (-n: dry run, -f: rewrite anyway)
+atproto-user-sync status                  show the linked DID and last sync
+atproto-user-sync unlink                  stop syncing; leaves name and picture in place
+
+atproto-user-sync login                   sign in with an app password (kept in the keyring)
+atproto-user-sync logout                  sign out and remove it from the keyring
+atproto-user-sync post "text" [-i IMG -a ALT]...   publish a post ("-" reads standard input)
+atproto-user-sync compose [FILES...]      open the post window, optionally with files attached
+atproto-user-sync open <at://...>         open an at:// link (--print to just show the address)
+atproto-user-sync notifications on|off|check
+atproto-user-sync daemon                  the background service (started for you)
 ```
 
 ### Give your DID
@@ -138,6 +131,8 @@ A handle is accepted too and resolved if possible (HTTPS well-known file,
 then the fallback resolver for handles that exist only in DNS). If it cannot
 be resolved, the tool asks for the DID. Either way only the DID is stored.
 
+### Options
+
 Global options, which `set` also saves to the config:
 
 - `--plc-url URL`: PLC directory (default `https://plc.directory`)
@@ -145,39 +140,166 @@ Global options, which `set` also saves to the config:
   `https://public.api.bsky.app`; pass `""` to disable it)
 - `--ca-file FILE`: extra CA certificate, for test networks with a private CA
 
-Exit codes:
+Further settings live in `~/.config/atproto-user-sync/config.json`:
+
+| Key | Default | Meaning |
+| --- | ------- | ------- |
+| `web_client` | `https://bsky.app` | Where posts, profiles, feeds and lists open |
+| `record_viewer` | `https://pdsls.dev/` | Where other `at://` records open |
+| `appview` | `did:web:api.bsky.app#bsky_appview` | AppView your PDS asks for notifications |
+| `search_url` | `https://public.api.bsky.app` | Public API used by desktop search |
+| `poll_seconds` | `120` | How often to check for notifications (at least 60) |
+
+## Behaviour
+
+### Account sync
+
+- **The DID is your identity; the handle is only a label.** If you change your
+  handle, the sync carries on and simply records the new one.
+- **One way only.** Nothing local is ever written back to your profile. The
+  profile wins: if the name or picture is changed locally, the next sync puts
+  the profile's back. To stop syncing, disable the timer or run `unlink`.
+- **No change, no write.** The avatar is tracked by its blob CID and only
+  downloaded when it changes.
+- **Empty display name:** your real name is left as it is.
+- **Avatar removed:** the picture is cleared, but only if it is still the one
+  this tool set. A picture you chose yourself is left alone.
+- **Names the system cannot store:** commas, colons and control characters
+  become spaces, line breaks are flattened, and bidirectional override
+  characters (which can disguise a name) are removed. Emoji are kept.
+- **Name and picture are independent.** If one cannot be applied, the other
+  still is, and the failed one is retried on the next run.
+- **Nothing is cleared on doubt.** Errors, a deactivated, suspended or
+  taken-down account, or an account moving between servers leave everything
+  as it is.
+- **Damaged downloads are refused.** The avatar is checked against its content
+  hash (CID) and fully decoded before use. Other formats are converted to PNG;
+  anything over AccountsService's 1 MiB limit is scaled to fit 512×512.
+- **No AccountsService** (a bare window manager, say): only `~/.face` is
+  written, with a warning.
+- **Login screens:** GDM and the GNOME lock screen pick up changes straight
+  away, even while locked. LightDM shows a new name at once but keeps the old
+  picture until it next starts.
+- **One at a time,** and **offline is not an error:** nothing changes and it
+  exits with 75, which the systemd unit treats as "try again later".
+
+### Notifications
+
+- They come from your PDS, which asks the AppView on your behalf. Nothing is
+  marked as read on your account: the desktop only reads.
+- The first check after signing in only notes where you are, so you are not
+  flooded with old notifications. After that each notification is shown once,
+  even across restarts.
+- More than four at once become a single summary that opens your
+  notifications page.
+- Post text is shown as plain text: markup in a post cannot style or hide
+  anything in the notification.
+- Offline or server trouble: the service waits longer between tries (up to 30
+  minutes) and catches up when it can.
+
+### Posting
+
+- Links, `@mentions` and `#hashtags` become proper rich-text facets, as in the
+  Bluesky app. A mention whose handle does not resolve stays plain text.
+- **Image metadata is removed before upload.** EXIF (including GPS location
+  and camera serial numbers), XMP and comments are stripped from JPEG, and
+  text and EXIF chunks from PNG. A photo taken sideways is rotated so it still
+  looks right without its EXIF.
+- Images over 1 MB, or more than 4000 pixels across, are scaled down and
+  re-encoded; WebP, GIF, BMP and others are converted to JPEG. All images are
+  prepared before any is uploaded, so one bad file uploads nothing.
+- The language is taken from your locale, or set with `--lang`.
+- Limits are checked first: 300 characters, four images, 2000 characters of
+  alt text each.
+
+### Links and search
+
+- `at://` links for posts, profiles, feeds, lists and starter packs open in
+  your web client; anything else opens in a record browser. Malformed links
+  are refused, and only `https` addresses are ever opened.
+- **Search only leaves your computer when you ask it to.** Desktop search sees
+  everything you type, so only queries starting with `@` are sent to the
+  search API. Searching for files and apps is never sent anywhere.
+
+### Exit codes
 
 | Code | Meaning |
 | ---- | ------- |
 | 0 | Done, or nothing to do |
+| 64 | Bad command line, malformed DID or link |
+| 65 | The post cannot be sent as it is (too long, unreadable image) |
+| 66 | A file to attach does not exist |
 | 69 | Needs attention: the profile cannot be used (unknown handle, deleted DID, untrusted certificate, broken image) or AccountsService refused a change |
 | 73 | A local file could not be written (read-only or full disk) |
 | 75 | Temporary: offline, server trouble, account deactivated or migrating, or another sync running. Nothing changed |
+| 77 | Not signed in, the app password was refused, or no keyring is available |
 | 78 | No account linked yet |
 
 When several things go wrong at once, the most serious code wins.
 
 ## Privacy
 
-- Only **public** data is read: your DID document and public profile record.
-  No login, no app password, no tokens.
-- Requests go to the PLC directory, your PDS and, only for handles that cannot
-  be resolved over HTTPS, the configured resolver.
-- Nothing is uploaded. Local changes are never sent back to your profile.
-- Your DID, handle, display name, avatar CID and a hash of the picture are
-  stored in `~/.local/state/atproto-user-sync/state.json`. The account picture
-  set through AccountsService is readable by other local users, as account
-  pictures always are.
+- **Credentials:** only an app password, only in your desktop keyring, never in
+  a file. If no keyring is available, signing in fails rather than falling back
+  to a file. An app password cannot change your password, email or account
+  settings, and you can revoke it in your account settings at any time.
+- **What is sent where:**
+  - your PLC directory and PDS, for your identity and profile;
+  - your PDS (and through it the AppView) when you post or when notifications
+    are on;
+  - the search API, only for `@` searches;
+  - the fallback resolver, only for handles that cannot be resolved over
+    HTTPS.
+- **Nothing is written to your account** except posts and images you choose
+  to publish. Your profile is never changed.
+- **Stored locally:** your DID, handle, display name, avatar CID and a hash of
+  the picture in `~/.local/state/atproto-user-sync/state.json`, and the time
+  of the newest notification shown in `notifications.json` beside it. The
+  account picture set through AccountsService is readable by other local
+  users, as account pictures always are.
 
-## Why Python
+## Design notes
 
-AccountsService is a D-Bus API, and Python with PyGObject (Gio) is how most of
-the Linux desktop already talks to it. It is preinstalled or one package away
-on every major distribution, and the whole tool needs only the standard
-library on top. A C build would add a compiler, libsoup or libcurl, and a JSON
-library for the same few HTTP requests and two D-Bus calls. If this ever grows
-authenticated features, that protocol code belongs in a shared library such as
-Wolfram rather than here.
+- **Why Python.** The desktop side is all D-Bus, GTK and libsecret, which
+  PyGObject reaches directly and which every distribution already ships. The
+  whole tool needs only the standard library on top, with no build step.
+- **Why app passwords and not OAuth.** OAuth for AT Protocol needs DPoP-bound
+  tokens and pushed authorisation requests. That protocol code belongs in
+  [Wolfram](https://github.com/ewanc26/wolfram), a C SDK for the AT Protocol, rather than
+  being written a second time here; once Wolfram has Python bindings or a
+  small helper binary, sign-in can move to it. Until then, a revocable app
+  password in the keyring is the safer simple option.
+- **One background service.** `atproto-user-sync daemon` owns
+  `uk.ewancroft.AtprotoUserSync` on the session bus, serves both search
+  interfaces and polls notifications. D-Bus starts it on demand for search;
+  `make enable` starts it at login. With notifications off it exits after five
+  idle minutes.
+
+## Tested
+
+On Ubuntu 24.04 with GNOME 46, in a throwaway VM, against
+[Atmosphere in a Box](https://tangled.org/kandake.africa/atmosphereinabox), a
+private AT Protocol network:
+
+- sign-in through GNOME Keyring, including a refused password, and a check that
+  the app password is in no file;
+- posts with mention, link and hashtag facets, read back from the PDS; images
+  with fake GPS data that arrived without it; a sideways photo that arrived
+  upright; a 22 MB image scaled to fit; WebP converted;
+- the post window: typing alt text and clicking Post, then reading the post
+  back;
+- `at://` links through `gio open` to the default browser;
+- notifications shown by GNOME Shell, with escaped markup, and clicking one
+  opening the right post;
+- GNOME Activities search and the KRunner interface returning accounts, and
+  opening a result;
+- D-Bus activation and `make enable`.
+
+The sandbox has no AppView, so notifications used a stand-in for the one
+AppView query (`tests/e2e/fake_appview.py`); everything else in that path was
+real. KRunner was tested over D-Bus but not inside Plasma. Account sync was
+tested earlier on GDM, LightDM, the GNOME lock screen, GNOME Settings and KDE
+Plasma 6.8.
 
 ## Development
 
@@ -185,10 +307,9 @@ Wolfram rather than here.
 make check            # unit tests (no network, no D-Bus)
 ```
 
-`tests/e2e/` holds the end-to-end setup used against
-[Atmosphere in a Box](https://tangled.org/kandake.africa/atmosphereinabox), a private
-local AT Protocol network: `seed_profile.py` creates a throwaway sandbox account
-and edits its profile. See `tests/e2e/README.md`.
+`tests/e2e/` holds the end-to-end setup: `seed_profile.py` creates a throwaway
+sandbox account, and `fake_appview.py` stands in for an AppView. See
+`tests/e2e/README.md`.
 
 ## Support
 

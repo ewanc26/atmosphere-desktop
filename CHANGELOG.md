@@ -8,6 +8,29 @@ is in `atproto_user_sync/__init__.py` and printed by
 
 ### Added
 
+- **Sign-in**: `login` and `logout` with an app password, stored only in the
+  desktop keyring through the Secret Service API. Tokens are renewed
+  automatically, falling back to the app password when the refresh token has
+  expired.
+- **Notifications**: replies, mentions, quotes, likes, reposts and follows as
+  desktop notifications (`org.freedesktop.Notifications`); clicking one opens
+  it. Shown once each, never flooding on first sign-in, and nothing is marked
+  as read. `notifications on|off|check`.
+- **Posting**: `post` with link, mention and hashtag facets, up to four images
+  with alt text, and the language from the locale. Image metadata (EXIF, GPS,
+  XMP, comments) is removed before upload; sideways photos are rotated;
+  oversized or unusual formats are converted.
+- **Post window and sharing**: `compose` opens a GTK 4 window, registered for
+  images and text files so file managers offer "Open with AT Protocol".
+- **`at://` links**: registered as the `at:` scheme handler; posts, profiles,
+  feeds, lists and starter packs open in the configured web client.
+- **Desktop search**: type `@name` in GNOME Activities (SearchProvider2) or
+  KRunner (`krunner1`) to find accounts. Only `@` queries leave the machine.
+- **Background service**: `daemon`, D-Bus activated or started at login by a
+  systemd user unit, serving search and polling notifications.
+
+### Added (account sync)
+
 - **Sync**: the account's real name and picture follow a public AT Protocol
   profile through AccountsService, with `~/.face` written too. One way only;
   nothing is sent upstream.

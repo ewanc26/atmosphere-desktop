@@ -6,8 +6,9 @@ Guidance for AI coding agents working in **atproto-user-sync**.
 
 - Language: Python 3.10+ (standard library plus the distribution's PyGObject)
 - Default branch: main
-- Syncs a Linux account's real name and picture from a public AT Protocol
-  profile through AccountsService, one way only.
+- An AT Protocol layer for Linux desktops: one-way account sync through
+  AccountsService, desktop notifications, posting and sharing, an `at://`
+  handler and desktop search, all through freedesktop standards where they exist.
 
 ## Working rules
 
@@ -18,8 +19,11 @@ Guidance for AI coding agents working in **atproto-user-sync**.
 - No pip dependencies: anything new must come from the standard library or
   distribution packages.
 - Ask for a DID first; resolve a handle only as a fallback, and store only the DID.
-- Never write to the profile, log in, or handle credentials. The only login is
-  in `tests/e2e/seed_profile.py`, for sandbox accounts.
+- Never write to the profile record or push local changes back. Writes to an
+  account happen only on an explicit user action (posting).
+- Credentials go through `keyring.py` (Secret Service) only: never a file,
+  log or command-line argument. Use app passwords; OAuth belongs in Wolfram.
+- Desktop search must only send queries the user marked with `@`.
 - Run end-to-end tests only in throwaway VMs (see `tests/e2e/README.md`),
   never against real accounts or the host's trust store.
 - Use feature branches and pull requests.
