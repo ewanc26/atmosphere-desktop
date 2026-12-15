@@ -1,8 +1,0 @@
-#!/usr/bin/python3
-# Uses the system Python so the distribution's PyGObject is available.
-import sys
-
-sys.path.insert(0, "@LIBDIR@")
-from atproto_user_sync.cli import main
-
-sys.exit(main())
