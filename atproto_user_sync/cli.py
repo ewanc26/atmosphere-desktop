@@ -153,6 +153,10 @@ def linked_did(cfg: dict) -> str | None:
     return did
 
 
+class AuthPending(TemporaryError):
+    """The keyring is locked or not running yet (e.g. early in login): retry later."""
+
+
 def make_store():
     return SecretServiceStore()
 
@@ -244,11 +248,26 @@ def cmd_open(args, cfg: dict) -> int:
 
 
 def notification_poller(args, cfg: dict, show):
+    """A function that checks once. The session is opened on first use and
+    reopened after a failure, so a locked keyring or being offline at login
+    only delays notifications."""
     from .notify import Cursor, poll
 
-    session = open_session(args, cfg)
     cursor = Cursor(Paths.default().state_dir / "notifications.json")
-    return lambda: poll(session, cursor, show, links(cfg)["web_client"])
+    state = {"session": None}
+
+    def check():
+        if state["session"] is None:
+            try:
+                state["session"] = open_session(args, cfg)
+            except KeyringError as e:
+                raise AuthPending(str(e)) from e
+        try:
+            return poll(state["session"], cursor, show, links(cfg)["web_client"])
+        except AuthError:
+            state["session"] = None
+            raise
+    return check
 
 
 def cmd_notifications(args, cfg: dict) -> int:
@@ -278,9 +297,8 @@ def cmd_daemon(args, cfg: dict) -> int:
     factory = None
     if cfg.get("notifications"):
         try:
-            notifier = DesktopNotifier(open_url)
-            factory = notification_poller(args, cfg, notifier)
-        except (AuthError, KeyringError) as e:
+            factory = notification_poller(args, cfg, DesktopNotifier(open_url))
+        except Exception as e:  # no notification server: search still works
             print(f"atproto-user-sync: notifications are on but unavailable: {e}", file=sys.stderr)
     searcher = Searcher(make_client(args, cfg), cfg.get("search_url") or DEFAULT_SEARCH_URL)
     return Daemon(searcher, links(cfg)["web_client"], factory,

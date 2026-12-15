@@ -157,6 +157,9 @@ class Daemon:
             except ProfileError as e:
                 delay = MAX_POLL
                 log(f"notifications: {e}")
+            except Exception as e:  # never let the poll loop die
+                delay = MAX_POLL
+                log(f"notifications: unexpected {type(e).__name__}: {e}")
             else:
                 self._backoff = self.poll_seconds
             self.GLib.timeout_add_seconds(delay, self._poll)
