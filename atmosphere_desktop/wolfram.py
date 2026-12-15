@@ -144,6 +144,39 @@ class AuthorizationCompleteResult(Structure):
     ]
 
 
+class AuthorizationState(Structure):
+    _fields_ = [
+        ("issuer", c_char_p),
+        ("code_verifier", c_char_p),
+        ("app_state", c_char_p),
+        ("client_auth_key_id", c_char_p),
+        ("expires_at", c_int64),
+        ("dpop_key", c_void_p),
+    ]
+
+
+class CallbackResult(Structure):
+    _fields_ = [
+        ("state", c_char_p),
+        ("code", c_char_p),
+        ("issuer", c_char_p),
+        ("error", c_char_p),
+        ("error_description", c_char_p),
+    ]
+
+
+class TokenResponse(Structure):
+    _fields_ = [
+        ("access_token", c_char_p),
+        ("token_type", c_char_p),
+        ("sub", c_char_p),
+        ("scope", c_char_p),
+        ("refresh_token", c_char_p),
+        ("expires_in", c_int64),
+        ("expires_in_present", c_int),
+    ]
+
+
 class Pkce(Structure):
     _fields_ = [
         ("verifier", ctypes.c_char * (PKCE_VERIFIER_MAX + 1)),
@@ -192,14 +225,29 @@ _SIGNATURES = {
     "wf_oauth_authorization_complete_result_free": (None, [POINTER(AuthorizationCompleteResult)]),
     "wf_oauth_session_state_parse": (c_int, [c_char_p, c_size_t, c_char_p,
                                              POINTER(SessionState)]),
+    "wf_oauth_authorization_state_parse": (c_int, [c_char_p, c_size_t, c_int64,
+                                                  POINTER(AuthorizationState)]),
+    "wf_oauth_authorization_state_free": (None, [POINTER(AuthorizationState)]),
+    "wf_oauth_callback_validate": (c_int, [POINTER(CallbackParams), c_char_p, c_char_p,
+                                           c_int, POINTER(CallbackResult)]),
+    "wf_oauth_callback_result_free": (None, [POINTER(CallbackResult)]),
+    "wf_oauth_exchange_code_with_auth": (c_int, [c_void_p, c_char_p, c_void_p,
+                                                 POINTER(ClientAuth), c_char_p, c_char_p,
+                                                 c_char_p, POINTER(TokenResponse)]),
+    "wf_oauth_token_response_free": (None, [POINTER(TokenResponse)]),
+    "wf_oauth_session_state_create": (c_int, [c_char_p, c_char_p, c_void_p,
+                                              POINTER(TokenResponse), c_char_p, c_int64,
+                                              POINTER(SessionState)]),
     "wf_oauth_session_state_serialize": (c_int, [POINTER(SessionState),
                                                  POINTER(c_void_p)]),
     "wf_oauth_session_state_free": (None, [POINTER(SessionState)]),
     "wf_oauth_session_refresh": (c_int, [c_void_p, POINTER(ServerMetadata),
                                          POINTER(ClientAuth), POINTER(SessionState),
                                          c_int64]),
+    "wf_did_set_plc_directory": (c_int, [c_char_p]),
     "wf_xrpc_client_new": (c_void_p, [c_char_p]),
     "wf_xrpc_client_free": (None, [c_void_p]),
+    "wf_xrpc_last_error": (c_char_p, [c_void_p]),
     "wf_xrpc_client_set_ca_bundle": (None, [c_void_p, c_char_p]),
 }
 
@@ -374,15 +422,21 @@ def session_to_json(session: SessionState) -> str:
     return _owned_string(lib, out.value)
 
 
-def session_dpop_key(session: SessionState):
-    return session.dpop_key
+def set_plc_directory(base_url: str | None) -> None:
+    """Fetch did:plc documents from `base_url` (None restores plc.directory)."""
+    lib = _lib_or_raise()
+    _check(lib.wf_did_set_plc_directory(base_url.encode() if base_url else None),
+           "PLC directory")
+
+
+def session_free(session: SessionState) -> None:
+    _lib_or_raise().wf_oauth_session_state_free(byref(session))
 
 
 __all__ = [
     "ENV_LIB", "WolframError", "available", "unavailable_reason", "pkce",
     "dpop_proof", "parse_server_metadata", "parse_client_metadata",
-    "loopback_client_metadata", "session_from_json", "session_to_json",
-    "session_dpop_key", "Metadata", "ServerMetadata", "ClientMetadata",
+    "loopback_client_metadata", "session_from_json", "session_to_json", "session_free", "set_plc_directory", "Metadata", "ServerMetadata", "ClientMetadata",
     "ClientAuth", "AuthorizationBeginOptions", "AuthorizationBeginResult",
     "CallbackParams", "SessionState", "AuthorizationCompleteResult",
 ]

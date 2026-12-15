@@ -15,9 +15,10 @@ is in `atmosphere_desktop/__init__.py` and printed by
 
 ### Added
 
+- Sign in with OAuth in your browser (`login`, the default). The protocol runs in libwolfram through the new ctypes binding; `login --app-password` keeps the old path. The session is kept in the keyring, and every command works with either kind of sign-in. Requires libwolfram; see the README.
 - A stdlib ctypes binding to libwolfram's OAuth and DPoP functions (PKCE,
   DPoP proofs, PAR, server metadata). The app still runs with app passwords
-  when the library is absent. Groundwork for Wolfram-backed sign-in.
+  when the library is absent.
 
 - **Sign-in**: `login` and `logout` with an app password, stored only in the
   desktop keyring through the Secret Service API. Tokens are renewed

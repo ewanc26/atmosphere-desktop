@@ -133,3 +133,14 @@ class Session:
                     continue
                 raise
         raise AssertionError("unreachable")
+
+
+def open_session(client: Client, ident: Identity, store, appview: str = DEFAULT_APPVIEW):
+    """The session the keyring holds: OAuth when signed in that way, else app password.
+
+    Both kinds expose `call` and `logout`, so the commands do not need to know."""
+    secret = store.load(ident.did) or {}
+    if secret.get("oauth"):
+        from .oauth import OAuthSession
+        return OAuthSession(client, ident, store, secret, appview)
+    return Session(client, ident, store, appview)
