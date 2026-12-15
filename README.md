@@ -192,7 +192,7 @@ Further settings live in `~/.config/atproto-user-sync/config.json`:
   marked as read on your account: the desktop only reads.
 - The first check after signing in only notes where you are, so you are not
   flooded with old notifications. After that each notification is shown once,
-  even across restarts.
+  even across restarts, whether or not you have already seen it in an app.
 - More than four at once become a single summary that opens your
   notifications page.
 - Post text is shown as plain text: markup in a post cannot style or hide
