@@ -1,9 +1,0 @@
-[Desktop Entry]
-Type=Service
-MimeType=image/png;image/jpeg;image/webp;image/gif;image/bmp;image/avif;text/plain;
-Actions=post
-
-[Desktop Action post]
-Name=Post to Bluesky
-Icon=document-send
-Exec=@BINDIR@/atproto-user-sync compose %F
