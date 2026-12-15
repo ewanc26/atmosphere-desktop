@@ -132,7 +132,9 @@ atmosphere-desktop logout                  sign out and remove it from the keyri
 atmosphere-desktop post "text" [-i IMG -a ALT]...   publish a post ("-" reads standard input)
 atmosphere-desktop compose [FILES...]      open the post window, optionally with files attached
 atmosphere-desktop open <at://...>         open an at:// link (--print to just show the address)
-atmosphere-desktop notifications on|off|check
+atmosphere-desktop notifications on|off|check|status
+atmosphere-desktop notifications enable|disable TYPE   replies, mentions, quotes, likes,
+                                           reposts, follows, posts or verification
 atmosphere-desktop daemon                  the background service (started for you)
 ```
 
@@ -165,8 +167,30 @@ Further settings live in `~/.config/atmosphere-desktop/config.json`:
 | `appview` | `did:web:api.bsky.app#bsky_appview` | AppView your PDS asks for notifications |
 | `search_url` | `https://public.api.bsky.app` | Public API used by desktop search |
 | `poll_seconds` | `120` | How often to check for notifications (at least 60) |
+| `notification_types` | all on | Turn types off, e.g. `{"likes": false, "reposts": false}` |
+| `quiet_hours` | off | Local-time schedule, e.g. `{"start": "22:00", "end": "07:00"}`; may cross midnight |
+| `held_notifications` | `summary` | What happens to notifications during quiet hours and Do Not Disturb: `summary` or `drop` |
 
 ## Behaviour
+
+### Notifications
+
+- **Do Not Disturb and quiet hours.** While either is on, nothing pops up.
+  Afterwards, at the next check (within `poll_seconds`), one quiet summary
+  stands for everything that arrived (a single notification is shown as
+  itself). With `"held_notifications": "drop"` they are discarded instead.
+  Mentions and replies are held too.
+- **Where Do Not Disturb is detected:** KDE Plasma and other notification
+  servers that report `Inhibited`, and GNOME. Elsewhere it cannot be told, and
+  notifications appear as usual; use `quiet_hours` there.
+- **Urgency:** mentions, replies and quotes are normal; the rest are low.
+- **Local only:** nothing is marked as read, whatever is filtered or held.
+- **No restart needed** after changing types, quiet hours or
+  `held_notifications`.
+- `notifications check` shows everything waiting, whatever the time, still
+  leaving out types you turned off.
+
+### Account sync
 
 ### Account sync
 

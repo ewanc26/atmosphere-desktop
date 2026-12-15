@@ -73,5 +73,59 @@ class SetCommand(unittest.TestCase):
         rd.assert_not_called()
 
 
+class NotificationSettings(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.env = mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": self.tmp.name, "XDG_STATE_HOME": self.tmp.name})
+        self.env.start()
+
+    def tearDown(self):
+        self.env.stop()
+        self.tmp.cleanup()
+
+    def run_cli(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = cli.main(["notifications", *argv])
+        return code, out.getvalue() + err.getvalue()
+
+    def test_types_are_saved_and_reported(self):
+        self.assertEqual(self.run_cli("disable", "likes")[0], 0)
+        self.assertEqual(cli.load_config()["notification_types"], {"likes": False})
+        code, out = self.run_cli("status")
+        self.assertIn("likes: off", out)
+        self.assertIn("mentions: on", out)
+        self.assertIn("quiet hours: off", out)
+        self.run_cli("enable", "likes")
+        self.assertIn("likes: on", self.run_cli("status")[1])
+
+    def test_bad_type_arguments_are_refused(self):
+        for argv in (("disable",), ("disable", "lieks"), ("status", "likes")):
+            self.assertEqual(self.run_cli(*argv)[0], cli.EX_USAGE, argv)
+        self.assertEqual(cli.load_config(), {})
+
+    def test_poller_holds_for_the_daemon_but_not_for_check(self):
+        always = {"quiet_hours": {"start": "00:00", "end": "23:59"}}
+        cli.save_config(always)
+        seen = []
+        with mock.patch.object(cli, "open_session"), \
+             mock.patch("atmosphere_desktop.notify.in_quiet_hours", side_effect=lambda c: "quiet_hours" in c), \
+             mock.patch("atmosphere_desktop.notify.poll", side_effect=lambda *a, **k: seen.append(k["hold"])):
+            args = mock.Mock()
+            cli.notification_poller(args, always, print)()  # "check": nothing holds
+            cli.notification_poller(args, always, print, lambda: False)()  # quiet hours
+            cli.save_config({})
+            cli.notification_poller(args, {}, print, lambda: True)()  # Do Not Disturb
+            cli.notification_poller(args, {}, print, lambda: False)()
+        self.assertEqual(seen, [False, True, True, False])
+
+    def test_daemon_sees_changes_and_keeps_the_last_good_config(self):
+        cli.save_config({"notification_types": {"likes": False}})
+        current = cli.current_config({})
+        self.assertEqual(current["notification_types"], {"likes": False})
+        cli.config_path().write_text("{half")
+        self.assertEqual(cli.current_config(current), current)
+
+
 if __name__ == "__main__":
     unittest.main()

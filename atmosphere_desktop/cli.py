@@ -210,6 +210,8 @@ def cmd_login(args, cfg: dict) -> int:
 
 
 def cmd_logout(args, cfg: dict) -> int:
+    from .notify import Cursor
+
     did = linked_did(cfg)
     if not did:
         return EX_CONFIG
@@ -217,6 +219,7 @@ def cmd_logout(args, cfg: dict) -> int:
         open_session(args, cfg).logout()
     except AuthError:
         make_store().clear(did)
+    Cursor(Paths.default().state_dir / "notifications.json").clear_held()
     print("Signed out; the keyring entry is removed.")
     return 0
 
@@ -262,14 +265,26 @@ def cmd_open(args, cfg: dict) -> int:
     return 0
 
 
-def notification_poller(args, cfg: dict, show):
+def current_config(fallback: dict) -> dict:
+    """The config as it is now, so the daemon picks up changes to notification
+    settings without a restart. A half-edited file keeps the previous one."""
+    try:
+        return load_config()
+    except (SystemExit, OSError):
+        return fallback
+
+
+def notification_poller(args, cfg: dict, show, dnd=None):
     """A function that checks once. The session is opened on first use and
     reopened after a failure, so a locked keyring or being offline at login
-    only delays notifications."""
-    from .notify import Cursor, poll
+    only delays notifications.
+
+    `dnd` says whether Do Not Disturb is on. Without it (a check the user asked
+    for) neither that nor quiet hours holds anything back."""
+    from .notify import Cursor, in_quiet_hours, muted_reasons, poll
 
     cursor = Cursor(Paths.default().state_dir / "notifications.json")
-    state = {"session": None}
+    state = {"session": None, "cfg": cfg}
 
     def check():
         if state["session"] is None:
@@ -277,8 +292,11 @@ def notification_poller(args, cfg: dict, show):
                 state["session"] = open_session(args, cfg)
             except KeyringError as e:
                 raise AuthPending(str(e)) from e
+        state["cfg"] = now = current_config(state["cfg"])
+        hold = dnd is not None and (in_quiet_hours(now) or dnd())
         try:
-            return poll(state["session"], cursor, show, links(cfg)["web_client"])
+            return poll(state["session"], cursor, show, links(cfg)["web_client"], muted_reasons(now),
+                        hold=hold, drop=now.get("held_notifications") == "drop")
         except AuthError:
             state["session"] = None
             raise
@@ -286,6 +304,23 @@ def notification_poller(args, cfg: dict, show):
 
 
 def cmd_notifications(args, cfg: dict) -> int:
+    from .notify import TYPE_REASONS, quiet_hours
+
+    choices = ", ".join(TYPE_REASONS)
+    if args.action in ("enable", "disable"):
+        if args.kind not in TYPE_REASONS:
+            print(f"atmosphere-desktop: {args.action} needs a notification type: {choices}", file=sys.stderr)
+            return EX_USAGE
+        types = cfg.get("notification_types")
+        types = dict(types) if isinstance(types, dict) else {}
+        types[args.kind] = args.action == "enable"
+        cfg["notification_types"] = types
+        save_config(cfg)
+        print(f"Notifications for {args.kind} {args.action}d.")
+        return 0
+    if args.kind:
+        print(f"atmosphere-desktop: 'notifications {args.action}' takes no type", file=sys.stderr)
+        return EX_USAGE
     if args.action in ("on", "off"):
         if args.action == "on":
             open_session(args, cfg)  # fail now, not silently in the background
@@ -294,6 +329,17 @@ def cmd_notifications(args, cfg: dict) -> int:
         print(f"Desktop notifications {args.action}. "
               + ("Run 'make enable' (or restart the daemon) to apply." if args.action == "on"
                  else "The daemon stops polling when it next restarts."))
+        return 0
+    if args.action == "status":
+        types = cfg.get("notification_types")
+        types = types if isinstance(types, dict) else {}
+        print(f"notifications: {'on' if cfg.get('notifications') else 'off'}")
+        for name in TYPE_REASONS:
+            print(f"  {name}: {'off' if types.get(name) is False else 'on'}")
+        hours = quiet_hours(cfg)
+        print("quiet hours: " + (f"{hours[0]:%H:%M}–{hours[1]:%H:%M} (local time)" if hours else "off"))
+        print(f"held during quiet hours and Do Not Disturb: "
+              f"{'dropped' if cfg.get('held_notifications') == 'drop' else 'summarised afterwards'}")
         return 0
     shown = []
     n = notification_poller(args, cfg, shown.append)()
@@ -312,7 +358,8 @@ def cmd_daemon(args, cfg: dict) -> int:
     factory = None
     if cfg.get("notifications"):
         try:
-            factory = notification_poller(args, cfg, DesktopNotifier(open_url))
+            notifier = DesktopNotifier(open_url)
+            factory = notification_poller(args, cfg, notifier, notifier.do_not_disturb)
         except Exception as e:  # no notification server: search still works
             print(f"atmosphere-desktop: notifications are on but unavailable: {e}", file=sys.stderr)
     searcher = Searcher(make_client(args, cfg), cfg.get("search_url") or DEFAULT_SEARCH_URL)
@@ -354,8 +401,10 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser("open", help="open an at:// URI in the web client")
     s.add_argument("uri")
     s.add_argument("--print", action="store_true", help="print the web address instead of opening it")
-    s = sub.add_parser("notifications", help="desktop notifications: on, off, or check now")
-    s.add_argument("action", choices=["on", "off", "check"])
+    s = sub.add_parser("notifications", help="desktop notifications: on, off, check, status, enable or disable a type")
+    s.add_argument("action", choices=["on", "off", "check", "status", "enable", "disable"])
+    s.add_argument("kind", nargs="?", metavar="type", help="for enable/disable: replies, mentions, "
+                   "quotes, likes, reposts, follows, posts or verification")
     sub.add_parser("daemon", help="run the background service (search and notifications)")
     args = p.parse_args(argv)
     cfg = load_config()

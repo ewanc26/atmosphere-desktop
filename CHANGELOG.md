@@ -15,6 +15,11 @@ is in `atmosphere_desktop/__init__.py` and printed by
 
 ### Added
 
+- Notifications respect Do Not Disturb (GNOME, and servers reporting
+  `Inhibited`, such as KDE Plasma) and optional `quiet_hours`: they are held and
+  summarised once afterwards, or dropped. `notifications enable|disable TYPE`
+  and `status` control each type, and urgency now tells mentions, replies and
+  quotes apart from the rest.
 - Sign in with OAuth in your browser (`login`, the default). The protocol runs in libwolfram through the new ctypes binding; `login --app-password` keeps the old path. The session is kept in the keyring, and every command works with either kind of sign-in. Requires libwolfram; see the README.
 - `logout` revokes the OAuth session on the server before clearing it locally.
   A failed revocation is reported and the local session is still removed.
