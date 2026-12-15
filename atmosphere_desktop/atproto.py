@@ -63,6 +63,7 @@ class XrpcError(ProfileError):
     def __init__(self, msg: str, status: int, error: str | None):
         super().__init__(msg)
         self.status, self.error = status, error
+        self.headers: dict[str, str] = {}  # response headers, lower-cased names
 
 
 @dataclass(frozen=True)
@@ -98,6 +99,7 @@ class Client:
     ):
         self.plc_url = plc_url.rstrip("/")
         self.resolver_url = resolver_url.rstrip("/") if resolver_url else None
+        self.ca_file = ca_file
         self._ctx = ssl.create_default_context()
         if ca_file:
             self._ctx.load_verify_locations(cafile=ca_file)  # in addition to system CAs
@@ -110,19 +112,32 @@ class Client:
     def request(self, url: str, limit: int, *, data: bytes | None = None,
                 headers: dict | None = None) -> tuple[bytes, str]:
         """GET, or POST when data is given. Returns (body, content type)."""
+        body, ctype, _ = self.request_full(url, limit, data=data, headers=headers)
+        return body, ctype
+
+    def request_full(self, url: str, limit: int, *, data: bytes | None = None,
+                     headers: dict | None = None) -> tuple[bytes, str, dict]:
+        """As `request`, and also the response headers (lower-cased names).
+
+        An HTTP error carries those headers on the XrpcError as `.headers`,
+        which is where a DPoP nonce arrives."""
         h = {"User-Agent": USER_AGENT, **(headers or {})}
         req = urllib.request.Request(url, data=data, headers=h, method="POST" if data is not None else "GET")
         try:
             with self._opener.open(req, timeout=TIMEOUT) as resp:
                 body = _read_limited(resp, limit, url)
                 ctype = resp.headers.get("Content-Type", "")
+                received = {k.lower(): v for k, v in resp.headers.items()}
                 expected = resp.headers.get("Content-Length")
                 # http.client returns a short body, not an error, when the
                 # connection closes early.
                 if expected and expected.isdigit() and int(expected) != len(body):
                     raise NetworkError(f"{url}: connection closed after {len(body)} of {expected} bytes")
         except urllib.error.HTTPError as e:
-            raise _http_error(url, e) from e
+            err = _http_error(url, e)
+            if isinstance(err, XrpcError):
+                err.headers = {k.lower(): v for k, v in e.headers.items()}
+            raise err from e
         except urllib.error.URLError as e:
             reason = e.reason
             if isinstance(reason, ssl.SSLCertVerificationError):
@@ -135,7 +150,7 @@ class Client:
         except (http.client.HTTPException, ssl.SSLError, OSError) as e:
             # Timeouts, resets and truncated bodies part-way through a response.
             raise NetworkError(f"{url}: {type(e).__name__}: {e}") from e
-        return body, ctype
+        return body, ctype, received
 
     def _get(self, url: str, limit: int) -> tuple[bytes, str]:
         return self.request(url, limit)
