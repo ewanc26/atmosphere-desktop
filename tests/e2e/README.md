@@ -217,8 +217,22 @@ What was run, and on which machine. Nothing here is claimed beyond that.
   sign-in through `WolframPds`, `getSession`, `listNotifications` without the
   AppView proxy, a `createRecord` followed by `deleteRecord`, and logout. All
   OK. The same `listNotifications` call with the AppView proxy returns HTTP 500
-  on the sandbox through both transports, so it is a sandbox fault, not the
-  transport. Not yet investigated.
+  on the sandbox through both transports, so the transport is not the cause.
+  Root cause: the app's default AppView is production's
+  `did:web:api.bsky.app#bsky_appview`. The sandbox PDS proxies to its own AppView,
+  `did:web:appview.atmosbox.test`, and cannot reach production, so the request
+  fails. With the sandbox DID set in the `appview` config key, the same call
+  returns HTTP 200. The app is correct for production, which uses the default;
+  the sandbox needs the config override.
+- **OAuth on GNOME (Ubuntu 24.04, `testuser`'s GNOME session, sandbox account
+  `user2`):** `login` opened the sandbox consent page in the browser. Approved
+  by pointer after the keyboard path failed (Tab went to the toolbar). The
+  callback returned "Signed in", and `status` shows the linked DID. A post
+  (`post "GNOME OAuth check …"`) printed the post URL, and a public
+  `listRecords` on the sandbox shows that text. `notifications check` returned
+  "No new notifications". Search was run by calling `Searcher` directly, as the
+  daemon does: `user1` returned `user1.pds1.atmosbox.test`. This is the public
+  search path, not the OAuth session.
 - **App-password fallback on GNOME (Ubuntu 24.04, `robin`'s GNOME session):**
   `login --password-stdin` with an app password, a post (returns a post URL),
   `notifications check` (returned "No new notifications"), and actor search for
@@ -226,21 +240,22 @@ What was run, and on which machine. Nothing here is claimed beyond that.
 
 **Not verified**
 
-- **OAuth on GNOME:** the browser approval in Epiphany did not complete. One
-  attempt was denied (the keypress reached "Deny access"), and the pointer
-  clicks on the consent page did not register. So post, notifications and search
-  over OAuth are not run on GNOME.
-- **Pop-up click on KDE:** not automated. The pop-up appeared in the screenshots
-  above, but no pointer click on it was tested.
+- **GNOME notifications and search through the desktop:** the OAuth runs above
+  call the same code the daemon uses, but no pop-up was shown and no GNOME Shell
+  search result was seen. Pop-up delivery on GNOME is not verified this round.
+- **OAuth search:** search uses the public path, not the OAuth session (open
+  decision below).
+- **Notification pop-up and Dolphin "Post to Bluesky" over OAuth on KDE:** not
+  re-run. The KDE VM was stopped by the background time limit. The pop-up click
+  has not been automated; earlier rounds used the keyboard path only.
+- **Server-side revocation, the exact error:** a control session refreshes
+  (status 0), and the post-logout copy is rejected (status 4). The 400 error
+  name is not exposed by `wf_xrpc_last_error`, so it is not logged.
 - **Dolphin entry on a freshly installed VM:** the first attempt failed with
   "libwolfram not found". The composer does not inherit the environment of the
   shell that started Dolphin. A stale install from the old name also left a
   second "Post to Bluesky" entry, which ran old code without OAuth. Both are open
   issues.
-- **OAuth on GNOME (post, notifications, search):** not re-run in this round.
-- **App-password comparison on KDE (step 5):** not run. The GNOME comparison above
-  is the only same-host check so far.
-- **Server-side revocation, the exact error:** as above.
 - **Profile sync and search:** still unauthenticated public reads. Whether they
   should use the OAuth session is an open decision.
 - **Real DNS outage, WebP from a real PDS, moving between two real PDSes:** as
