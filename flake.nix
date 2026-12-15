@@ -1,10 +1,12 @@
 # flake.nix — Nix dev shell for atproto-user-sync.
 #
-# Python 3 with PyGObject and GdkPixbuf, so `make check` runs the image tests
-# too. Syncing a real account still needs the system's AccountsService.
+# Python 3 with PyGObject, GdkPixbuf, libsecret and GTK 4, so `make check`
+# runs the image tests and the keyring, post window and search code can be
+# tried. A real desktop still supplies AccountsService, a keyring and a
+# notification server.
 
 {
-  description = "atproto-user-sync — sync a Linux account's name and picture from an AT Protocol profile";
+  description = "atproto-user-sync — AT Protocol on the Linux desktop";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-25.11";
 
@@ -21,6 +23,8 @@
               (python3.withPackages (ps: [ ps.pygobject3 ]))
               gobject-introspection
               gdk-pixbuf
+              libsecret
+              gtk4
               gnumake
             ];
 
