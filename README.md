@@ -87,12 +87,12 @@ atmosphere-desktop sync
 make enable                               # sync at login and every 6 hours, start the background service
 ```
 
-To post and get notifications, sign in with an
-[app password](https://bsky.app/settings/app-passwords) (never your main
-password):
+To post and get notifications, sign in. `login` opens your browser on your
+PDS's own sign-in page, so your password never reaches this app:
 
 ```sh
-atmosphere-desktop login
+atmosphere-desktop login                   # OAuth, in your browser (needs libwolfram)
+atmosphere-desktop login --app-password    # or an app password, if libwolfram is absent
 atmosphere-desktop notifications on
 make enable                               # again, so the service picks it up
 ```
@@ -125,7 +125,7 @@ atmosphere-desktop sync [-n] [-f]          apply the profile now (-n: dry run, -
 atmosphere-desktop status                  show the linked DID and last sync
 atmosphere-desktop unlink                  stop syncing; leaves name and picture in place
 
-atmosphere-desktop login                   sign in with an app password (kept in the keyring)
+atmosphere-desktop login [--app-password]  sign in with OAuth in your browser, or an app password (kept in the keyring)
 atmosphere-desktop logout                  sign out and remove it from the keyring
 atmosphere-desktop post "text" [-i IMG -a ALT]...   publish a post ("-" reads standard input)
 atmosphere-desktop compose [FILES...]      open the post window, optionally with files attached
@@ -254,10 +254,11 @@ When several things go wrong at once, the most serious code wins.
 
 ## Privacy
 
-- **Credentials:** only an app password, only in your desktop keyring, never in
-  a file. If no keyring is available, signing in fails rather than falling back
-  to a file. An app password cannot change your password, email or account
-  settings, and you can revoke it in your account settings at any time.
+- **Credentials:** the OAuth session (its tokens and its DPoP key) or an app
+  password, only in your desktop keyring, never in a file or a log. If no
+  keyring is available, signing in fails rather than falling back to a file. An
+  app password cannot change your password, email or account settings. You can
+  revoke either in your account settings at any time.
 - **What is sent where:**
   - your PLC directory and PDS, for your identity and profile;
   - your PDS (and through it the AppView) when you post or when notifications
@@ -278,13 +279,24 @@ When several things go wrong at once, the most serious code wins.
 - **Why Python.** The desktop side is all D-Bus, GTK and libsecret, which
   PyGObject reaches directly and which every distribution already ships. The
   whole tool needs only the standard library on top, with no build step.
-- **Why app passwords and not OAuth.** OAuth for AT Protocol needs DPoP-bound
-  tokens and pushed authorisation requests. That protocol code belongs in
+- **Why OAuth, through Wolfram.** OAuth for AT Protocol needs DPoP-bound tokens
+  and pushed authorisation requests. That protocol code lives in
   [Wolfram](https://github.com/ewanc26/wolfram), a C SDK for the AT Protocol,
-  rather than being written a second time here. Wolfram already has the OAuth
-  client and can be built as a shared library, so the next step is a small
-  ctypes binding to it; that is future work. Until then, a revocable app
-  password in the keyring is the safer simple option.
+  and this app calls it through a small ctypes binding
+  (`atmosphere_desktop/wolfram.py`). The app itself only runs the browser
+  redirect and makes the DPoP-bound requests. When libwolfram is not installed,
+  `login --app-password` still works.
+- **Sign-in.** The public client is a loopback client, the form the AT Protocol
+  allows for desktop apps. Its `client_id` is
+  `http://localhost?redirect_uri=http://127.0.0.1:PORT/callback&scope=atproto+transition:generic`.
+  There is no hosted metadata document: the app builds the client metadata
+  from the same values, and the PORT is a random free port on 127.0.0.1 that
+  only lasts for one sign-in. The browser sends the authorisation code back
+  to that port, and the app exchanges it with Wolfram. No secret is used.
+- **DID and PLC.** Wolfram resolves did:plc documents from plc.directory by
+  default. The app points Wolfram at the `plc_url` in your config before each
+  sign-in, so a DID on another PLC (a sandbox or self-hosted one) can sign in
+  too. For a public account, this is plc.directory.
 - **One background service.** `atmosphere-desktop daemon` owns
   `uk.ewancroft.AtmosphereDesktop` on the session bus, serves both search
   interfaces and polls notifications. D-Bus starts it on demand for search;

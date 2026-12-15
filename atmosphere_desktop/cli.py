@@ -16,7 +16,7 @@ from .post import PostError
 from .keyring import KeyringError, SecretServiceStore
 from .links import DEFAULT_RECORD_VIEWER, DEFAULT_WEB_CLIENT, LinkError, open_url, web_url
 from .search import DEFAULT_SEARCH_URL
-from .session import DEFAULT_APPVIEW, AuthError, Session
+from .session import DEFAULT_APPVIEW, AuthError, Session, open_session as session_for
 from .sync import LocalWriteError, Paths, SyncError, atomic_write, load_state, sync
 
 EX_USAGE, EX_DATAERR, EX_NOINPUT, EX_UNAVAILABLE, EX_CANTCREAT, EX_TEMPFAIL, EX_NOPERM, EX_CONFIG = 64, 65, 66, 69, 73, 75, 77, 78
@@ -170,7 +170,7 @@ def open_session(args, cfg: dict) -> Session:
     if not did:
         raise AuthError("no account linked; run 'atmosphere-desktop set <did>' first")
     client = make_client(args, cfg)
-    return Session(client, client.resolve_did(did), make_store(), cfg.get("appview") or DEFAULT_APPVIEW)
+    return session_for(client, client.resolve_did(did), make_store(), cfg.get("appview") or DEFAULT_APPVIEW)
 
 
 def links(cfg: dict) -> dict:
@@ -182,19 +182,30 @@ def cmd_login(args, cfg: dict) -> int:
     did = linked_did(cfg)
     if not did:
         return EX_CONFIG
-    if args.password_stdin:
-        password = sys.stdin.readline().rstrip("\n")
-    else:
-        print("Use an app password (Settings > Privacy and security > App passwords), "
-              "not your main password.", file=sys.stderr)
-        password = getpass.getpass("App password: ")
-    if not password:
-        print("atmosphere-desktop: no password given", file=sys.stderr)
-        return EX_USAGE
     client = make_client(args, cfg)
     ident = client.resolve_did(did)
-    Session.login(client, ident, password, make_store(), cfg.get("appview") or DEFAULT_APPVIEW)
-    print(f"Signed in as {did}. The app password is kept in your desktop keyring.")
+    appview = cfg.get("appview") or DEFAULT_APPVIEW
+    if args.app_password or args.password_stdin:
+        if args.password_stdin:
+            password = sys.stdin.readline().rstrip("\n")
+        else:
+            print("Use an app password (Settings > Privacy and security > App passwords), "
+                  "not your main password.", file=sys.stderr)
+            password = getpass.getpass("App password: ")
+        if not password:
+            print("atmosphere-desktop: no password given", file=sys.stderr)
+            return EX_USAGE
+        Session.login(client, ident, password, make_store(), appview)
+        print(f"Signed in as {did} with an app password. It is kept in your desktop keyring.")
+        return 0
+    from . import oauth, wolfram
+    if not wolfram.available():
+        print(f"atmosphere-desktop: OAuth needs libwolfram ({wolfram.unavailable_reason()}). "
+              "Use --app-password to sign in with an app password instead.", file=sys.stderr)
+        return EX_CONFIG
+    print("Opening your browser to sign in. Approve the request there.", file=sys.stderr)
+    oauth.sign_in(client, ident, make_store(), open_url)
+    print(f"Signed in as {did} with OAuth. The session is kept in your desktop keyring.")
     return 0
 
 
@@ -327,8 +338,10 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("-f", "--force", action="store_true", help="rewrite even if nothing changed")
     sub.add_parser("status", help="show the linked account and last sync")
     sub.add_parser("unlink", help="forget the linked account")
-    s = sub.add_parser("login", help="sign in with an app password, kept in the desktop keyring")
-    s.add_argument("--password-stdin", action="store_true", help="read the app password from standard input")
+    s = sub.add_parser("login", help="sign in with OAuth in your browser (default), or an app password")
+    s.add_argument("--app-password", action="store_true", help="sign in with an app password instead of OAuth")
+    s.add_argument("--password-stdin", action="store_true",
+                   help="read an app password from standard input (implies --app-password)")
     sub.add_parser("logout", help="sign out and remove the app password from the keyring")
     s = sub.add_parser("post", help="publish a post")
     s.add_argument("text", nargs="?", help='the text, or "-" to read standard input')

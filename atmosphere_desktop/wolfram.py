@@ -1,0 +1,442 @@
+"""ctypes binding to libwolfram's OAuth and DPoP functions.
+
+Wolfram (https://github.com/ewanc26/wolfram) owns the protocol code: PKCE,
+DPoP keys and proofs, pushed authorisation requests, the callback check and
+token refresh. This module only mirrors the C structs and calls them, using
+the standard library, so the app keeps no pip dependencies.
+
+The library is found through ATMOSPHERE_WOLFRAM_LIB (a path) or the system
+loader. When it is missing, `available()` is False and the app signs in with
+app passwords instead.
+"""
+
+from __future__ import annotations
+
+import ctypes
+import ctypes.util
+import json
+import os
+import time
+from ctypes import (POINTER, Structure, byref, c_char_p, c_int, c_int64,
+                    c_size_t, c_void_p)
+
+ENV_LIB = "ATMOSPHERE_WOLFRAM_LIB"
+PKCE_VERIFIER_MAX = 128
+PKCE_CHALLENGE_LEN = 43
+WF_OK = 0
+
+
+class WolframError(Exception):
+    """A libwolfram call returned a non-zero status."""
+
+    def __init__(self, what: str, status: int):
+        super().__init__(f"{what} failed (wolfram status {status})")
+        self.status = status
+
+
+class StringList(Structure):
+    _fields_ = [("items", POINTER(c_char_p)), ("count", c_size_t)]
+
+
+class ServerMetadata(Structure):
+    _fields_ = [
+        ("issuer", c_char_p),
+        ("authorization_endpoint", c_char_p),
+        ("token_endpoint", c_char_p),
+        ("revocation_endpoint", c_char_p),
+        ("pushed_authorization_request_endpoint", c_char_p),
+        ("response_types_supported", StringList),
+        ("grant_types_supported", StringList),
+        ("code_challenge_methods_supported", StringList),
+        ("token_endpoint_auth_methods_supported", StringList),
+        ("token_endpoint_auth_signing_alg_values_supported", StringList),
+        ("scopes_supported", StringList),
+        ("dpop_signing_alg_values_supported", StringList),
+        ("protected_resources", StringList),
+        ("authorization_response_iss_parameter_supported", c_int),
+        ("require_pushed_authorization_requests", c_int),
+        ("require_request_uri_registration", c_int),
+        ("require_request_uri_registration_present", c_int),
+        ("client_id_metadata_document_supported", c_int),
+    ]
+
+
+class ClientMetadata(Structure):
+    _fields_ = [
+        ("client_id", c_char_p),
+        ("client_name", c_char_p),
+        ("client_uri", c_char_p),
+        ("scope", c_char_p),
+        ("token_endpoint_auth_method", c_char_p),
+        ("token_endpoint_auth_signing_alg", c_char_p),
+        ("jwks_uri", c_char_p),
+        ("jwks_json", c_char_p),
+        ("application_type", c_char_p),
+        ("redirect_uris", StringList),
+        ("response_types", StringList),
+        ("grant_types", StringList),
+        ("dpop_bound_access_tokens", c_int),
+        ("dpop_bound_access_tokens_present", c_int),
+    ]
+
+
+class ClientAuth(Structure):
+    # NULL signing_key selects the `none` client authentication method.
+    _fields_ = [
+        ("client_id", c_char_p),
+        ("authorization_server_issuer", c_char_p),
+        ("signing_key", c_void_p),
+        ("key_id", c_char_p),
+    ]
+
+
+class AuthorizationBeginOptions(Structure):
+    _fields_ = [
+        ("redirect_uri", c_char_p),
+        ("scope", c_char_p),
+        ("login_hint", c_char_p),
+        ("app_state", c_char_p),
+        ("now", c_int64),
+        ("state_ttl", c_int64),
+    ]
+
+
+class AuthorizationBeginResult(Structure):
+    _fields_ = [
+        ("authorization_url", c_char_p),
+        ("state", c_char_p),
+        ("state_json", c_char_p),
+    ]
+
+
+class CallbackParams(Structure):
+    _fields_ = [
+        ("response", c_char_p),
+        ("state", c_char_p),
+        ("code", c_char_p),
+        ("issuer", c_char_p),
+        ("error", c_char_p),
+        ("error_description", c_char_p),
+    ]
+
+
+class SessionState(Structure):
+    _fields_ = [
+        ("issuer", c_char_p),
+        ("subject", c_char_p),
+        ("audience", c_char_p),
+        ("scope", c_char_p),
+        ("access_token", c_char_p),
+        ("refresh_token", c_char_p),
+        ("client_auth_key_id", c_char_p),
+        ("expires_at", c_int64),
+        ("dpop_key", c_void_p),
+    ]
+
+
+class AuthorizationCompleteResult(Structure):
+    _fields_ = [
+        ("session", SessionState),
+        ("session_json", c_char_p),
+        ("app_state", c_char_p),
+        ("error", c_char_p),
+        ("error_description", c_char_p),
+    ]
+
+
+class AuthorizationState(Structure):
+    _fields_ = [
+        ("issuer", c_char_p),
+        ("code_verifier", c_char_p),
+        ("app_state", c_char_p),
+        ("client_auth_key_id", c_char_p),
+        ("expires_at", c_int64),
+        ("dpop_key", c_void_p),
+    ]
+
+
+class CallbackResult(Structure):
+    _fields_ = [
+        ("state", c_char_p),
+        ("code", c_char_p),
+        ("issuer", c_char_p),
+        ("error", c_char_p),
+        ("error_description", c_char_p),
+    ]
+
+
+class TokenResponse(Structure):
+    _fields_ = [
+        ("access_token", c_char_p),
+        ("token_type", c_char_p),
+        ("sub", c_char_p),
+        ("scope", c_char_p),
+        ("refresh_token", c_char_p),
+        ("expires_in", c_int64),
+        ("expires_in_present", c_int),
+    ]
+
+
+class Pkce(Structure):
+    _fields_ = [
+        ("verifier", ctypes.c_char * (PKCE_VERIFIER_MAX + 1)),
+        ("challenge", ctypes.c_char * (PKCE_CHALLENGE_LEN + 1)),
+    ]
+
+
+class DpopProofOptions(Structure):
+    _fields_ = [
+        ("http_method", c_char_p),
+        ("http_uri", c_char_p),
+        ("nonce", c_char_p),
+        ("access_token", c_char_p),
+        ("jti", c_char_p),
+        ("issued_at", c_int64),
+    ]
+
+
+_SIGNATURES = {
+    # name: (restype, argtypes)
+    "wf_oauth_string_free": (None, [c_void_p]),
+    "wf_oauth_pkce_generate": (c_int, [POINTER(Pkce)]),
+    "wf_oauth_dpop_key_generate": (c_int, [POINTER(c_void_p)]),
+    "wf_oauth_dpop_key_free": (None, [c_void_p]),
+    "wf_oauth_dpop_proof_create": (c_int, [c_void_p, POINTER(DpopProofOptions),
+                                           POINTER(c_void_p)]),
+    "wf_oauth_server_metadata_parse": (c_int, [c_char_p, c_size_t, c_char_p,
+                                               POINTER(ServerMetadata)]),
+    "wf_oauth_server_metadata_free": (None, [POINTER(ServerMetadata)]),
+    "wf_oauth_client_metadata_parse": (c_int, [c_char_p, c_size_t, c_char_p,
+                                               POINTER(ClientMetadata)]),
+    "wf_oauth_client_metadata_free": (None, [POINTER(ClientMetadata)]),
+    "wf_oauth_authorization_begin": (c_int, [c_void_p, POINTER(ServerMetadata),
+                                             POINTER(ClientMetadata),
+                                             POINTER(ClientAuth),
+                                             POINTER(AuthorizationBeginOptions),
+                                             POINTER(AuthorizationBeginResult)]),
+    "wf_oauth_authorization_begin_result_free": (None, [POINTER(AuthorizationBeginResult)]),
+    "wf_oauth_authorization_complete": (c_int, [c_void_p, POINTER(ServerMetadata),
+                                                POINTER(ClientMetadata),
+                                                POINTER(ClientAuth),
+                                                POINTER(CallbackParams), c_char_p,
+                                                c_char_p, c_size_t, c_char_p,
+                                                c_int64,
+                                                POINTER(AuthorizationCompleteResult)]),
+    "wf_oauth_authorization_complete_result_free": (None, [POINTER(AuthorizationCompleteResult)]),
+    "wf_oauth_session_state_parse": (c_int, [c_char_p, c_size_t, c_char_p,
+                                             POINTER(SessionState)]),
+    "wf_oauth_authorization_state_parse": (c_int, [c_char_p, c_size_t, c_int64,
+                                                  POINTER(AuthorizationState)]),
+    "wf_oauth_authorization_state_free": (None, [POINTER(AuthorizationState)]),
+    "wf_oauth_callback_validate": (c_int, [POINTER(CallbackParams), c_char_p, c_char_p,
+                                           c_int, POINTER(CallbackResult)]),
+    "wf_oauth_callback_result_free": (None, [POINTER(CallbackResult)]),
+    "wf_oauth_exchange_code_with_auth": (c_int, [c_void_p, c_char_p, c_void_p,
+                                                 POINTER(ClientAuth), c_char_p, c_char_p,
+                                                 c_char_p, POINTER(TokenResponse)]),
+    "wf_oauth_token_response_free": (None, [POINTER(TokenResponse)]),
+    "wf_oauth_session_state_create": (c_int, [c_char_p, c_char_p, c_void_p,
+                                              POINTER(TokenResponse), c_char_p, c_int64,
+                                              POINTER(SessionState)]),
+    "wf_oauth_session_state_serialize": (c_int, [POINTER(SessionState),
+                                                 POINTER(c_void_p)]),
+    "wf_oauth_session_state_free": (None, [POINTER(SessionState)]),
+    "wf_oauth_session_refresh": (c_int, [c_void_p, POINTER(ServerMetadata),
+                                         POINTER(ClientAuth), POINTER(SessionState),
+                                         c_int64]),
+    "wf_did_set_plc_directory": (c_int, [c_char_p]),
+    "wf_xrpc_client_new": (c_void_p, [c_char_p]),
+    "wf_xrpc_client_free": (None, [c_void_p]),
+    "wf_xrpc_last_error": (c_char_p, [c_void_p]),
+    "wf_xrpc_client_set_ca_bundle": (None, [c_void_p, c_char_p]),
+}
+
+_lib = None
+_load_error = None
+
+
+def _find_path() -> str | None:
+    env = os.environ.get(ENV_LIB)
+    if env:
+        return env
+    return ctypes.util.find_library("wolfram")
+
+
+def _load():
+    global _lib, _load_error
+    if _lib is not None or _load_error is not None:
+        return _lib
+    path = _find_path()
+    if not path:
+        _load_error = "libwolfram not found (set ATMOSPHERE_WOLFRAM_LIB)"
+        return None
+    try:
+        lib = ctypes.CDLL(path)
+        for name, (restype, argtypes) in _SIGNATURES.items():
+            fn = getattr(lib, name)
+            fn.restype = restype
+            fn.argtypes = argtypes
+    except (OSError, AttributeError) as exc:
+        _load_error = f"cannot load libwolfram from {path}: {exc}"
+        return None
+    _lib = lib
+    return _lib
+
+
+def available() -> bool:
+    return _load() is not None
+
+
+def unavailable_reason() -> str | None:
+    _load()
+    return _load_error
+
+
+def _check(status: int, what: str) -> None:
+    if status != WF_OK:
+        raise WolframError(what, status)
+
+
+def _lib_or_raise():
+    lib = _load()
+    if lib is None:
+        raise WolframError(_load_error or "libwolfram unavailable", -1)
+    return lib
+
+
+def _text(value) -> str | None:
+    if value is None:
+        return None
+    return value.decode("utf-8") if isinstance(value, bytes) else value
+
+
+def _owned_string(lib, ptr) -> str | None:
+    """Copy a heap string returned by Wolfram and free it."""
+    if not ptr:
+        return None
+    text = ctypes.cast(ptr, c_char_p).value.decode("utf-8")
+    lib.wf_oauth_string_free(ptr)
+    return text
+
+
+def pkce() -> tuple[str, str]:
+    """Return a fresh (verifier, challenge) pair."""
+    lib = _lib_or_raise()
+    out = Pkce()
+    _check(lib.wf_oauth_pkce_generate(byref(out)), "PKCE generation")
+    return out.verifier.decode(), out.challenge.decode()
+
+
+def dpop_proof(key_ptr, method: str, uri: str, *, nonce: str | None = None,
+               access_token: str | None = None, now: int | None = None) -> str:
+    """Create an ES256 DPoP proof JWT for one request."""
+    lib = _lib_or_raise()
+    opts = DpopProofOptions(
+        http_method=method.encode(),
+        http_uri=uri.encode(),
+        nonce=nonce.encode() if nonce else None,
+        access_token=access_token.encode() if access_token else None,
+        jti=None,
+        issued_at=int(now if now is not None else time.time()),
+    )
+    out = c_void_p()
+    _check(lib.wf_oauth_dpop_proof_create(key_ptr, byref(opts), byref(out)),
+           "DPoP proof")
+    return _owned_string(lib, out.value)
+
+
+class Metadata:
+    """Parsed server metadata, with the fields the sign-in flow needs."""
+
+    def __init__(self, struct: ServerMetadata):
+        self._s = struct
+
+    @property
+    def issuer(self) -> str:
+        return _text(self._s.issuer)
+
+    @property
+    def authorization_endpoint(self) -> str:
+        return _text(self._s.authorization_endpoint)
+
+    @property
+    def token_endpoint(self) -> str:
+        return _text(self._s.token_endpoint)
+
+    @property
+    def pushed_authorization_request_endpoint(self) -> str:
+        return _text(self._s.pushed_authorization_request_endpoint)
+
+
+def parse_server_metadata(document: bytes | str, expected_issuer: str):
+    """Validate an authorisation-server metadata document."""
+    lib = _lib_or_raise()
+    raw = document.encode() if isinstance(document, str) else document
+    out = ServerMetadata()
+    _check(lib.wf_oauth_server_metadata_parse(raw, len(raw), expected_issuer.encode(),
+                                              byref(out)), "server metadata")
+    return out
+
+
+def loopback_client_metadata(client_id: str, redirect_uri: str, scope: str) -> bytes:
+    """The JSON a public loopback client presents, built locally.
+
+    A loopback client has no hosted metadata document, so the app builds it
+    from the same values it sends in the client_id.
+    """
+    return json.dumps({
+        "client_id": client_id,
+        "application_type": "native",
+        "dpop_bound_access_tokens": True,
+        "grant_types": ["authorization_code", "refresh_token"],
+        "response_types": ["code"],
+        "redirect_uris": [redirect_uri],
+        "scope": scope,
+        "token_endpoint_auth_method": "none",
+    }, separators=(",", ":")).encode()
+
+
+def parse_client_metadata(document: bytes, client_id: str) -> ClientMetadata:
+    lib = _lib_or_raise()
+    out = ClientMetadata()
+    _check(lib.wf_oauth_client_metadata_parse(document, len(document),
+                                              client_id.encode(), byref(out)),
+           "client metadata")
+    return out
+
+
+def session_from_json(session_json: str, subject: str) -> SessionState:
+    lib = _lib_or_raise()
+    raw = session_json.encode()
+    out = SessionState()
+    _check(lib.wf_oauth_session_state_parse(raw, len(raw), subject.encode(), byref(out)),
+           "session state")
+    return out
+
+
+def session_to_json(session: SessionState) -> str:
+    lib = _lib_or_raise()
+    out = c_void_p()
+    _check(lib.wf_oauth_session_state_serialize(byref(session), byref(out)),
+           "session serialise")
+    return _owned_string(lib, out.value)
+
+
+def set_plc_directory(base_url: str | None) -> None:
+    """Fetch did:plc documents from `base_url` (None restores plc.directory)."""
+    lib = _lib_or_raise()
+    _check(lib.wf_did_set_plc_directory(base_url.encode() if base_url else None),
+           "PLC directory")
+
+
+def session_free(session: SessionState) -> None:
+    _lib_or_raise().wf_oauth_session_state_free(byref(session))
+
+
+__all__ = [
+    "ENV_LIB", "WolframError", "available", "unavailable_reason", "pkce",
+    "dpop_proof", "parse_server_metadata", "parse_client_metadata",
+    "loopback_client_metadata", "session_from_json", "session_to_json", "session_free", "set_plc_directory", "Metadata", "ServerMetadata", "ClientMetadata",
+    "ClientAuth", "AuthorizationBeginOptions", "AuthorizationBeginResult",
+    "CallbackParams", "SessionState", "AuthorizationCompleteResult",
+]

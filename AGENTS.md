@@ -22,7 +22,9 @@ Guidance for AI coding agents working in **atmosphere-desktop**.
 - Never write to the profile record or push local changes back. Writes to an
   account happen only on an explicit user action (posting).
 - Credentials go through `keyring.py` (Secret Service) only: never a file,
-  log or command-line argument. Use app passwords; OAuth belongs in Wolfram.
+  log or command-line argument. Sign in with OAuth through libwolfram
+  (`atmosphere_desktop/oauth.py`, `wolfram.py`); app passwords are the fallback
+  when libwolfram is absent. Protocol code stays in Wolfram.
 - Desktop search must only send queries the user marked with `@`.
 - Run end-to-end tests only in throwaway VMs (see `tests/e2e/README.md`),
   never against real accounts or the host's trust store.
