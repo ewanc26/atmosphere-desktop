@@ -213,8 +213,12 @@ What was run, and on which machine. Nothing here is claimed beyond that.
     unauthenticated client, so it is the same with OAuth and app passwords.
 - **Logout revocation:** a session copied before logout gets HTTP 400 from
   `/oauth/token`. A control session that was not logged out gets HTTP 200 and
-  status 0 from the same script. The 400 body was not logged, so the exact server
-  error name is not confirmed.
+  status 0 from the same script (earlier round). Re-run on GNOME (`testuser`,
+  sandbox account `user2`) with the refresh fixes from #34: the copy was saved
+  with mode 0600, `logout` exited 0 and emptied the keyring entry, and a forced
+  refresh of the copy failed with `wolfram status 4: invalid_grant`, the token
+  endpoint's own error code. The copy was then deleted. That run had no control
+  session of its own.
 - **Wolfram app-password transport, live (KDE VM, Fedora 44, sandbox account):**
   sign-in through `WolframPds`, `getSession`, `listNotifications` without the
   AppView proxy, a `createRecord` followed by `deleteRecord`, and logout. All
@@ -250,9 +254,6 @@ What was run, and on which machine. Nothing here is claimed beyond that.
 - **Notification pop-up and Dolphin "Post to Bluesky" over OAuth on KDE:** not
   re-run. The KDE VM was stopped by the background time limit. The pop-up click
   has not been automated; earlier rounds used the keyboard path only.
-- **Server-side revocation, the exact error:** a control session refreshes
-  (status 0), and the post-logout copy is rejected (status 4). The 400 error
-  name is not exposed by `wf_xrpc_last_error`, so it is not logged.
 - **Dolphin entry on a freshly installed VM:** the first attempt failed with
   "libwolfram not found". The composer does not inherit the environment of the
   shell that started Dolphin. A stale install from the old name also left a
