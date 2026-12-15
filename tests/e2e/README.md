@@ -174,7 +174,9 @@ with `atmosphere-desktop login --password-stdin`.
   the uploaded blob.
 - Links: register a logging stand-in browser as the `x-scheme-handler/https`
   default, then `gio open at://...`.
-- Notifications: the sandbox has no AppView, so run
+- Notifications: the full-stack sandbox's AppView only answers when the
+  `appview` config key is set to `did:web:appview.atmosbox.test#bsky_appview`
+  (see the root cause above). For the pop-up path, run
   `tests/e2e/fake_appview.py FEED.json` instead of the daemon. It is the real
   daemon with only `listNotifications` answered from the file. Watch
   `dbus-monitor "interface=org.freedesktop.Notifications"`, and use
