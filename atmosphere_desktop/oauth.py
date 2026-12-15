@@ -289,4 +289,31 @@ class OAuthSession:
         raise AssertionError("unreachable")
 
     def logout(self) -> None:
+        """Revoke the session on the server if possible, then forget it locally.
+
+        A failed revocation does not stop the local sign-out, but the token then
+        stays valid on the server until it expires. The error is not shown,
+        because it may name a token."""
+        try:
+            self._revoke()
+        except (ProfileError, wolfram.WolframError, KeyError, ValueError):
+            pass
         self.store.clear(self.ident.did)
+
+    def _revoke(self) -> None:
+        lib = wolfram._lib_or_raise()
+        server_doc = self._material["server"].encode()
+        server = wolfram.parse_server_metadata(server_doc, self.ident.pds)
+        session = self._parsed()
+        transport = lib.wf_xrpc_client_new(self.ident.pds.encode())
+        try:
+            if self.client.ca_file:
+                lib.wf_xrpc_client_set_ca_bundle(transport, self.client.ca_file.encode())
+            token = (session.refresh_token or session.access_token or b"").decode()
+            revocation = wolfram.Metadata(server).revocation_endpoint
+            if token and revocation:
+                wolfram.revoke(transport, revocation, session, self._material["client_id"], token)
+        finally:
+            lib.wf_xrpc_client_free(transport)
+            lib.wf_oauth_server_metadata_free(ctypes.byref(server))
+            wolfram.session_free(session)

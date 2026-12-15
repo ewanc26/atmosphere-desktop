@@ -245,6 +245,7 @@ _SIGNATURES = {
                                          POINTER(ClientAuth), POINTER(SessionState),
                                          c_int64]),
     "wf_did_set_plc_directory": (c_int, [c_char_p]),
+    "wf_oauth_revoke": (c_int, [c_void_p, c_char_p, c_void_p, POINTER(ClientAuth), c_char_p]),
     "wf_xrpc_client_new": (c_void_p, [c_char_p]),
     "wf_xrpc_client_free": (None, [c_void_p]),
     "wf_xrpc_last_error": (c_char_p, [c_void_p]),
@@ -367,6 +368,10 @@ class Metadata:
     def pushed_authorization_request_endpoint(self) -> str:
         return _text(self._s.pushed_authorization_request_endpoint)
 
+    @property
+    def revocation_endpoint(self) -> str:
+        return _text(self._s.revocation_endpoint)
+
 
 def parse_server_metadata(document: bytes | str, expected_issuer: str):
     """Validate an authorisation-server metadata document."""
@@ -429,6 +434,16 @@ def set_plc_directory(base_url: str | None) -> None:
            "PLC directory")
 
 
+def revoke(transport, revocation_endpoint: str, session: SessionState, client_id: str,
+           token: str) -> None:
+    """Revoke `token` on the server, presenting the session's DPoP key."""
+    lib = _lib_or_raise()
+    auth = ClientAuth(client_id=client_id.encode(), authorization_server_issuer=None,
+                      signing_key=None, key_id=None)
+    _check(lib.wf_oauth_revoke(transport, revocation_endpoint.encode(), session.dpop_key,
+                               byref(auth), token.encode()), "token revocation")
+
+
 def session_free(session: SessionState) -> None:
     _lib_or_raise().wf_oauth_session_state_free(byref(session))
 
@@ -436,7 +451,7 @@ def session_free(session: SessionState) -> None:
 __all__ = [
     "ENV_LIB", "WolframError", "available", "unavailable_reason", "pkce",
     "dpop_proof", "parse_server_metadata", "parse_client_metadata",
-    "loopback_client_metadata", "session_from_json", "session_to_json", "session_free", "set_plc_directory", "Metadata", "ServerMetadata", "ClientMetadata",
+    "loopback_client_metadata", "session_from_json", "session_to_json", "session_free", "set_plc_directory", "revoke", "Metadata", "ServerMetadata", "ClientMetadata",
     "ClientAuth", "AuthorizationBeginOptions", "AuthorizationBeginResult",
     "CallbackParams", "SessionState", "AuthorizationCompleteResult",
 ]
