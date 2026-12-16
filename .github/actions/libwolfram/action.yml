@@ -1,0 +1,32 @@
+name: Build libwolfram
+description: >
+  Build and install libwolfram (https://github.com/ewanc26/wolfram) at a pinned
+  commit, and point ATMOSPHERE_WOLFRAM_LIB at it for the later steps.
+inputs:
+  ref:
+    description: Full commit SHA of ewanc26/wolfram to build
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: sudo apt-get update && sudo apt-get install -y cmake pkg-config libcurl4-openssl-dev libssl-dev
+    - shell: bash
+      env:
+        WOLFRAM_REF: ${{ inputs.ref }}
+      run: |
+        set -euo pipefail
+        src="$RUNNER_TEMP/wolfram-src"
+        prefix="$RUNNER_TEMP/wolfram"
+        git init -q "$src"
+        git -C "$src" fetch -q --depth 1 https://github.com/ewanc26/wolfram.git "$WOLFRAM_REF"
+        git -C "$src" checkout -q FETCH_HEAD
+        cmake -S "$src" -B "$src/build" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON \
+          -DWOLFRAM_BUILD_TESTS=OFF -DWOLFRAM_BUILD_EXAMPLES=OFF \
+          -DCMAKE_INSTALL_PREFIX="$prefix"
+        cmake --build "$src/build" -j"$(nproc)"
+        cmake --install "$src/build"
+        lib="$(find "$prefix" -name 'libwolfram.so' | head -n1)"
+        test -n "$lib"
+        echo "ATMOSPHERE_WOLFRAM_LIB=$lib" >> "$GITHUB_ENV"
+        echo "LD_LIBRARY_PATH=$(dirname "$lib")${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"

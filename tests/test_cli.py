@@ -12,6 +12,18 @@ from atmosphere_desktop.atproto import Identity, NetworkError, ProfileError
 DID = "did:plc:aaaaaaaaaaaaaaaaaaaaaaaa"
 
 
+class RequiresWolfram(unittest.TestCase):
+    def test_missing_library_is_a_clear_config_error(self):
+        err = io.StringIO()
+        with mock.patch.object(cli.wolfram, "available", return_value=False), \
+             mock.patch.object(cli.wolfram, "unavailable_reason", return_value="libwolfram not found"), \
+             redirect_stderr(err):
+            code = cli.main(["status"])
+        self.assertEqual(code, cli.EX_CONFIG)
+        self.assertIn("libwolfram is required", err.getvalue())
+        self.assertIn("ATMOSPHERE_WOLFRAM_LIB", err.getvalue())
+
+
 class SetCommand(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

@@ -6,7 +6,9 @@ proxied by the PDS with the atproto-proxy header, so no separate AppView
 credentials exist.
 
 OAuth is not implemented here on purpose: the DPoP/PAR client belongs in
-Wolfram, Ewan's C SDK, rather than being written a second time in Python.
+Wolfram, Ewan's C SDK (see oauth.py), rather than being written a second time
+in Python. These calls go through `Client`, which sends them with Wolfram's
+HTTP transport.
 """
 
 from __future__ import annotations
@@ -25,18 +27,6 @@ class AuthError(ProfileError):
     """Not signed in, or the stored app password no longer works."""
 
 
-def pds_transport(client):
-    """The transport for PDS calls: libwolfram's when it is installed, else `client`.
-
-    Only a real atproto.Client is swapped, so test doubles keep their own
-    `json_request`. Without libwolfram the app-password path is unchanged."""
-    from . import wolfram
-    if isinstance(client, Client) and wolfram.available():
-        from .xrpc import WolframPds
-        return WolframPds(ca_file=client.ca_file)
-    return client
-
-
 def _jwt_expiry(token: str) -> float | None:
     try:
         payload = token.split(".")[1]
@@ -50,7 +40,7 @@ def _jwt_expiry(token: str) -> float | None:
 class Session:
     def __init__(self, client: Client, ident: Identity, store, appview: str = DEFAULT_APPVIEW):
         self.client, self.ident, self.store, self.appview = client, ident, store, appview
-        self.http = pds_transport(client)
+        self.http = client
         self._secret = store.load(ident.did)
         if not self._secret or not self._secret.get("password"):
             raise AuthError(f"not signed in as {ident.did}; run 'atmosphere-desktop login'")
@@ -60,7 +50,7 @@ class Session:
     @classmethod
     def login(cls, client: Client, ident: Identity, password: str, store,
               appview: str = DEFAULT_APPVIEW) -> "Session":
-        tokens = cls._create(pds_transport(client), ident, password)
+        tokens = cls._create(client, ident, password)
         store.save(ident.did, {"password": password, **tokens})
         return cls(client, ident, store, appview)
 

@@ -9,7 +9,7 @@ import os
 import sys
 from pathlib import Path
 
-from . import __version__
+from . import __version__, wolfram
 from .accounts import AccountsError, AccountsService, AccountsUnavailable
 from .atproto import DEFAULT_PLC_URL, DEFAULT_RESOLVER_URL, DID_RE, Client, ProfileError, TemporaryError
 from .post import PostError
@@ -210,11 +210,7 @@ def cmd_login(args, cfg: dict) -> int:
         Session.login(client, ident, password, make_store(), appview)
         print(f"Signed in as {did} with an app password. It is kept in your desktop keyring.")
         return 0
-    from . import oauth, wolfram
-    if not wolfram.available():
-        print(f"atmosphere-desktop: OAuth needs libwolfram ({wolfram.unavailable_reason()}). "
-              "Use --app-password to sign in with an app password instead.", file=sys.stderr)
-        return EX_CONFIG
+    from . import oauth
     print("Opening your browser to sign in. Approve the request there.", file=sys.stderr)
     oauth.sign_in(client, ident, make_store(), open_url)
     print(f"Signed in as {did} with OAuth. The session is kept in your desktop keyring.")
@@ -417,6 +413,11 @@ def main(argv: list[str] | None = None) -> int:
                    "quotes, likes, reposts, follows, posts or verification")
     sub.add_parser("daemon", help="run the background service (search and notifications)")
     args = p.parse_args(argv)
+    if not wolfram.available():
+        print(f"atmosphere-desktop: libwolfram is required ({wolfram.unavailable_reason()}). "
+              "Install it from https://github.com/ewanc26/wolfram, or set "
+              f"{wolfram.ENV_LIB} to its path.", file=sys.stderr)
+        return EX_CONFIG
     cfg = load_config()
     handler = {"set": cmd_set, "sync": cmd_sync, "status": cmd_status, "unlink": cmd_unlink,
                "login": cmd_login, "logout": cmd_logout, "post": cmd_post, "compose": cmd_compose,

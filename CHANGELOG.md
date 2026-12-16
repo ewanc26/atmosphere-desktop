@@ -8,6 +8,21 @@ is in `atmosphere_desktop/__init__.py` and printed by
 
 ### Changed
 
+- **libwolfram is now required.** Every HTTP request (PDS calls, the PLC
+  directory, the handle well-known file, avatars), handle and DID resolution
+  and the avatar CID check go through libwolfram, and the standard-library
+  HTTP and CID code is gone. The app stops with a
+  clear message when libwolfram is missing. `login --app-password` stays as an
+  alternative sign-in. `--ca-file` now replaces the system CA store for the
+  app's own requests instead of adding to it. Install Wolfram first
+  (`cmake --install`, needs Wolfram with the install target).
+- OAuth API calls (posting, uploads, notifications) go through Wolfram's
+  authenticated client, which builds the DPoP proofs, keeps the server's nonce
+  and refreshes rejected tokens. It needs a Wolfram with the DPoP scheme and
+  query-string fixes.
+- A handle is now looked up by Wolfram through DNS TXT as well as the HTTPS
+  well-known file; the resolver in `resolver_url` is still asked last.
+
 - **Renamed** from atproto-user-sync to atmosphere-desktop: command, Python
   package, D-Bus name (`uk.ewancroft.AtmosphereDesktop`), desktop files and
   systemd units. Existing config, state and keyring entries under the old

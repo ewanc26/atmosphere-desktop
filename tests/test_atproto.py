@@ -1,18 +1,15 @@
 import base64
 import hashlib
-import http.client
 import json
 import socket
-import ssl
 import threading
 import time
 import unittest
-import urllib.error
-import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest import mock
 
-from atmosphere_desktop import atproto
+from atmosphere_desktop import atproto, wolfram
+from atmosphere_desktop.xrpc import HttpFailure, HttpStatus
 from atmosphere_desktop.atproto import (AccountInactive, Client, NetworkError, ProfileError, TemporaryError,
                                        XrpcError, _blob_ref, _doc_pds, cid_matches)
 
@@ -51,6 +48,34 @@ class FakeHTTPClient(Client):
                     raise value
                 return value, ""
         raise xrpc_err(404, None)
+
+
+    def _lookup_handle(self, handle):
+        """Stands in for Wolfram's DNS TXT and well-known lookup."""
+        url = f"https://{handle}/.well-known/atproto-did"
+        try:
+            text, _ = self._get(url, 4096)
+        except XrpcError:
+            return wolfram.WF_NOT_FOUND, None
+        except NetworkError:
+            return wolfram.WF_NETWORK, None
+        did = text.decode().strip()
+        return (wolfram.WF_OK, did) if atproto.DID_RE.match(did) else (wolfram.WF_PARSE, None)
+
+    def _lookup_did(self, did):
+        """Stands in for Wolfram's DID document fetch."""
+        if did.startswith("did:web:"):
+            host = did[len("did:web:"):].replace("%3A", ":")
+            url = f"https://{host}/.well-known/did.json"
+        else:
+            url = f"{self.plc_url}/{did}"
+        try:
+            raw, _ = self._get(url, atproto.MAX_JSON_BYTES)
+        except XrpcError as e:
+            return wolfram.WF_HTTP, e.status, None, None
+        except NetworkError as e:
+            return wolfram.WF_NETWORK, 0, None, str(e)
+        return wolfram.WF_OK, 0, raw.decode(), None
 
 
 def client(extra=None, **kw):
@@ -238,12 +263,25 @@ class Misbehaving(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def do_POST(self):
+        size = int(self.headers.get("Content-Length") or 0)
+        body = self.rfile.read(size).decode()
+        out = json.dumps({"body": body, "authorization": self.headers.get("Authorization"),
+                          "content-type": self.headers.get("Content-Type")}).encode()
+        self.reply(200, out)
+
     def do_GET(self):
         p = self.path
         if p == "/ok":
             self.reply(200, b'{"ok": true}')
         elif p.startswith("/status/"):
             self.reply(int(p.rsplit("/", 1)[1]), b'{"error": "SomeError", "message": "m"}')
+        elif p == "/nonce401":
+            self.send_response(401)
+            self.send_header("DPoP-Nonce", "n-123")
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"{}")
         elif p == "/html-error":
             self.reply(502, b"<html>Bad gateway</html>")
         elif p == "/truncated":
@@ -329,12 +367,14 @@ class Transport(unittest.TestCase):
                 self.get("/drip")
 
     def test_unresponsive_server_times_out(self):
-        with mock.patch.object(atproto, "TIMEOUT", 0.5):
+        with mock.patch.object(atproto, "DEADLINE", 1):
             with self.assertRaises(NetworkError):
                 self.get("/hang")
 
     def test_oversized_response_is_refused(self):
-        with self.assertRaisesRegex(ProfileError, "larger than"):
+        # Wolfram reports an over-limit body as a network failure, so it is
+        # temporary: nothing is cleared on the strength of it.
+        with self.assertRaises(NetworkError):
             self.get("/huge")
 
     def test_garbage_and_non_object_json(self):
@@ -350,40 +390,52 @@ class Transport(unittest.TestCase):
         with self.assertRaises(NetworkError):
             Client().get_json(f"http://127.0.0.1:{port}/")
 
-    def test_https_to_http_redirect_refused(self):
-        handler = atproto._HttpsOnlyRedirects()
-        req = urllib.request.Request("https://pds.test/x")
-        with self.assertRaisesRegex(ProfileError, "non-HTTPS"):
-            handler.redirect_request(req, None, 302, "Found", {}, "http://evil.test/x")
-        self.assertIsNotNone(handler.redirect_request(req, None, 302, "Found", {}, "https://ok.test/x"))
+    def test_post_sends_json_and_bearer(self):
+        got = Client().json_request(self.base + "/echo", body={"a": 1},
+                                    headers={"Authorization": "Bearer t0k"})
+        self.assertEqual(got["body"], '{"a": 1}')
+        self.assertEqual(got["authorization"], "Bearer t0k")
+        self.assertEqual(got["content-type"], "application/json")
+
+    def test_empty_procedure_posts_an_empty_object(self):
+        got = Client().json_request(self.base + "/echo", data=b"",
+                                    headers={"Authorization": "Bearer r3f"})
+        self.assertEqual((got["body"], got["authorization"]), ("{}", "Bearer r3f"))
+
+    def test_dpop_nonce_is_reported_on_errors(self):
+        with self.assertRaises(XrpcError) as cm:
+            Client().json_request(self.base + "/nonce401", headers={"Authorization": "DPoP x"})
+        self.assertEqual(cm.exception.status, 401)
+        self.assertEqual(cm.exception.headers.get("dpop-nonce"), "n-123")
 
 
 class ErrorClasses(unittest.TestCase):
-    def classify(self, exc):
+    def classify(self, exc, host="example.test"):
         c = Client()
-        with mock.patch.object(c._opener, "open", side_effect=exc):
+        with mock.patch.object(atproto.Http, "get", side_effect=exc):
             try:
-                c.get_text("https://example.test/")
+                c.get_text(f"https://{host}/")
             except ProfileError as e:
                 return type(e)
 
     def test_unknown_host_is_lasting(self):
-        err = urllib.error.URLError(socket.gaierror(socket.EAI_NONAME, "x"))
-        self.assertIs(self.classify(err), ProfileError)
+        err = socket.gaierror(socket.EAI_NONAME, "x")
+        with mock.patch.object(socket, "getaddrinfo", side_effect=err):
+            self.assertIs(self.classify(HttpFailure("network", "could not resolve host")), ProfileError)
 
     def test_offline_kinds_are_temporary(self):
-        for exc in (urllib.error.URLError(socket.gaierror(socket.EAI_AGAIN, "x")),
-                    urllib.error.URLError(ConnectionRefusedError()),
-                    TimeoutError(), ConnectionResetError(),
-                    http.client.IncompleteRead(b"x", 10),
-                    http.client.RemoteDisconnected("x"),
-                    ssl.SSLError("record layer failure")):
-            self.assertTrue(issubclass(self.classify(exc), TemporaryError), repr(exc))
+        err = socket.gaierror(socket.EAI_AGAIN, "x")
+        with mock.patch.object(socket, "getaddrinfo", side_effect=err):
+            self.assertTrue(issubclass(self.classify(HttpFailure("network", "offline")), TemporaryError))
+        with mock.patch.object(socket, "getaddrinfo", return_value=[]):
+            self.assertTrue(issubclass(self.classify(HttpFailure("network", "reset")), TemporaryError))
 
-    def test_untrusted_certificate_is_lasting(self):
-        err = ssl.SSLCertVerificationError("bad")
-        err.verify_message = "self-signed certificate"
-        self.assertIs(self.classify(urllib.error.URLError(err)), ProfileError)
+    def test_tls_failure_is_lasting(self):
+        self.assertIs(self.classify(HttpFailure("tls", "self-signed certificate")), ProfileError)
+
+    def test_status_errors(self):
+        self.assertTrue(issubclass(self.classify(HttpStatus(503, None, None, None)), TemporaryError))
+        self.assertIs(self.classify(HttpStatus(404, "NotFound", None, None)), XrpcError)
 
 
 if __name__ == "__main__":

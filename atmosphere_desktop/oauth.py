@@ -2,10 +2,10 @@
 
 Wolfram does the protocol work: PKCE, the DPoP key and proofs, the pushed
 authorisation request, the callback check and token refresh. This module
-drives it and runs the two pieces that belong to the desktop app:
-
-- a loopback callback server on 127.0.0.1 that receives the redirect, and
-- the HTTP calls, which send each DPoP proof and retry once with a nonce.
+drives it and runs the one piece that belongs to the desktop app: a loopback
+callback server on 127.0.0.1 that receives the redirect. API calls go through
+Wolfram's authenticated client (wf_auth_client), which builds each DPoP proof,
+keeps the server's nonce and refreshes a rejected token.
 
 The public client has no hosted metadata document. Its client_id is the
 loopback form (http://localhost?redirect_uri=...&scope=...), and its metadata
@@ -17,19 +17,20 @@ from __future__ import annotations
 import ctypes
 import html
 import http.server
+import json
 import threading
 import time
 import urllib.parse
 
 from . import wolfram
-from .atproto import Client, Identity, ProfileError, XrpcError
+from .atproto import MAX_JSON_BYTES, Client, Identity, NetworkError, ProfileError
+from .xrpc import AuthClient, HttpFailure, HttpStatus
 
 SCOPE = "atproto transition:generic"
 LOOPBACK_HOST = "127.0.0.1"
 CALLBACK_PATH = "/callback"
 SIGN_IN_TIMEOUT = 300          # seconds to wait for the browser
 STATE_TTL = 600                # seconds the PAR request stays valid
-REFRESH_MARGIN = 60            # refresh this long before the access token expires
 SECRET_KEY = "oauth"           # keyring field holding the OAuth material
 
 
@@ -205,7 +206,8 @@ class OAuthSession:
         self.client, self.ident, self.store = client, ident, store
         self.appview = appview
         self._material = secret[SECRET_KEY]
-        self._nonce: str | None = None
+        self._live: AuthClient | None = None
+        self._lock = threading.Lock()  # wf_auth_client is not thread-safe
 
     # -- session material --------------------------------------------------
 
@@ -216,42 +218,21 @@ class OAuthSession:
     def _parsed(self):
         return wolfram.session_from_json(self._material["session"], self.ident.did)
 
-    def _refresh_if_due(self) -> None:
-        session = self._parsed()
-        try:
-            if session.expires_at and session.expires_at - time.time() >= REFRESH_MARGIN:
-                return
-            lib = wolfram._lib_or_raise()
-            # Wolfram checks the token's subject DID, so use the same PLC
-            # directory as sign-in; a new process starts on plc.directory.
-            wolfram.set_plc_directory(self.client.plc_url)
-            server_doc = self._material["server"].encode()
-            server = wolfram.parse_server_metadata(server_doc, self.ident.pds)
-            transport = lib.wf_xrpc_client_new(self.ident.pds.encode())
-            if self.client.ca_file:
-                lib.wf_xrpc_client_set_ca_bundle(transport, self.client.ca_file.encode())
-            auth =wolfram.ClientAuth(client_id=self._material["client_id"].encode(),
+    def _open(self) -> AuthClient:
+        if self._live is None:
+            server = wolfram.parse_server_metadata(self._material["server"].encode(),
+                                                   self.ident.pds)
+            auth = wolfram.ClientAuth(client_id=self._material["client_id"].encode(),
                                       authorization_server_issuer=None,
                                       signing_key=None, key_id=None)
-            try:
-                status = lib.wf_oauth_session_refresh(
-                    transport, ctypes.byref(server), ctypes.byref(auth),
-                    ctypes.byref(session), int(time.time()))
-                if status != wolfram.WF_OK:
-                    raise OAuthError(f"session refresh failed (wolfram status {status}"
-                                     f"{_why(lib, transport)}); sign in again")
-                self._save(wolfram.session_to_json(session))
-            finally:
-                lib.wf_xrpc_client_free(transport)
-                lib.wf_oauth_server_metadata_free(ctypes.byref(server))
-        finally:
-            wolfram.session_free(session)
+            self._live = AuthClient(self.client._http(self.ident.pds, MAX_JSON_BYTES),
+                                    self._parsed(), server, auth)
+        return self._live
 
-    def _proof(self, session, method: str, url: str, token: str) -> str:
-        parts = urllib.parse.urlsplit(url)
-        htu = urllib.parse.urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
-        return wolfram.dpop_proof(session.dpop_key, method, htu,
-                                  nonce=self._nonce, access_token=token)
+    def close(self) -> None:
+        if self._live is not None:
+            self._live.close()
+            self._live = None
 
     # -- calls -------------------------------------------------------------
 
@@ -259,38 +240,49 @@ class OAuthSession:
              data: bytes | None = None, content_type: str | None = None, appview: bool = False,
              procedure: bool = False) -> dict:
         url = f"{self.ident.pds}/xrpc/{nsid}"
-        if params:
-            url += "?" + urllib.parse.urlencode(params, doseq=True)
-        method = "POST" if (body is not None or data is not None or procedure) else "GET"
-        if procedure and body is None and data is None:
-            data = b""
-        for attempt in (0, 1, 2):
-            self._refresh_if_due()
-            session = self._parsed()
+        with self._lock:
+            # A refresh checks the token's subject DID, so use the same PLC
+            # directory as sign-in; a new process starts on plc.directory.
+            wolfram.set_plc_directory(self.client.plc_url)
+            live = self._open()
+            live.set_proxy(self.appview if appview else None)
+            before = live.tokens()
             try:
-                token = session.access_token.decode() if session.access_token else ""
-                headers = {
-                    "Authorization": f"DPoP {token}",
-                    "DPoP": self._proof(session, method, url, token),
-                }
+                self._ensure_valid(live)
+                if data is not None:
+                    raw = live.upload_blob(nsid, data, content_type or "application/octet-stream")
+                elif body is not None or procedure:
+                    raw = live.procedure(nsid, json.dumps(body if body is not None else {}))
+                else:
+                    raw = live.query(nsid, _pairs(params))
+            except HttpStatus as e:
+                raise self.client._status_error(url, e) from e
+            except HttpFailure as e:
+                raise self.client._failure(url, e) from e
             finally:
-                wolfram.session_free(session)
-            if appview:
-                headers["atproto-proxy"] = self.appview
-            if content_type:
-                headers["Content-Type"] = content_type
-            try:
-                return self.client.json_request(url, body=body, data=data, headers=headers)
-            except XrpcError as e:
-                nonce = e.headers.get("dpop-nonce")
-                if e.status == 401 and nonce and nonce != self._nonce and attempt < 2:
-                    self._nonce = nonce        # the server asked for a fresh nonce
-                    continue
-                if e.status == 401 and attempt == 0:
-                    self._refresh_if_due()     # forced by a rejected token
-                    continue
-                raise
-        raise AssertionError("unreachable")
+                # Refresh tokens rotate: losing the new one would end the session.
+                if live.tokens() != before:
+                    self._save(live.serialize())
+        if not raw.strip():
+            return {}
+        try:
+            result = json.loads(raw)
+        except ValueError as e:
+            raise ProfileError(f"{url}: invalid JSON") from e
+        if not isinstance(result, dict):
+            raise ProfileError(f"{url}: expected a JSON object")
+        return result
+
+    def _ensure_valid(self, live: AuthClient) -> None:
+        status = live.ensure_valid()
+        if status == wolfram.WF_OK:
+            return
+        reason = live.http.last_error()
+        message = (f"session refresh failed (wolfram status {status}"
+                   f"{f': {reason}' if reason else ''})")
+        if status in (wolfram.WF_NETWORK, wolfram.WF_TIMEOUT):
+            raise NetworkError(message)
+        raise OAuthError(f"{message}; sign in again")
 
     def logout(self) -> None:
         """Revoke the session on the server if possible, then forget it locally.
@@ -321,3 +313,13 @@ class OAuthSession:
             lib.wf_xrpc_client_free(transport)
             lib.wf_oauth_server_metadata_free(ctypes.byref(server))
             wolfram.session_free(session)
+
+
+def _pairs(params: dict | None) -> list[tuple[str, str]]:
+    """XRPC query parameters: lists repeat, booleans are lower case, None is left out."""
+    pairs = []
+    for key, value in (params or {}).items():
+        for item in value if isinstance(value, (list, tuple)) else [value]:
+            if item is not None:
+                pairs.append((str(key), str(item).lower() if isinstance(item, bool) else str(item)))
+    return pairs
