@@ -1550,7 +1550,7 @@ test_failed_refresh_keeps_the_last_good_lists (Fixture *f, gconstpointer data)
   g_assert_false (am_notify_accounts_refresh_if_due (f->accounts, f->session, base + window, &error));
   g_assert_nonnull (error);
   g_clear_error (&error);
-  g_assert_true (f->accounts->loaded);
+  g_assert_true (am_notify_accounts_loaded (f->accounts));
 
   /* The poll still runs off the stale list: the blocked author is dropped. */
   f->pds.list_status = 0;
@@ -1568,7 +1568,7 @@ test_unloaded_lists_fail_closed (Fixture *f, gconstpointer data)
   (void) data;
   f->pds.list_status = 500;
   g_assert_cmpint (poll_notes (f, g_strdup (""), FALSE, FALSE, NULL, NULL), ==, -1);
-  g_assert_false (f->accounts->loaded);
+  g_assert_false (am_notify_accounts_loaded (f->accounts));
   g_assert_cmpuint (f->shown->len, ==, 0);
   cur = cursor_value (f);
   g_assert_null (cur);

@@ -1132,6 +1132,12 @@ am_notify_accounts_new (void)
   return accounts;
 }
 
+gboolean
+am_notify_accounts_loaded (const AmNotifyAccounts *accounts)
+{
+  return accounts != NULL && accounts->loaded;
+}
+
 void
 am_notify_accounts_free (AmNotifyAccounts *accounts)
 {

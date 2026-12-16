@@ -100,6 +100,9 @@ typedef struct _AmNotifyAccounts AmNotifyAccounts;
 AmNotifyAccounts *am_notify_accounts_new (void);
 void am_notify_accounts_free (AmNotifyAccounts *accounts);
 
+/* TRUE once a complete fetch has succeeded (the lists are in use). */
+gboolean am_notify_accounts_loaded (const AmNotifyAccounts *accounts);
+
 /* Fetch both lists if they are missing or older than AM_NOTIFY_ACCOUNTS_REFRESH_SECONDS
  * at now_us (a monotonic time in microseconds). Each list is read page by page; a
  * list that fails keeps the last good one, and the lists change only when both
