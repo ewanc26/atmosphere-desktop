@@ -10,7 +10,7 @@ permissions:
 
 env:
   # libwolfram is required. Pinned to a commit; raise it on purpose, not by drift.
-  WOLFRAM_REF: 18dfabe21ad866fcf369d820f06fa82994f743fb
+  WOLFRAM_REF: 3a30dceec3c95977019b151ae392bc633f827bd5  # v0.59.0
 
 jobs:
   system-python:
