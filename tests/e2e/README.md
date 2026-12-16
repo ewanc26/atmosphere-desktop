@@ -244,6 +244,16 @@ What was run, and on which machine. Nothing here is claimed beyond that.
   `notifications check` (returned "No new notifications"), and actor search for
   `@user1` (one result, `user1.pds1.atmosbox.test`).
 
+- **OAuth vs app password on KDE (Fedora 44, Plasma session, sandbox account
+  `user2`), same host and same code** (#32 with #34 merged in the VM): before
+  each mode, `user1` posted a fresh mention of `user2`. OAuth sign-in through
+  Firefox, then a post, `notifications check` and a search; then `login
+  --password-stdin` (the password file was mode 600 and deleted straight after)
+  and the same three. Both modes: the post printed its URL and is on the PDS
+  (`listRecords`), `notifications check` returned the mention posted just
+  before it, and the search returned `user1.pds1.atmosbox.test`. The search
+  is the same in both modes because it uses the public path.
+
 **Not verified**
 
 - **GNOME notifications and search through the desktop:** the OAuth runs above
@@ -251,9 +261,11 @@ What was run, and on which machine. Nothing here is claimed beyond that.
   search result was seen. Pop-up delivery on GNOME is not verified this round.
 - **OAuth search:** search uses the public path, not the OAuth session (open
   decision below).
-- **Notification pop-up and Dolphin "Post to Bluesky" over OAuth on KDE:** not
-  re-run. The KDE VM was stopped by the background time limit. The pop-up click
-  has not been automated; earlier rounds used the keyboard path only.
+- **KDE pop-up click and Dolphin "Post to Bluesky":** not re-run this round.
+  Earlier rounds: the pop-up appeared in screenshots and Dolphin posted over
+  OAuth by the keyboard path. The pop-up click has never been automated: pointer
+  clicks through the QEMU monitor don't register reliably and Plasma closes the
+  pop-up after about 10 seconds.
 - **Dolphin entry on a freshly installed VM:** the first attempt failed with
   "libwolfram not found". The composer does not inherit the environment of the
   shell that started Dolphin. A stale install from the old name also left a
