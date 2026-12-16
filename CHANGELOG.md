@@ -8,6 +8,16 @@ is in `atmosphere_desktop/__init__.py` and printed by
 
 ### Added
 
+- Notifications from muted and blocked accounts are dropped before they are
+  shown or held, in the C `notify` module (`src/notify.c`, issue #51). Likes,
+  reposts, replies, mentions, quotes and follows are covered, and the cursor
+  still moves past them. The mute and block lists come from
+  `app.bsky.graph.getMutes` and `getBlocks` through the AppView, read page by
+  page at the first poll and refreshed every 15 minutes; if they have never
+  loaded, nothing is shown. The decision is libwolfram's
+  `wf_mod_decide_notification`. The running Python CLI does not filter yet:
+  that changes when the C daemon replaces it.
+
 - `at:space/` links, which address a record in an AT Protocol Space, are
   parsed by libwolfram's `wf_space_uri_parse`. `open` recognises and checks
   them, then refuses with a message, since the app has no web address for

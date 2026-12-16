@@ -90,15 +90,36 @@ gboolean am_notify_desktop_dnd (gint inhibited, const gchar *server_name, const 
  * callback of am_notify_poll). */
 typedef gboolean (*AmNotifyShowFunc) (const AmNotifyItem *item, gpointer user_data, GError **error);
 
+/* The accounts the user mutes or blocks, whose notifications are never shown. The
+ * lists come from app.bsky.graph.getMutes and getBlocks, fetched at sign-in and
+ * refreshed on a timer (am_notify_accounts_refresh_if_due). */
+#define AM_NOTIFY_ACCOUNTS_REFRESH_SECONDS 900
+
+typedef struct _AmNotifyAccounts AmNotifyAccounts;
+
+AmNotifyAccounts *am_notify_accounts_new (void);
+void am_notify_accounts_free (AmNotifyAccounts *accounts);
+
+/* Fetch both lists if they are missing or older than AM_NOTIFY_ACCOUNTS_REFRESH_SECONDS
+ * at now_us (a monotonic time in microseconds). Each list is read page by page; a
+ * list that fails keeps the last good one, and the lists change only when both
+ * fetches succeed. FALSE with error set when a fetch fails. */
+gboolean am_notify_accounts_refresh_if_due (AmNotifyAccounts *accounts, AmSession *session, gint64 now_us,
+                                            GError **error);
+
 /* Fetch, show what is new through show, and advance the cursor (poll). muted is a
- * NULL-terminated list of reasons never shown, or NULL. With hold, nothing is
+ * NULL-terminated list of reasons never shown, or NULL. accounts, or NULL, drops the
+ * notifications of muted and blocked accounts before they are shown or held; the
+ * cursor still moves past them. The lists are refreshed first when due: if they have
+ * never loaded and cannot, the poll fails and nothing is shown. With hold, nothing is
  * shown: new items wait in the state (or are discarded, with drop). did is the
  * account polled; a fetch that lands after the state moved to another account is
  * discarded. Returns how many were shown (or, holding, newly held), or -1 with
  * error set. The lock is never held across the fetch. */
 gint am_notify_poll (AmSession *session, AmNotifyCursor *cursor, const gchar *web_client,
                      AmNotifyShowFunc show, gpointer show_data, const gchar * const *muted,
-                     gboolean hold, gboolean drop, const gchar *did, GError **error);
+                     AmNotifyAccounts *accounts, gboolean hold, gboolean drop, const gchar *did,
+                     GError **error);
 
 /* org.freedesktop.Notifications client (DesktopNotifier). Clicking a notification
  * (ActionInvoked with "default") opens its link, which needs a running GLib main
