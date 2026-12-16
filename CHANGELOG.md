@@ -6,6 +6,13 @@ is in `atmosphere_desktop/__init__.py` and printed by
 
 ## Unreleased
 
+### Added
+
+- `at:space/` links, which address a record in an AT Protocol Space, are
+  parsed by libwolfram's `wf_space_uri_parse`. `open` recognises and checks
+  them, then refuses with a message, since the app has no web address for
+  space records yet. Spaces are beta upstream, so the form may change.
+
 ### Fixed
 
 - The background service now follows the linked account. After linking a

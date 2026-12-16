@@ -116,6 +116,23 @@ class IdentifierSyntax(unittest.TestCase):
                     "at://alice.test/app.bsky.feed.post/aé", None, 42, "at://alice.test\x00x"):
             self.assertIsNone(wolfram.aturi_parts(bad), bad)
 
+    def test_space_uri_parts_reference_and_record(self):
+        space = "did:plc:abcdefghijklmnopqrstuvwx"
+        self.assertEqual(wolfram.space_uri_parts(f"at:space/{space}/com.atmoboards.forum/general"),
+                         (space, "com.atmoboards.forum", "general", None, None, None))
+        self.assertEqual(
+            wolfram.space_uri_parts(f"at:space/{space}/com.atmoboards.forum/general/"
+                                    f"{space}/com.atmoboards.thread/3mwcj3b6uak2f"),
+            (space, "com.atmoboards.forum", "general", space, "com.atmoboards.thread", "3mwcj3b6uak2f"))
+
+    def test_space_uri_parts_refuses_public_and_malformed(self):
+        space = "did:plc:abcdefghijklmnopqrstuvwx"
+        for bad in ("at://alice.test/app.bsky.feed.post/3kabc", f"at:space/{space}/com.atmoboards.forum",
+                    f"at:space/{space}/com.atmoboards.forum/.", f"at:space/{space}/com.atmoboards.forum/general?x=1",
+                    f"at:space/{space}/com.atmoboards.forum/general#f", f"at:space/{space}/a.b/general",
+                    "at:space/", None):
+            self.assertIsNone(wolfram.space_uri_parts(bad), bad)
+
 
 class WolframAbsenceTests(unittest.TestCase):
 

@@ -161,6 +161,11 @@ atmosphere-desktop notifications enable|disable TYPE   replies, mentions, quotes
 atmosphere-desktop daemon                  the background service (started for you)
 ```
 
+`open` recognises `at:space/` links, which name a record in an AT Protocol
+Space (the beta, permissioned-data form of `at:` addresses). It checks the
+link with libwolfram and then says it has no web address, because this app
+cannot open space records yet.
+
 ### Give your DID
 
 `set` asks for your DID (`did:plc:...` or `did:web:...`). That is your

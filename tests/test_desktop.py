@@ -66,6 +66,17 @@ class Links(unittest.TestCase):
                          ("alice.test", "app.bsky.feed.post", "3kabc"))
         self.assertEqual(links.parse_at_uri("at://alice.test/"), ("alice.test", None, None))
 
+    def test_space_links_parse_but_have_no_web_address(self):
+        space = "did:plc:abcdefghijklmnopqrstuvwx"
+        self.assertEqual(links.parse_space_uri(f"at:space/{space}/com.atmoboards.forum/general?ref=x"),
+                         (space, "com.atmoboards.forum", "general", None, None, None))
+        self.assertTrue(links.is_space_uri(f"AT:SPACE/{space}/com.atmoboards.forum/general"))
+        self.assertFalse(links.is_space_uri(f"at://{space}/app.bsky.feed.post/x"))
+        with self.assertRaises(links.LinkError):
+            links.web_url(f"at:space/{space}/com.atmoboards.forum/general")
+        with self.assertRaises(links.LinkError):
+            links.parse_space_uri("at:space/not-a-did/com.atmoboards.forum/general")
+
     def test_open_refuses_non_https(self):
         with self.assertRaises(links.LinkError):
             links.open_url("file:///etc/passwd")
