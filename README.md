@@ -96,7 +96,7 @@ pkgconf-pkg-config gcc gcc-c++ libcurl-devel openssl-devel`).
 ```sh
 git clone https://github.com/ewanc26/wolfram
 cd wolfram
-git checkout e9e073a7534febcb4ba09ad155f9f0fc3c5c8c79   # main after #371: needs 0.59.0 or later
+git checkout 495d534aaeaa6baee2e532383d36a4da4eed3e46   # main after #372: needs 0.59.0 or later
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON \
   -DWOLFRAM_BUILD_TESTS=OFF -DWOLFRAM_BUILD_EXAMPLES=OFF \
   -DCMAKE_INSTALL_PREFIX="$HOME/.local"

@@ -28,6 +28,15 @@ is in `atmosphere_desktop/__init__.py` and printed by
   a link error at build time, not a runtime message. Tests are in `tests/c/test_cli.c`
   and `tests/c/test_main.c`.
 
+- The `post` and `media` modules are ported to C (`src/post.c` and
+  `src/media.c`), tested by `tests/c/test_post.c` and `tests/c/test_media.c`.
+  Post text, facets, the limits and publishing keep the Python behaviour. The
+  300-grapheme limit counts grapheme clusters with libwolfram's
+  `wf_richtext_grapheme_clusters`, which needs the libwolfram pin to move to
+  `495d534`. Image metadata removal is in C, and resizing and re-encoding use
+  GdkPixbuf. The post window is not ported yet, so nothing a user runs has
+  changed.
+
 - Notifications from muted and blocked accounts are dropped before they are
   shown or held, in the C `notify` module (`src/notify.c`, issue #51). Likes,
   reposts, replies, mentions, quotes and follows are covered, and the cursor

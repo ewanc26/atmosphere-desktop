@@ -29,6 +29,9 @@ AmSession *am_session_open (const AmAtprotoIdentity *ident, AmKeyring *store, co
 /* TRUE for an OAuth session. */
 gboolean am_session_is_oauth (const AmSession *session);
 
+/* The signed-in account's DID (Session.ident.did). Borrowed from the session. */
+const gchar *am_session_did (const AmSession *session);
+
 /* Revoke or delete the session on the server if possible, then forget it locally (Session.logout). */
 gboolean am_session_logout (AmSession *session, GError **error);
 

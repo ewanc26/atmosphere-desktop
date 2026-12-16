@@ -358,6 +358,12 @@ am_session_is_oauth (const AmSession *session)
   return session->oauth != NULL;
 }
 
+const gchar *
+am_session_did (const AmSession *session)
+{
+  return session->oauth != NULL ? am_oauth_session_did (session->oauth) : session->did;
+}
+
 /* One XRPC request on the libwolfram session. The AppView is reached by the
  * atproto-proxy header on the client, set just before the call. */
 static wf_status
