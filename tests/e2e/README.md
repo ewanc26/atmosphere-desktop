@@ -199,6 +199,16 @@ What was run, and on which machine. Nothing here is claimed beyond that.
 - **OAuth sign-in:** Fedora 44 KDE VM against the full-stack sandbox, sign-in
   through the browser, session kept in the keyring. Post, image post, and
   notification check over OAuth also worked there (earlier round).
+- **KDE re-run over OAuth (Fedora 44, Plasma, same sandbox):** a fresh sign-in
+  for the sandbox account in the browser, approved by keyboard. Then:
+  - **Dolphin "Post to Bluesky":** selected the test image, opened the context
+    menu by keyboard (Shift+F10, then Down ×10), posted with text and the image.
+    The post reached the sandbox (checked with `listRecords`).
+  - **Notification pop-up:** three "AT Protocol" pop-ups appeared, shown in a
+    screenshot contact sheet from the same round. The pop-up was not clicked.
+  - **`notifications check` over OAuth:** "No new notifications".
+  - **Search (`@user1`, `@user2`):** one result each. Search uses the public
+    unauthenticated client, so it is the same with OAuth and app passwords.
 - **Logout revocation:** a session copied before logout gets HTTP 400 from
   `/oauth/token`. A control session that was not logged out gets HTTP 200 and
   status 0 from the same script. The 400 body was not logged, so the exact server
@@ -214,9 +224,16 @@ What was run, and on which machine. Nothing here is claimed beyond that.
   attempt was denied (the keypress reached "Deny access"), and the pointer
   clicks on the consent page did not register. So post, notifications and search
   over OAuth are not run on GNOME.
-- **Notification pop-up and Dolphin "Post to Bluesky" over OAuth on KDE:** not
-  re-run. The KDE VM was stopped by the background time limit. The pop-up click
-  has not been automated; earlier rounds used the keyboard path only.
+- **Pop-up click on KDE:** not automated. The pop-up appeared in the screenshots
+  above, but no pointer click on it was tested.
+- **Dolphin entry on a freshly installed VM:** the first attempt failed with
+  "libwolfram not found". The composer does not inherit the environment of the
+  shell that started Dolphin. A stale install from the old name also left a
+  second "Post to Bluesky" entry, which ran old code without OAuth. Both are open
+  issues.
+- **OAuth on GNOME (post, notifications, search):** not re-run in this round.
+- **App-password comparison on KDE (step 5):** not run. The GNOME comparison above
+  is the only same-host check so far.
 - **Server-side revocation, the exact error:** as above.
 - **Profile sync and search:** still unauthenticated public reads. Whether they
   should use the OAuth session is an open decision.
