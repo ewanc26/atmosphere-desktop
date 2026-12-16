@@ -15,7 +15,7 @@ DID = "did:plc:aaaaaaaaaaaaaaaaaaaaaaaa"
 class SetCommand(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.env = mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": self.tmp.name})
+        self.env = mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": self.tmp.name, "XDG_STATE_HOME": self.tmp.name})
         self.env.start()
 
     def tearDown(self):
@@ -118,6 +118,40 @@ class NotificationSettings(unittest.TestCase):
             cli.notification_poller(args, {}, print, lambda: True)()  # Do Not Disturb
             cli.notification_poller(args, {}, print, lambda: False)()
         self.assertEqual(seen, [False, True, True, False])
+
+    def test_poller_passes_on_the_settings_saved_since_it_started(self):
+        seen = []
+        with mock.patch.object(cli, "open_session"), \
+             mock.patch("atmosphere_desktop.notify.poll", side_effect=lambda *a, **k: seen.append((a[4], k))):
+            check = cli.notification_poller(mock.Mock(), {}, print, lambda: True)
+            cli.save_config({"notification_types": {"likes": False}, "held_notifications": "drop"})
+            check()
+            cli.notification_poller(mock.Mock(), {}, print)()  # "check" never drops
+        self.assertIn("like", seen[0][0])
+        self.assertEqual(seen[0][1], {"hold": True, "drop": True})
+        self.assertEqual(seen[1][1], {"hold": False, "drop": False})
+
+    def test_daemon_asks_the_notifier_about_do_not_disturb(self):
+        with mock.patch("atmosphere_desktop.notify.DesktopNotifier") as notifier, \
+             mock.patch("atmosphere_desktop.daemon.Daemon") as daemon, \
+             mock.patch.object(cli, "notification_poller") as poller:
+            daemon.return_value.run.return_value = 0
+            cli.save_config({"notifications": True})
+            self.assertEqual(cli.main(["daemon"]), 0)
+        self.assertIs(poller.call_args[0][3], notifier.return_value.do_not_disturb)
+
+    def test_logout_and_unlink_erase_held_notifications(self):
+        from atmosphere_desktop.notify import Cursor, Item
+
+        cursor = Cursor(cli.Paths.default().state_dir / "notifications.json")
+        item = Item("Bob mentioned you", "secret", None, "2026-12-15T10:00:00Z", "mention")
+        for argv in (["logout"], ["unlink"]):
+            cli.save_config({"did": DID})
+            with cursor.locked():
+                cursor.save_held(item.indexed_at, {"mention": 1}, [item])
+            with mock.patch.object(cli, "open_session"), redirect_stdout(io.StringIO()):
+                self.assertEqual(cli.main(argv), 0)
+            self.assertNotIn("secret", cursor.path.read_text(), argv)
 
     def test_daemon_sees_changes_and_keeps_the_last_good_config(self):
         cli.save_config({"notification_types": {"likes": False}})

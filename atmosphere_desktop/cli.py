@@ -92,6 +92,8 @@ def cmd_set(args, cfg: dict) -> int:
         return EX_USAGE
     else:
         ident = client.resolve_did(actor)
+    if cfg.get("did") != ident.did:
+        forget_held_notifications()
     cfg["did"] = ident.did
     for key in ("plc_url", "resolver_url", "ca_file"):
         if getattr(args, key) is not None:
@@ -138,7 +140,17 @@ def cmd_status(args, cfg: dict) -> int:
     return 0
 
 
+def forget_held_notifications() -> None:
+    """Held notifications belong to one account; never show them under another."""
+    from .notify import Cursor
+
+    cursor = Cursor(Paths.default().state_dir / "notifications.json")
+    if cursor.path.exists():
+        cursor.clear_held()
+
+
 def cmd_unlink(args, cfg: dict) -> int:
+    forget_held_notifications()
     config_path().unlink(missing_ok=True)
     print("Unlinked. The current name and picture are left as they are.")
     return 0
@@ -210,8 +222,6 @@ def cmd_login(args, cfg: dict) -> int:
 
 
 def cmd_logout(args, cfg: dict) -> int:
-    from .notify import Cursor
-
     did = linked_did(cfg)
     if not did:
         return EX_CONFIG
@@ -219,7 +229,7 @@ def cmd_logout(args, cfg: dict) -> int:
         open_session(args, cfg).logout()
     except AuthError:
         make_store().clear(did)
-    Cursor(Paths.default().state_dir / "notifications.json").clear_held()
+    forget_held_notifications()
     print("Signed out; the keyring entry is removed.")
     return 0
 
@@ -295,8 +305,8 @@ def notification_poller(args, cfg: dict, show, dnd=None):
         state["cfg"] = now = current_config(state["cfg"])
         hold = dnd is not None and (in_quiet_hours(now) or dnd())
         try:
-            return poll(state["session"], cursor, show, links(cfg)["web_client"], muted_reasons(now),
-                        hold=hold, drop=now.get("held_notifications") == "drop")
+            return poll(state["session"], cursor, show, links(cfg)["web_client"], muted_reasons(now), hold=hold,
+                        drop=dnd is not None and now.get("held_notifications") == "drop")
         except AuthError:
             state["session"] = None
             raise

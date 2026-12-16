@@ -479,10 +479,78 @@ class Notifications(unittest.TestCase):
         self.assertEqual(self.poll([note("reply", 2)]), 0)
         self.assertEqual(self.shown, [])
 
+    def test_arrivals_after_the_last_hold_check_belong_to_the_hold(self):
+        self.poll([note("like", 1)])
+        self.hold([note("like", 1)])
+        self.assertEqual(self.poll([note("like", i) for i in (2, 3, 4, 5)] + [note("mention", 6)]), 5)
+        self.assertEqual([i.summary for i in self.shown], ["5 new notifications"])
+        self.assertEqual(notify.urgency_for(self.shown[0].reason), 0)
+
+    def test_drop_covers_arrivals_after_the_last_hold_check(self):
+        self.poll([note("like", 1)])
+        self.hold([note("like", 1)], drop=True)
+        self.pds.notifications = [note("mention", 2)]
+        self.assertEqual(notify.poll(self.session, self.cursor, self.shown.append, drop=True), 0)
+        self.assertEqual(self.shown, [])
+        self.assertEqual(self.poll([note("reply", 3)]), 1)
+
+    def test_an_old_hold_does_not_drop_later_arrivals(self):
+        self.poll([note("like", 1)])
+        with unittest.mock.patch("time.time", return_value=1000.0):
+            self.hold([note("like", 1)], drop=True)
+        self.pds.notifications = [note("mention", 2)]
+        self.assertEqual(notify.poll(self.session, self.cursor, self.shown.append, drop=True), 1)
+
+    def test_hold_is_recorded_even_when_the_check_fails(self):
+        self.poll([note("like", 1)])
+        working = self.pds.json_request
+        self.pds.json_request = lambda *a, **k: (_ for _ in ()).throw(NetworkError("offline"))
+        with self.assertRaises(NetworkError):
+            notify.poll(self.session, self.cursor, self.shown.append, hold=True)
+        self.pds.json_request = working
+        self.poll([note("like", 2), note("like", 3)])
+        self.assertEqual([i.summary for i in self.shown], ["2 new notifications"])
+
+    def test_type_muted_after_being_held_is_left_out(self):
+        self.poll([note("like", 1)])
+        self.hold([note("mention", 2)] + [note("like", i) for i in range(3, 9)])
+        self.assertEqual(notify.poll(self.session, self.cursor, self.shown.append,
+                                     muted=frozenset({"like"})), 1)
+        self.assertEqual([i.summary for i in self.shown], ["Bob mentioned you"])
+
+    def test_do_not_disturb_reads_the_notification_server(self):
+        notifier = object.__new__(notify.DesktopNotifier)
+        notifier._GLib = unittest.mock.Mock(Error=RuntimeError)
+        notifier._bus = unittest.mock.Mock()
+        notifier._bus.call_sync.return_value.unpack.return_value = (True,)
+        self.assertTrue(notifier.do_not_disturb())
+
+        def gnome(_bus, _path, _iface, method, *rest):
+            if method == "Get":
+                raise RuntimeError("no such property")
+            reply = unittest.mock.Mock()
+            reply.unpack.return_value = ("gnome-shell", "GNOME", "46", "1.2")
+            return reply
+        notifier._bus.call_sync.side_effect = gnome
+        with unittest.mock.patch.object(notify, "_gsettings_bool", return_value=False):
+            self.assertTrue(notifier.do_not_disturb())
+
+    def test_urgency_hint_is_sent(self):
+        notifier = object.__new__(notify.DesktopNotifier)
+        notifier._GLib = unittest.mock.Mock()
+        notifier._GLib.Variant.side_effect = lambda _type, value: value
+        notifier._bus = unittest.mock.Mock()
+        notifier._bus.call_sync.return_value.unpack.return_value = (1,)
+        notifier._app, notifier._markup, notifier._urls = "AT Protocol", False, {}
+        for reason, urgency in (("mention", 1), ("like", 0)):
+            notifier(notify.Item("s", "", None, "2026-12-15T10:00:00Z", reason))
+            hints = notifier._bus.call_sync.call_args[0][4][6]
+            self.assertEqual(hints["urgency"], urgency)
+
     def test_held_count_without_items_is_ignored(self):
         self.poll([note("like", 1)])
         self.cursor.path.write_text(json.dumps({"notified_until": "2026-12-15T10:00:01Z",
-                                                "held": {"count": 3, "items": []}}))
+                                                "held": {"since": 0, "counts": {"like": 3}, "items": []}}))
         self.assertEqual(self.poll([note("reply", 2)]), 1)
 
     def test_quiet_hours(self):

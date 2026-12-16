@@ -16,9 +16,12 @@ prefers. Either way this is local: the server never learns of it.
 
 from __future__ import annotations
 
+import fcntl
 import html
 import json
 import subprocess
+import time
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from datetime import datetime, time as dtime
 from pathlib import Path
@@ -27,6 +30,9 @@ from .links import DEFAULT_WEB_CLIENT, profile_url, web_url
 
 MAX_INDIVIDUAL = 4  # more new notifications than this are shown as one summary
 EPOCH = "1970-01-01T00:00:00.000Z"
+# A hold seen this recently (twice the daemon's longest retry delay) still
+# covers whatever arrived since. Older, and the daemon was not running.
+HOLD_FRESH_SECONDS = 3600
 
 REASONS = {
     "like": "liked your post",
@@ -141,33 +147,54 @@ class Cursor:
         value = self._read().get("notified_until")
         return value if isinstance(value, str) else None
 
-    def save(self, value: str, held: tuple[int, list[Item]] | None = None) -> None:
-        """Move the cursor. `held` (count, latest items) replaces what is
-        waiting in the same write; (0, []) forgets it."""
+    @contextmanager
+    def locked(self):
+        """Keep the daemon and a command from interleaving their updates."""
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with open(self.path.with_name(self.path.name + ".lock"), "a") as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            yield
+
+    def save(self, value: str, *, end_hold: bool = False) -> None:
+        """Move the cursor; with `end_hold`, forget the hold in the same write."""
         data = self._read()
         data["notified_until"] = value
-        if held is not None:
-            count, items = held
+        if end_hold:
             data.pop("held", None)
-            if count:
-                data["held"] = {"count": count, "items": [asdict(i) for i in items]}
         self._write(data)
 
-    def load_held(self) -> tuple[int, list[Item]]:
-        """How many notifications are waiting, and the latest few of them."""
+    def save_held(self, value: str, counts: dict[str, int], items: list[Item]) -> None:
+        """Move the cursor and record a hold seen now, with what is waiting."""
+        data = self._read()
+        data["notified_until"] = value
+        data["held"] = {"since": time.time(), "counts": counts, "items": [asdict(i) for i in items]}
+        self._write(data)
+
+    def mark_hold(self) -> None:
+        counts, items, _since = self.load_held()
+        value = self.load()
+        if value is not None:
+            self.save_held(value, counts, items)
+
+    def load_held(self) -> tuple[dict[str, int], list[Item], float | None]:
+        """What is waiting (count per reason and the latest few of each), and
+        when a hold was last seen, or None outside one."""
         held = self._read().get("held")
         if not isinstance(held, dict):
-            return 0, []
+            return {}, [], None
         try:
             items = [Item(**i) for i in held["items"]]
-            return (max(int(held["count"]), len(items)), items) if items else (0, [])
-        except (KeyError, TypeError, ValueError):
-            return 0, []
+            reasons = {i.reason for i in items}
+            counts = {r: int(n) for r, n in held["counts"].items() if r in reasons}
+            return counts, [i for i in items if i.reason in counts], float(held["since"])
+        except (AttributeError, KeyError, TypeError, ValueError):
+            return {}, [], None
 
     def clear_held(self) -> None:
-        data = self._read()
-        if data.pop("held", None) is not None:
-            self._write(data)
+        with self.locked():
+            data = self._read()
+            if data.pop("held", None) is not None:
+                self._write(data)
 
 
 def summary_item(items: list[Item], web_client: str = DEFAULT_WEB_CLIENT,
@@ -255,9 +282,18 @@ def poll(session, cursor: Cursor, show, web_client: str = DEFAULT_WEB_CLIENT,
     """Fetch, show anything new through show(Item), advance the cursor.
 
     `muted` reasons are never shown. With `hold`, nothing is shown: new items
-    wait in the state file (or are discarded, with `drop`) and the next call
-    without `hold` shows everything waiting as one notification. Returns how
-    many were shown or, while holding, newly held or dropped."""
+    wait in the state file (or are discarded, with `drop`). The first call
+    without `hold` treats what arrived since the last one with it as held too,
+    and shows everything waiting as one notification. Returns how many were
+    shown or, while holding, newly held or dropped."""
+    with cursor.locked():
+        if hold:
+            # Before the fetch, so the hold is on record even if that fails.
+            cursor.mark_hold()
+        return _poll(session, cursor, show, web_client, muted, hold, drop)
+
+
+def _poll(session, cursor, show, web_client, muted, hold, drop) -> int:
     res = session.call("app.bsky.notification.listNotifications", {"limit": 50}, appview=True)
     notes = res.get("notifications") if isinstance(res.get("notifications"), list) else []
     last = cursor.load()
@@ -270,17 +306,31 @@ def poll(session, cursor: Cursor, show, web_client: str = DEFAULT_WEB_CLIENT,
         return 0
     items = new_items(notes, last, web_client, muted)
     newest_seen = top if top and top > last else last
-    count, waiting = cursor.load_held()
+    counts, waiting, since = cursor.load_held()
+    # A type may have been turned off since it was held.
+    counts = {r: n for r, n in counts.items() if r not in muted}
+    waiting = [i for i in waiting if i.reason not in muted]
+
     if hold:
-        total = 0 if drop else count + len(items)
-        latest = [] if drop else (waiting + items)[-3:]
-        if newest_seen != last or total != count:
-            cursor.save(newest_seen, held=(total, latest))
+        if drop:
+            counts, waiting = {}, []
+        else:
+            for item in items:
+                counts[item.reason] = counts.get(item.reason, 0) + 1
+            latest: dict[str, list[Item]] = {}
+            for item in waiting + items:
+                latest[item.reason] = [*latest.get(item.reason, []), item][-3:]
+            waiting = sorted((i for group in latest.values() for i in group), key=lambda i: i.indexed_at)
+        cursor.save_held(newest_seen, counts, waiting)
         return len(items)
 
-    total = count + len(items)
+    fresh = since is not None and time.time() - since < HOLD_FRESH_SECONDS
+    if drop and fresh:
+        items, counts, waiting = [], {}, []
+    held = sum(counts.values())
+    total = held + len(items)
     waiting += items
-    if count and total > 1:
+    if total > 1 and (held or fresh):
         # However few, what was held comes out as a single quiet notification.
         show(summary_item(waiting, web_client, total))
     elif total > MAX_INDIVIDUAL:
@@ -291,13 +341,11 @@ def poll(session, cursor: Cursor, show, web_client: str = DEFAULT_WEB_CLIENT,
             show(item)
             # Advance as each one is shown, so a notification server that fails
             # part-way through never causes the earlier ones to repeat.
-            if not count:
+            if not held:
                 cursor.save(item.indexed_at)
     # Only now, so a failed show keeps what was held for the next try.
-    if count:
-        cursor.save(newest_seen, held=(0, []))
-    elif newest_seen != last:
-        cursor.save(newest_seen)
+    if since is not None or newest_seen != last:
+        cursor.save(newest_seen, end_hold=True)
     return total
 
 
