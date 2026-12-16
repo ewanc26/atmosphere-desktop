@@ -20,8 +20,9 @@ src_inc = include_directories('src')
 # One header and one stub source per Python module (src/<module>.h replaces
 # atmosphere_desktop/<module>.py). The stubs are replaced by the port, module
 # by module, and each module's test checks the header and the stub results.
+# links is ported and has its own test below.
 am_modules = [
-  'wolfram', 'xrpc', 'links', 'keyring', 'accounts', 'search', 'notify',
+  'wolfram', 'xrpc', 'keyring', 'accounts', 'search', 'notify',
   'daemon', 'sync', 'session', 'oauth', 'atproto', 'post', 'media',
   'composer', 'cli', 'main',
 ]
@@ -58,6 +59,12 @@ test_version = executable('test_version', 'tests/c/test_version.c',
   dependencies: [glib_dep])
 test('C version matches atmosphere_desktop.__version__', test_version,
   args: [meson.project_source_root() / 'atmosphere_desktop' / '__init__.py'])
+
+test_links = executable('test_links', 'tests/c/test_links.c',
+  link_with: am_core,
+  include_directories: src_inc,
+  dependencies: [glib_dep, gio_dep, wolfram_dep])
+test('C links', test_links)
 
 foreach m : am_modules
   t = executable('test_' + m, 'tests/c/test_' + m + '.c',

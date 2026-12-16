@@ -16,6 +16,9 @@ is in `atmosphere_desktop/__init__.py` and printed by
   build (`meson.build`) that links libwolfram through pkg-config, and a first
   test that checks the C version against the Python package's `__version__`.
   `make check` runs it with the Python tests. Nothing a user runs has changed.
+- The `links` module is ported to C (`src/links.c`): `at://` and `at:space/`
+  parsing through libwolfram, web URLs, and opening https links with GAppInfo.
+  Its tests are in `tests/c/test_links.c`. Nothing a user runs has changed.
 
 ### Fixed
 
