@@ -378,6 +378,7 @@ resolver_handle (AmAtprotoClient *client, const gchar *handle, GError **error)
   const gchar *did;
   gchar *result = NULL;
   gsize len = 0;
+  const gchar *data = NULL;
 
   body = xrpc_query (client->resolver_url, client->ca_file, "com.atproto.identity.resolveHandle", params, 1,
                      AM_ATPROTO_MAX_JSON_BYTES, &refusal, error);
@@ -385,7 +386,8 @@ resolver_handle (AmAtprotoClient *client, const gchar *handle, GError **error)
   if (body == NULL)
     return NULL;
   parser = json_parser_new ();
-  object = parse_object (parser, g_bytes_get_data (body, &len), len, handle, error);
+  data = g_bytes_get_data (body, &len);
+  object = parse_object (parser, data, len, handle, error);
   if (object != NULL)
     {
       did = member_string (object, "did");
@@ -655,6 +657,7 @@ require_active (AmAtprotoClient *client, const AmAtprotoIdentity *ident, GError 
   JsonObject *object;
   GBytes *body;
   const gchar *status;
+  const gchar *data = NULL;
   gsize len = 0;
   gboolean ok = FALSE;
 
@@ -681,7 +684,8 @@ require_active (AmAtprotoClient *client, const AmAtprotoIdentity *ident, GError 
       return FALSE;
     }
   parser = json_parser_new ();
-  object = parse_object (parser, g_bytes_get_data (body, &len), len, ident->did, error);
+  data = g_bytes_get_data (body, &len);
+  object = parse_object (parser, data, len, ident->did, error);
   if (object != NULL)
     {
       status = member_string (object, "status");
@@ -711,6 +715,7 @@ am_atproto_profile (AmAtprotoClient *client, const AmAtprotoIdentity *identity, 
   gchar *cid = NULL;
   gchar *mime = NULL;
   gsize len = 0;
+  const gchar *data = NULL;
   gboolean ok = FALSE;
 
   body = xrpc_query (identity->pds, client->ca_file, "com.atproto.repo.getRecord", params, 3,
@@ -739,7 +744,8 @@ am_atproto_profile (AmAtprotoClient *client, const AmAtprotoIdentity *identity, 
     }
   else
     {
-      object = parse_object (parser, g_bytes_get_data (body, &len), len, identity->did, error);
+      data = g_bytes_get_data (body, &len);
+      object = parse_object (parser, data, len, identity->did, error);
       if (object == NULL)
         {
           g_object_unref (parser);

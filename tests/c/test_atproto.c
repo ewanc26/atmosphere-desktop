@@ -46,6 +46,13 @@ typedef struct
   AmAtprotoIdentity ident;   /* a PDS identity pointing at the fake */
 } Fixture;
 
+/* Expects success: the error is printed first, so a failure shows why. */
+#define ASSERT_OK(call, error) G_STMT_START { \
+    gboolean ok_ = (call); \
+    g_assert_no_error (error); \
+    g_assert_true (ok_); \
+  } G_STMT_END
+
 #define ASSERT_ERROR(error, code) G_STMT_START { \
     g_assert_nonnull (error); \
     g_assert_error ((error), AM_ERROR, (code)); \
@@ -147,8 +154,7 @@ test_resolve_did_reads_handle_and_pds (Fixture *f, gconstpointer unused)
   GError *error = NULL;
 
   (void) unused;
-  g_assert_true (am_atproto_resolve (f->client, DID, &got, &error));
-  g_assert_no_error (error);
+  ASSERT_OK (am_atproto_resolve (f->client, DID, &got, &error), error);
   g_assert_cmpstr (got.did, ==, DID);
   g_assert_cmpstr (got.handle, ==, "alice.test");
   g_assert_cmpstr (got.pds, ==, "https://pds.test");
@@ -162,8 +168,7 @@ test_at_sign_and_spaces_are_stripped (Fixture *f, gconstpointer unused)
   GError *error = NULL;
 
   (void) unused;
-  g_assert_true (am_atproto_resolve (f->client, "  @" DID " ", &got, &error));
-  g_assert_no_error (error);
+  ASSERT_OK (am_atproto_resolve (f->client, "  @" DID " ", &got, &error), error);
   g_assert_cmpstr (got.did, ==, DID);
   am_atproto_identity_clear (&got);
 }
@@ -179,16 +184,14 @@ test_handle_claim_must_be_valid (Fixture *f, gconstpointer unused)
   set_doc (f, "{\"id\":\"" DID "\",\"alsoKnownAs\":[\"https://x.test\",\"at://not valid!\",\"at://Alice.Test\"],"
               "\"service\":[{\"id\":\"#atproto_pds\",\"type\":\"AtprotoPersonalDataServer\","
               "\"serviceEndpoint\":\"https://pds.test\"}]}");
-  g_assert_true (am_atproto_resolve_did (f->client, DID, &got, &error));
-  g_assert_no_error (error);
+  ASSERT_OK (am_atproto_resolve_did (f->client, DID, &got, &error), error);
   g_assert_cmpstr (got.handle, ==, "alice.test");
   am_atproto_identity_clear (&got);
 
   set_doc (f, "{\"id\":\"" DID "\",\"alsoKnownAs\":[\"https://x.test\"],"
               "\"service\":[{\"id\":\"#atproto_pds\",\"type\":\"AtprotoPersonalDataServer\","
               "\"serviceEndpoint\":\"https://pds.test\"}]}");
-  g_assert_true (am_atproto_resolve_did (f->client, DID, &got, &error));
-  g_assert_no_error (error);
+  ASSERT_OK (am_atproto_resolve_did (f->client, DID, &got, &error), error);
   g_assert_null (got.handle);
   am_atproto_identity_clear (&got);
 }
@@ -321,8 +324,7 @@ test_profile_fields (Fixture *f, gconstpointer unused)
   route_set (f, GETREC_PATH, 200,
              "{\"value\":{\"displayName\":\"  Alice  \","
              "\"avatar\":{\"ref\":{\"$link\":\"bafkreiabcdefgh\"},\"mimeType\":\"image/png\"}}}");
-  g_assert_true (am_atproto_profile (f->client, &f->ident, &profile, &error));
-  g_assert_no_error (error);
+  ASSERT_OK (am_atproto_profile (f->client, &f->ident, &profile, &error), error);
   g_assert_cmpstr (profile.identity.did, ==, DID);
   g_assert_cmpstr (profile.display_name, ==, "  Alice  ");
   g_assert_cmpstr (profile.avatar_cid, ==, "bafkreiabcdefgh");
@@ -339,8 +341,7 @@ test_legacy_blob_cid_is_read (Fixture *f, gconstpointer unused)
   (void) unused;
   route_set (f, GETREC_PATH, 200,
              "{\"value\":{\"avatar\":{\"cid\":\"bafkreiabcdefgh\",\"mimeType\":\"image/png\"}}}");
-  g_assert_true (am_atproto_profile (f->client, &f->ident, &profile, &error));
-  g_assert_no_error (error);
+  ASSERT_OK (am_atproto_profile (f->client, &f->ident, &profile, &error), error);
   g_assert_cmpstr (profile.avatar_cid, ==, "bafkreiabcdefgh");
   am_atproto_profile_clear (&profile);
 }
@@ -364,8 +365,7 @@ test_wrong_types_are_ignored (Fixture *f, gconstpointer unused)
       GError *error = NULL;
 
       route_set (f, GETREC_PATH, 200, bodies[i]);
-      g_assert_true (am_atproto_profile (f->client, &f->ident, &profile, &error));
-      g_assert_no_error (error);
+      ASSERT_OK (am_atproto_profile (f->client, &f->ident, &profile, &error), error);
       g_assert_null (profile.display_name);
       g_assert_null (profile.avatar_cid);
       am_atproto_profile_clear (&profile);
@@ -399,8 +399,7 @@ test_no_profile_record_on_active_account (Fixture *f, gconstpointer unused)
   (void) unused;
   route_set (f, GETREC_PATH, 400, "{\"error\":\"InvalidRequest\"}");
   route_set (f, STATUS_PATH, 200, "{\"did\":\"" DID "\",\"active\":true}");
-  g_assert_true (am_atproto_profile (f->client, &f->ident, &profile, &error));
-  g_assert_no_error (error);
+  ASSERT_OK (am_atproto_profile (f->client, &f->ident, &profile, &error), error);
   g_assert_null (profile.display_name);
   g_assert_null (profile.avatar_cid);
   am_atproto_profile_clear (&profile);
@@ -506,8 +505,7 @@ test_null_and_missing_profile_fields (Fixture *f, gconstpointer unused)
       GError *error = NULL;
 
       route_set (f, GETREC_PATH, 200, bodies[i]);
-      g_assert_true (am_atproto_profile (f->client, &f->ident, &profile, &error));
-      g_assert_no_error (error);
+      ASSERT_OK (am_atproto_profile (f->client, &f->ident, &profile, &error), error);
       g_assert_null (profile.display_name);
       g_assert_null (profile.avatar_cid);
       g_assert_null (profile.avatar_mime);
@@ -528,16 +526,14 @@ test_null_and_missing_did_fields (Fixture *f, gconstpointer unused)
   /* alsoKnownAs null or missing: resolves, with no handle. */
   doc = g_strdup_printf ("{\"id\":\"" DID "\",\"alsoKnownAs\":null,%s}", service);
   set_doc (f, doc);
-  g_assert_true (am_atproto_resolve_did (f->client, DID, &got, &error));
-  g_assert_no_error (error);
+  ASSERT_OK (am_atproto_resolve_did (f->client, DID, &got, &error), error);
   g_assert_null (got.handle);
   am_atproto_identity_clear (&got);
   g_free (doc);
 
   doc = g_strdup_printf ("{\"id\":\"" DID "\",%s}", service);
   set_doc (f, doc);
-  g_assert_true (am_atproto_resolve_did (f->client, DID, &got, &error));
-  g_assert_no_error (error);
+  ASSERT_OK (am_atproto_resolve_did (f->client, DID, &got, &error), error);
   g_assert_null (got.handle);
   am_atproto_identity_clear (&got);
   g_free (doc);
