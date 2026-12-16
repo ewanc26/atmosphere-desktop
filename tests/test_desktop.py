@@ -600,10 +600,6 @@ class Composer(unittest.TestCase):
             self.assertEqual([p.name for p in images], ["photo.JPG"])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class DaemonPoller(unittest.TestCase):
     """The daemon's poller opens its session lazily and retries."""
 
@@ -634,3 +630,93 @@ class DaemonPoller(unittest.TestCase):
             self.assertEqual(check(), 0)
             self.assertEqual(check(), 0)
         self.assertEqual(len(attempts), 3)  # the session is kept once it works
+
+class NotificationState(unittest.TestCase):
+    """The cursor belongs to one account, and a fetch never holds the lock."""
+
+    def setUp(self):
+        self.pds = FakePDS()
+        self.session = Session.login(self.pds, IDENT, "app-pass", MemoryStore())
+        self.dir = tempfile.TemporaryDirectory()
+        self.cursor = notify.Cursor(Path(self.dir.name) / "n.json")
+        self.shown = []
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def poll(self, notes, did=DID, **kw):
+        self.pds.notifications = notes
+        return notify.poll(self.session, self.cursor, self.shown.append, did=did, **kw)
+
+    def test_a_different_account_starts_afresh(self):
+        self.poll([note("like", 1)])
+        self.assertEqual(self.cursor.load(), "2026-12-15T10:00:01Z")
+        # The other account's older notifications are not mistaken for new or already seen.
+        self.assertEqual(self.poll([note("reply", 0)], did=OTHER), 0)
+        self.assertEqual(self.cursor.load(), "2026-12-15T10:00:00Z")
+        self.assertEqual(self.shown, [])
+        self.assertEqual(self.cursor.account(), OTHER)
+
+    def test_state_from_before_accounts_were_recorded_is_adopted(self):
+        self.cursor.save("2026-12-15T10:00:01Z")
+        self.poll([note("reply", 2, indexedAt=post.now())])
+        self.assertEqual(len(self.shown), 1)
+        self.assertEqual(self.cursor.account(), DID)
+
+    def test_the_lock_is_free_while_fetching(self):
+        self.poll([note("like", 1)])
+        seen = []
+        real = self.session.call
+
+        def call(*a, **kw):
+            # Another process (unlink, logout, a check) must not have to wait.
+            import fcntl
+            with open(self.cursor.path.with_name(self.cursor.path.name + ".lock"), "a") as f:
+                try:
+                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    seen.append(True)
+                except BlockingIOError:
+                    seen.append(False)
+            return real(*a, **kw)
+
+        with unittest.mock.patch.object(self.session, "call", call):
+            self.poll([note("like", 1)])
+        self.assertEqual(seen, [True])
+
+    def test_a_fetch_in_flight_when_state_is_reset_is_discarded(self):
+        self.poll([note("like", 1)])
+        real = self.session.call
+
+        def call(*a, **kw):
+            res = real(*a, **kw)
+            self.cursor.reset()  # unlink or logout while the request was out
+            return res
+
+        with unittest.mock.patch.object(self.session, "call", call):
+            self.poll([note("reply", 2, indexedAt=post.now())])
+        self.assertEqual(self.shown, [])
+        self.assertIsNone(self.cursor.load())
+
+    def test_poller_switches_to_a_newly_linked_account(self):
+        from atmosphere_desktop import cli
+
+        opened, cfgs = [], [{"did": DID}]
+
+        def open_session(args, cfg):
+            opened.append(cfg["did"])
+            return unittest.mock.Mock(call=lambda *a, **k: {"notifications": []})
+
+        with tempfile.TemporaryDirectory() as d, unittest.mock.patch.object(cli, "open_session", open_session), \
+                unittest.mock.patch.object(cli, "current_config", lambda fallback: cfgs[0]), \
+                unittest.mock.patch.dict("os.environ", {"XDG_STATE_HOME": d}):
+            check = cli.notification_poller(None, cfgs[0], lambda item: None)
+            check()
+            check()
+            self.assertEqual(opened, [DID])  # kept while the account is unchanged
+            cfgs[0] = {"did": OTHER}
+            check()
+            self.assertEqual(opened, [DID, OTHER])
+
+
+if __name__ == "__main__":
+    unittest.main()

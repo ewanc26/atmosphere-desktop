@@ -8,6 +8,14 @@ is in `atmosphere_desktop/__init__.py` and printed by
 
 ### Fixed
 
+- The background service now follows the linked account. After linking a
+  different one it signs in as that account at its next check instead of
+  carrying on as the old one until restarted, and the notification cursor and
+  held notifications belong to one account, so another account's are never
+  carried over. `unlink` and `logout` forget them.
+- `unlink`, `logout` and `notifications` no longer wait for the background
+  service's request to finish: it holds the notification state's lock only
+  while reading and writing, not while fetching.
 - `make install` records where libwolfram is, so the timer, the background
   service and the desktop actions find it without a shell's environment or
   `ldconfig`, and warns when it cannot be loaded.
