@@ -93,7 +93,7 @@ def cmd_set(args, cfg: dict) -> int:
     else:
         ident = client.resolve_did(actor)
     if cfg.get("did") != ident.did:
-        forget_held_notifications()
+        forget_notification_state()
     cfg["did"] = ident.did
     for key in ("plc_url", "resolver_url", "ca_file"):
         if getattr(args, key) is not None:
@@ -140,17 +140,18 @@ def cmd_status(args, cfg: dict) -> int:
     return 0
 
 
-def forget_held_notifications() -> None:
-    """Held notifications belong to one account; never show them under another."""
+def forget_notification_state() -> None:
+    """The cursor and held notifications belong to one account; never carry
+    them over to another."""
     from .notify import Cursor
 
     cursor = Cursor(Paths.default().state_dir / "notifications.json")
     if cursor.path.exists():
-        cursor.clear_held()
+        cursor.reset()
 
 
 def cmd_unlink(args, cfg: dict) -> int:
-    forget_held_notifications()
+    forget_notification_state()
     config_path().unlink(missing_ok=True)
     print("Unlinked. The current name and picture are left as they are.")
     return 0
@@ -225,7 +226,7 @@ def cmd_logout(args, cfg: dict) -> int:
         open_session(args, cfg).logout()
     except AuthError:
         make_store().clear(did)
-    forget_held_notifications()
+    forget_notification_state()
     print("Signed out; the keyring entry is removed.")
     return 0
 
@@ -290,18 +291,23 @@ def notification_poller(args, cfg: dict, show, dnd=None):
     from .notify import Cursor, in_quiet_hours, muted_reasons, poll
 
     cursor = Cursor(Paths.default().state_dir / "notifications.json")
-    state = {"session": None, "cfg": cfg}
+    state = {"session": None, "cfg": cfg, "did": None}
 
     def check():
+        state["cfg"] = now = current_config(state["cfg"])
+        did = now.get("did")
+        if state["session"] is not None and state["did"] != did:
+            # A different account was linked, or none: the old session is not
+            # the one to poll with.
+            state["session"] = None
         if state["session"] is None:
             try:
-                state["session"] = open_session(args, cfg)
+                state["session"], state["did"] = open_session(args, now), did
             except KeyringError as e:
                 raise AuthPending(str(e)) from e
-        state["cfg"] = now = current_config(state["cfg"])
         hold = dnd is not None and (in_quiet_hours(now) or dnd())
         try:
-            return poll(state["session"], cursor, show, links(cfg)["web_client"], muted_reasons(now), hold=hold,
+            return poll(state["session"], cursor, show, links(cfg)["web_client"], muted_reasons(now), hold=hold, did=did,
                         drop=dnd is not None and now.get("held_notifications") == "drop")
         except AuthError:
             state["session"] = None

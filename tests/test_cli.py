@@ -140,8 +140,8 @@ class NotificationSettings(unittest.TestCase):
             check()
             cli.notification_poller(mock.Mock(), {}, print)()  # "check" never drops
         self.assertIn("like", seen[0][0])
-        self.assertEqual(seen[0][1], {"hold": True, "drop": True})
-        self.assertEqual(seen[1][1], {"hold": False, "drop": False})
+        self.assertEqual(seen[0][1], {"hold": True, "drop": True, "did": None})
+        self.assertEqual(seen[1][1], {"hold": False, "drop": False, "did": None})
 
     def test_daemon_asks_the_notifier_about_do_not_disturb(self):
         with mock.patch("atmosphere_desktop.notify.DesktopNotifier") as notifier, \

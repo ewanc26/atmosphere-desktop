@@ -190,11 +190,29 @@ class Cursor:
         except (AttributeError, KeyError, TypeError, ValueError):
             return {}, [], None
 
-    def clear_held(self) -> None:
+    def account(self) -> str | None:
+        value = self._read().get("did")
+        return value if isinstance(value, str) else None
+
+    def bind(self, did: str | None) -> None:
+        """Tie the state to one account. Another account's cursor and held
+        notifications must never carry over, so a different DID starts afresh.
+        State from before accounts were recorded is kept and adopted. Call with
+        the lock held."""
+        if not did:
+            return
+        stored = self.account()
+        if stored == did:
+            return
+        data = self._read() if stored is None else {}
+        data["did"] = did
+        self._write(data)
+
+    def reset(self) -> None:
+        """Forget everything: the cursor, what is held and which account it was."""
         with self.locked():
-            data = self._read()
-            if data.pop("held", None) is not None:
-                self._write(data)
+            if self._read():
+                self._write({})
 
 
 def summary_item(items: list[Item], web_client: str = DEFAULT_WEB_CLIENT,
@@ -278,23 +296,33 @@ def desktop_dnd(inhibited: bool | None, server_name: str | None, server_vendor: 
 
 
 def poll(session, cursor: Cursor, show, web_client: str = DEFAULT_WEB_CLIENT,
-         muted: frozenset[str] = frozenset(), hold: bool = False, drop: bool = False) -> int:
+         muted: frozenset[str] = frozenset(), hold: bool = False, drop: bool = False,
+         did: str | None = None) -> int:
     """Fetch, show anything new through show(Item), advance the cursor.
 
     `muted` reasons are never shown. With `hold`, nothing is shown: new items
     wait in the state file (or are discarded, with `drop`). The first call
     without `hold` treats what arrived since the last one with it as held too,
     and shows everything waiting as one notification. Returns how many were
-    shown or, while holding, newly held or dropped."""
+    shown or, while holding, newly held or dropped.
+
+    `did` is the account being polled. The state belongs to one account, and
+    what a fetch brings back is discarded if the state was reset or taken over
+    by another account while it was in flight. The lock is never held across
+    the network, so a command is never made to wait for a slow server."""
     with cursor.locked():
+        cursor.bind(did)
         if hold:
             # Before the fetch, so the hold is on record even if that fails.
             cursor.mark_hold()
-        return _poll(session, cursor, show, web_client, muted, hold, drop)
-
-
-def _poll(session, cursor, show, web_client, muted, hold, drop) -> int:
     res = session.call("app.bsky.notification.listNotifications", {"limit": 50}, appview=True)
+    with cursor.locked():
+        if did and cursor.account() != did:
+            return 0
+        return _poll(res, cursor, show, web_client, muted, hold, drop)
+
+
+def _poll(res, cursor, show, web_client, muted, hold, drop) -> int:
     notes = res.get("notifications") if isinstance(res.get("notifications"), list) else []
     last = cursor.load()
     top = newest(notes)
