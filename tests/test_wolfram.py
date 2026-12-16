@@ -105,6 +105,17 @@ class IdentifierSyntax(unittest.TestCase):
         self.assertFalse(wolfram.record_key_is_valid(".."))
         self.assertFalse(wolfram.record_key_is_valid("a/b"))
 
+    def test_aturi_parts_splits_authority_collection_and_key(self):
+        self.assertEqual(wolfram.aturi_parts("at://alice.test"), ("alice.test", None, None))
+        self.assertEqual(wolfram.aturi_parts("at://did:plc:abcdefghijklmnopqrstuvwx/app.bsky.feed.post/3kabc"),
+                         ("did:plc:abcdefghijklmnopqrstuvwx", "app.bsky.feed.post", "3kabc"))
+
+    def test_aturi_parts_refuses_what_wolfram_refuses(self):
+        for bad in ("at://", "https://alice.test", "at://alice.test/a.b/c", "at://alice.test/app.bsky.feed.post/.",
+                    "at://alice.test/app.bsky.feed.post/a/b", "at://alice.test/app.bsky.feed.post?x=1",
+                    "at://alice.test/app.bsky.feed.post/aé", None, 42, "at://alice.test\x00x"):
+            self.assertIsNone(wolfram.aturi_parts(bad), bad)
+
 
 class WolframAbsenceTests(unittest.TestCase):
 
