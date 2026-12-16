@@ -317,7 +317,8 @@ When several things go wrong at once, the most serious code wins.
   [Wolfram](https://github.com/ewanc26/wolfram), a C SDK for the AT Protocol,
   and this app calls it through a small ctypes binding
   (`atmosphere_desktop/wolfram.py`). The app itself only runs the browser
-  redirect and makes the DPoP-bound requests.
+  redirect. Signed-in requests use Wolfram's authenticated client, which
+  builds each DPoP proof, keeps the server's nonce and refreshes the tokens.
 - **Wolfram is the protocol layer.** libwolfram is required. Every request to
   your PDS and to the PLC directory goes through Wolfram's HTTP transport
   (`atmosphere_desktop/xrpc.py`), handles and DIDs are resolved by Wolfram

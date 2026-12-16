@@ -16,6 +16,10 @@ is in `atmosphere_desktop/__init__.py` and printed by
   alternative sign-in. `--ca-file` now replaces the system CA store for the
   app's own requests instead of adding to it. Install Wolfram first
   (`cmake --install`, needs Wolfram with the install target).
+- OAuth API calls (posting, uploads, notifications) go through Wolfram's
+  authenticated client, which builds the DPoP proofs, keeps the server's nonce
+  and refreshes rejected tokens. It needs a Wolfram with the DPoP scheme and
+  query-string fixes.
 - A handle is now looked up by Wolfram through DNS TXT as well as the HTTPS
   well-known file; the resolver in `resolver_url` is still asked last.
 

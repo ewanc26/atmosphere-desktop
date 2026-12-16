@@ -15,8 +15,8 @@ import json
 from ctypes import POINTER, Structure, byref, c_char_p, c_long, c_size_t, c_uint, c_void_p
 from urllib.parse import urlsplit
 
-from .wolfram import (WF_HTTP, WF_NETWORK, WF_OK, WF_TIMEOUT, WF_TLS, WolframError,
-                      _lib_or_raise)
+from .wolfram import (WF_HTTP, WF_NETWORK, WF_OK, WF_TIMEOUT, WF_TLS, ClientAuth, ServerMetadata,
+                      SessionState, WolframError, _lib_or_raise, session_to_json)
 
 
 class HttpFailure(Exception):
@@ -69,6 +69,16 @@ _SIGNATURES = {
                                                        c_char_p, POINTER(Header), c_size_t,
                                                        POINTER(Response)]),
     "wf_response_free": (None, [POINTER(Response)]),
+    "wf_xrpc_client_set_proxy": (ctypes.c_int, [c_void_p, c_char_p]),
+    "wf_auth_client_new": (c_void_p, [c_void_p, POINTER(SessionState), POINTER(ServerMetadata),
+                                      POINTER(ClientAuth)]),
+    "wf_auth_client_free": (None, [c_void_p]),
+    "wf_auth_client_ensure_valid": (ctypes.c_int, [c_void_p]),
+    "wf_auth_client_query_params": (ctypes.c_int, [c_void_p, c_char_p, POINTER(Param), c_size_t,
+                                                  POINTER(Response)]),
+    "wf_auth_client_procedure": (ctypes.c_int, [c_void_p, c_char_p, c_char_p, POINTER(Response)]),
+    "wf_auth_client_upload_blob": (ctypes.c_int, [c_void_p, c_char_p, c_void_p, c_size_t,
+                                                 c_char_p, POINTER(Response)]),
 }
 _bound = False
 
@@ -198,4 +208,76 @@ class Http:
         return text.decode("utf-8", "replace") if text else None
 
 
-__all__ = ["Http", "HttpFailure", "HttpStatus", "Response", "Header", "Param"]
+class AuthClient:
+    """Wolfram's authenticated client for an OAuth session (wf_auth_client).
+
+    Wolfram sends `Authorization: DPoP` with a proof for each request, keeps the
+    server's nonce, and refreshes a rejected token. It updates `session` in
+    place; read `tokens()` to see whether the stored copy is out of date.
+
+    Takes ownership of `http`, `server` and `session`: `close()` frees them."""
+
+    def __init__(self, http: Http, session: SessionState, server: ServerMetadata,
+                 auth: ClientAuth):
+        self._lib = _bind()
+        self.http, self.session, self._server, self._auth = http, session, server, auth
+        self._ac = self._lib.wf_auth_client_new(http.handle, byref(session), byref(server),
+                                                byref(auth))
+        if not self._ac:
+            self.close()
+            raise WolframError("OAuth client", -1)
+
+    def close(self) -> None:
+        if self._ac:
+            self._lib.wf_auth_client_free(self._ac)
+            self._ac = None
+        if self.http is not None:
+            self.http.close()
+            self.http = None
+            self._lib.wf_oauth_server_metadata_free(byref(self._server))
+            self._lib.wf_oauth_session_state_free(byref(self.session))
+
+    def __del__(self):
+        if getattr(self, "http", None) is not None:
+            self.close()
+
+    def tokens(self) -> tuple:
+        s = self.session
+        return s.access_token, s.refresh_token, s.expires_at
+
+    def serialize(self) -> str:
+        return session_to_json(self.session)
+
+    def ensure_valid(self) -> int:
+        """Refresh a missing or expired token. Returns a wf_status."""
+        return self._lib.wf_auth_client_ensure_valid(self._ac)
+
+    def set_proxy(self, service: str | None) -> None:
+        status = self._lib.wf_xrpc_client_set_proxy(self.http.handle,
+                                                    service.encode() if service else None)
+        if status != WF_OK:
+            raise WolframError("atproto-proxy", status)
+
+    def query(self, nsid: str, params: list[tuple[str, str]]) -> bytes:
+        arr = (Param * len(params))(*[Param(k.encode(), v.encode()) for k, v in params])
+        resp = Response()
+        status = self._lib.wf_auth_client_query_params(self._ac, nsid.encode(), arr, len(params),
+                                                       byref(resp))
+        return self.http._finish(status, resp)[0]
+
+    def procedure(self, nsid: str, body: str) -> bytes:
+        resp = Response()
+        status = self._lib.wf_auth_client_procedure(self._ac, nsid.encode(), body.encode(),
+                                                    byref(resp))
+        return self.http._finish(status, resp)[0]
+
+    def upload_blob(self, nsid: str, data: bytes, content_type: str) -> bytes:
+        buf = ctypes.create_string_buffer(data, len(data))
+        resp = Response()
+        status = self._lib.wf_auth_client_upload_blob(
+            self._ac, nsid.encode(), ctypes.cast(buf, c_void_p), len(data),
+            content_type.encode(), byref(resp))
+        return self.http._finish(status, resp)[0]
+
+
+__all__ = ["AuthClient", "Http", "HttpFailure", "HttpStatus", "Response", "Header", "Param"]
