@@ -118,6 +118,13 @@ The `cli`, the launcher and the systemd units are ported last, in E.
   which is the first slice of #7 (#51)). The GNOME and KDE notification check is
   not yet done: it needs a real notification daemon on screen. `notify.py` stays until
   `cli.py`, `tests/test_cli.py` and `tests/test_desktop.py` no longer import it.
+- Group C, `search`: ported to `src/search.c`, tested by `tests/c/test_search.c`
+  against a local fake AppView, with the GNOME SearchProvider2 and KRunner
+  introspection registered on a private bus. The search call uses
+  `wf_xrpc_query_params` with `app.bsky.actor.searchActorsTypeahead`. Only
+  queries marked with `@` are sent. The interfaces are not exported by
+  `search.c`: the dispatch belongs to the daemon (Group D). `search.py` stays
+  until `daemon.py`, `cli.py` and `tests/test_desktop.py` no longer import it.
 - Group A, `media`, and the libwolfram-direct part of `wolfram`: not started.
 - Group B, the response shaping of `xrpc`, and every other module: not started.
 

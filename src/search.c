@@ -1,48 +1,360 @@
 #include "search.h"
 
+#include <string.h>
+#include <gio/gio.h>
+#include <json-glib/json-glib.h>
+
+#include <wolfram/xrpc.h>
+
+#include "atproto.h"
+
+#define SEARCH_NSID "app.bsky.actor.searchActorsTypeahead"
+#define HTTP_DEADLINE_MS (AM_ATPROTO_DEADLINE * 1000L)
+
+struct _AmSearcher
+{
+  gchar *search_url;     /* without trailing slashes */
+  gchar *ca_file;        /* NULL: the system trust store */
+  GHashTable *cache;    /* DID -> a{sv} actor (GVariant, owned) */
+};
+
+/* Python's str.isspace, as far as GLib's Unicode tables allow. */
+static gboolean
+is_space (gunichar c)
+{
+  if (g_unichar_isspace (c))
+    return TRUE;
+  switch (g_unichar_type (c))
+    {
+    case G_UNICODE_SPACE_SEPARATOR:
+    case G_UNICODE_LINE_SEPARATOR:
+    case G_UNICODE_PARAGRAPH_SEPARATOR:
+      return TRUE;
+    default:
+      return c == 0x1c || c == 0x1d || c == 0x1e || c == 0x1f || c == 0x85;
+    }
+}
+
+/* A new copy of valid UTF-8 text with leading and trailing whitespace removed. */
+static gchar *
+strip_utf8 (const gchar *text)
+{
+  const gchar *start = text;
+  const gchar *end = text + strlen (text);
+
+  while (*start != '\0' && is_space (g_utf8_get_char (start)))
+    start = g_utf8_next_char (start);
+  while (end > start)
+    {
+      const gchar *prev = g_utf8_find_prev_char (start, end);
+
+      if (prev == NULL || !is_space (g_utf8_get_char (prev)))
+        break;
+      end = prev;
+    }
+  return g_strndup (start, end - start);
+}
+
+static gchar *
+query_from_text (const gchar *terms)
+{
+  gchar *text;
+  gchar *rest;
+
+  if (terms == NULL || !g_utf8_validate (terms, -1, NULL))
+    return NULL;
+  text = strip_utf8 (terms);
+  if (!g_str_has_prefix (text, AM_SEARCH_PREFIX))
+    {
+      g_free (text);
+      return NULL;
+    }
+  rest = strip_utf8 (text + strlen (AM_SEARCH_PREFIX));
+  g_free (text);
+  /* Characters, not bytes: a two-byte character is one character to Python. */
+  if (g_utf8_strlen (rest, -1) < AM_SEARCH_MIN_CHARS)
+    {
+      g_free (rest);
+      return NULL;
+    }
+  return rest;
+}
+
 gchar *
 am_search_query_from (const gchar *terms)
 {
-  (void) terms;
-  return NULL;
+  return query_from_text (terms);
 }
 
-GPtrArray *
-am_searcher_search (AmSearcher *searcher, const gchar *text, GError **error)
+gchar *
+am_search_query_from_strv (const gchar *const *terms)
 {
-  (void) searcher; (void) text;
-  am_error_not_implemented (error, G_STRFUNC);
-  return NULL;
+  GString *joined;
+  gchar *query;
+
+  if (terms == NULL)
+    return NULL;
+  joined = g_string_new (NULL);
+  for (const gchar *const *t = terms; *t != NULL; t++)
+    {
+      if (joined->len > 0)
+        g_string_append_c (joined, ' ');
+      g_string_append (joined, *t);
+    }
+  query = query_from_text (joined->str);
+  g_string_free (joined, TRUE);
+  return query;
+}
+
+/* The transport for the search host, set up as the atproto transport: https only for an
+ * https base, at most five redirects, the response size limit, the deadline and the app's
+ * user agent. */
+static wf_xrpc_client *
+transport_new (const gchar *base, const gchar *ca_file)
+{
+  wf_xrpc_client *client = wf_xrpc_client_new (base);
+
+  if (client == NULL)
+    return NULL;
+  if (g_str_has_prefix (base, "https://"))
+    wf_xrpc_client_set_https_only (client, 1);
+  wf_xrpc_client_set_max_redirects (client, 5);
+  wf_xrpc_client_set_max_response_bytes (client, AM_ATPROTO_MAX_JSON_BYTES);
+  wf_xrpc_client_set_total_timeout_ms (client, HTTP_DEADLINE_MS);
+  if (ca_file != NULL)
+    wf_xrpc_client_set_ca_bundle (client, ca_file);
+  wf_xrpc_client_set_user_agent (client, AM_ATPROTO_USER_AGENT);
+  return client;
+}
+
+AmSearcher *
+am_searcher_new (const gchar *search_url, const gchar *ca_file)
+{
+  AmSearcher *searcher = g_new0 (AmSearcher, 1);
+  gsize len;
+
+  searcher->search_url = g_strdup (search_url != NULL ? search_url : AM_SEARCH_DEFAULT_URL);
+  len = strlen (searcher->search_url);
+  while (len > 0 && searcher->search_url[len - 1] == '/')
+    searcher->search_url[--len] = '\0';
+  searcher->ca_file = g_strdup (ca_file);
+  searcher->cache = g_hash_table_new_full (g_str_hash, g_str_equal, g_free,
+                                           (GDestroyNotify) g_variant_unref);
+  return searcher;
 }
 
 void
 am_searcher_free (AmSearcher *searcher)
 {
-  (void) searcher;
+  if (searcher == NULL)
+    return;
+  g_hash_table_destroy (searcher->cache);
+  g_free (searcher->search_url);
+  g_free (searcher->ca_file);
+  g_free (searcher);
 }
 
+static const gchar *
+get_string_member (JsonObject *object, const gchar *name)
+{
+  JsonNode *node;
+
+  if (!json_object_has_member (object, name))
+    return NULL;
+  node = json_object_get_member (object, name);
+  if (!JSON_NODE_HOLDS_VALUE (node) || json_node_get_value_type (node) != G_TYPE_STRING)
+    return NULL;
+  return json_node_get_string (node);
+}
+
+/* An a{sv} actor with did and handle, and displayName if the actor has a string one. */
+static GVariant *
+actor_new (const gchar *did, const gchar *handle, const gchar *display_name)
+{
+  GVariantBuilder builder;
+
+  g_variant_builder_init (&builder, G_VARIANT_TYPE ("a{sv}"));
+  g_variant_builder_add (&builder, "{sv}", "did", g_variant_new_string (did));
+  g_variant_builder_add (&builder, "{sv}", "handle", g_variant_new_string (handle));
+  if (display_name != NULL)
+    g_variant_builder_add (&builder, "{sv}", "displayName", g_variant_new_string (display_name));
+  return g_variant_builder_end (&builder);
+}
+
+/* Parse a searchActorsTypeahead body. Python's rule: an object with an "actors" array, and
+ * an actor is kept only when its did and handle are strings. Anything else is no actors. */
+static GPtrArray *
+parse_actors (AmSearcher *searcher, const gchar *body, gsize len)
+{
+  GPtrArray *actors = g_ptr_array_new_with_free_func ((GDestroyNotify) g_variant_unref);
+  JsonParser *parser = json_parser_new ();
+  JsonNode *root;
+  JsonArray *list;
+
+  if (!json_parser_load_from_data (parser, body, (gssize) len, NULL))
+    goto out;
+  root = json_parser_get_root (parser);
+  if (root == NULL || !JSON_NODE_HOLDS_OBJECT (root))
+    goto out;
+  if (!json_object_has_member (json_node_get_object (root), "actors"))
+    goto out;
+  if (json_node_get_node_type (json_object_get_member (json_node_get_object (root), "actors")) != JSON_NODE_ARRAY)
+    goto out;
+  list = json_node_get_array (json_object_get_member (json_node_get_object (root), "actors"));
+  for (guint i = 0; i < json_array_get_length (list); i++)
+    {
+      JsonNode *node = json_array_get_element (list, i);
+      JsonObject *object;
+      const gchar *did;
+      const gchar *handle;
+      const gchar *display_name;
+      GVariant *actor;
+
+      if (!JSON_NODE_HOLDS_OBJECT (node))
+        continue;
+      object = json_node_get_object (node);
+      did = get_string_member (object, "did");
+      handle = get_string_member (object, "handle");
+      if (did == NULL || handle == NULL)
+        continue;
+      display_name = get_string_member (object, "displayName");
+      actor = actor_new (did, handle, display_name);
+      g_hash_table_replace (searcher->cache, g_strdup (did), g_variant_ref (actor));
+      g_ptr_array_add (actors, actor);
+    }
+
+out:
+  g_object_unref (parser);
+  return actors;
+}
+
+GPtrArray *
+am_searcher_search (AmSearcher *searcher, const gchar *text, GError **error)
+{
+  wf_xrpc_client *client;
+  wf_xrpc_param params[2];
+  gchar *limit;
+  wf_response res;
+  wf_status status;
+  GPtrArray *actors;
+
+  if (searcher == NULL || text == NULL)
+    {
+      g_set_error (error, AM_ERROR, AM_ERROR_INVALID_INPUT, "%s: no search text", G_STRFUNC);
+      return NULL;
+    }
+
+  client = transport_new (searcher->search_url, searcher->ca_file);
+  if (client == NULL)
+    {
+      g_set_error (error, AM_ERROR, AM_ERROR_FAILED, "%s: no HTTP client", G_STRFUNC);
+      return NULL;
+    }
+
+  limit = g_strdup_printf ("%d", AM_SEARCH_LIMIT);
+  params[0].name = "q";
+  params[0].value = text;
+  params[1].name = "limit";
+  params[1].value = limit;
+
+  memset (&res, 0, sizeof res);
+  status = wf_xrpc_query_params (client, SEARCH_NSID, params, G_N_ELEMENTS (params), &res);
+  g_free (limit);
+
+  /* Python's Searcher.search returns [] on every ProfileError: offline, a refusal and an
+   * unreadable reply all give no actors, not a failure. */
+  if (status == WF_OK && res.status >= 200 && res.status < 300)
+    actors = parse_actors (searcher, res.body != NULL ? res.body : "", res.body != NULL ? res.body_len : 0);
+  else
+    actors = g_ptr_array_new_with_free_func ((GDestroyNotify) g_variant_unref);
+
+  wf_response_free (&res);
+  wf_xrpc_client_free (client);
+  return actors;
+}
+
+GVariant *
+am_searcher_lookup (AmSearcher *searcher, const gchar *did)
+{
+  if (searcher == NULL || did == NULL)
+    return NULL;
+  return g_hash_table_lookup (searcher->cache, did);
+}
+
+static const gchar *
+actor_string (GVariant *actor, const gchar *key)
+{
+  const gchar *value = NULL;
+
+  if (actor == NULL || !g_variant_lookup (actor, key, "&s", &value))
+    return NULL;
+  return value;
+}
+
+/* Python's title(): the stripped display name, else "@handle". */
 gchar *
 am_search_actor_title (GVariant *actor)
 {
-  (void) actor;
-  return NULL;
+  const gchar *handle = actor_string (actor, "handle");
+  const gchar *name = actor_string (actor, "displayName");
+  gchar *stripped;
+  gchar *title;
+
+  if (handle == NULL)
+    return NULL;
+  if (name != NULL && g_utf8_validate (name, -1, NULL))
+    {
+      stripped = strip_utf8 (name);
+      if (*stripped != '\0')
+        return stripped;
+      g_free (stripped);
+    }
+  title = g_strconcat ("@", handle, NULL);
+  return title;
 }
 
+/* Python's subtitle(): the handle, or the DID when the title already is the handle. */
 gchar *
 am_search_actor_subtitle (GVariant *actor)
 {
-  (void) actor;
-  return NULL;
+  const gchar *did = actor_string (actor, "did");
+  const gchar *handle = actor_string (actor, "handle");
+  gchar *title;
+  gchar *handle_text;
+  gchar *result;
+
+  if (did == NULL || handle == NULL)
+    return NULL;
+  handle_text = g_strconcat ("@", handle, NULL);
+  title = am_search_actor_title (actor);
+  result = g_strdup (g_strcmp0 (title, handle_text) == 0 ? did : handle_text);
+  g_free (title);
+  g_free (handle_text);
+  return result;
 }
 
 const gchar *
 am_search_gnome_xml (void)
 {
-  return NULL;
+  return "<node>\n"
+         "  <interface name=\"org.gnome.Shell.SearchProvider2\">\n"
+         "    <method name=\"GetInitialResultSet\"><arg type=\"as\" direction=\"in\"/><arg type=\"as\" direction=\"out\"/></method>\n"
+         "    <method name=\"GetSubsearchResultSet\"><arg type=\"as\" direction=\"in\"/><arg type=\"as\" direction=\"in\"/><arg type=\"as\" direction=\"out\"/></method>\n"
+         "    <method name=\"GetResultMetas\"><arg type=\"as\" direction=\"in\"/><arg type=\"aa{sv}\" direction=\"out\"/></method>\n"
+         "    <method name=\"ActivateResult\"><arg type=\"s\" direction=\"in\"/><arg type=\"as\" direction=\"in\"/><arg type=\"u\" direction=\"in\"/></method>\n"
+         "    <method name=\"LaunchSearch\"><arg type=\"as\" direction=\"in\"/><arg type=\"u\" direction=\"in\"/></method>\n"
+         "  </interface>\n"
+         "</node>";
 }
 
 const gchar *
 am_search_krunner_xml (void)
 {
-  return NULL;
+  return "<node>\n"
+         "  <interface name=\"org.kde.krunner1\">\n"
+         "    <method name=\"Actions\"><arg type=\"a(sss)\" direction=\"out\"/></method>\n"
+         "    <method name=\"Match\"><arg type=\"s\" direction=\"in\"/><arg type=\"a(sssida{sv})\" direction=\"out\"/></method>\n"
+         "    <method name=\"Run\"><arg type=\"s\" direction=\"in\"/><arg type=\"s\" direction=\"in\"/></method>\n"
+         "  </interface>\n"
+         "</node>";
 }

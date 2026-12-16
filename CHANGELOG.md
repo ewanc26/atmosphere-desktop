@@ -46,6 +46,13 @@ is in `atmosphere_desktop/__init__.py` and printed by
   failure and a temporary one are reported as before. Its tests are in
   `tests/c/test_atproto.c`, against a local fake PLC and PDS. Nothing a user
   runs has changed.
+- The `search` module is ported to C (`src/search.c`): the `@` query rule,
+  account search through libwolfram's `app.bsky.actor.searchActorsTypeahead`
+  call, and the GNOME SearchProvider2 and KRunner introspection. Only queries
+  marked with `@` are sent, and a query is counted in characters, so a
+  two-byte character is too short. Its tests are in `tests/c/test_search.c`,
+  against a local fake AppView, and the D-Bus cases on a private bus. Nothing
+  a user runs has changed yet: the daemon still runs the Python search.
 - The `keyring` and `accounts` modules are ported to C. `src/keyring.c` keeps
   the secret for each DID in the Secret Service through libsecret, in the same
   JSON form as before, so entries from the Python version still load.
