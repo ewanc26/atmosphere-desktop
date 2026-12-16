@@ -212,7 +212,7 @@ parse_object (JsonParser *parser, const gchar *text, gsize len, const gchar *wha
       return NULL;
     }
   root = json_parser_get_root (parser);
-  if (!JSON_NODE_HOLDS_OBJECT (root))
+  if (root == NULL || !JSON_NODE_HOLDS_OBJECT (root))
     {
       g_set_error (error, AM_ERROR, AM_ERROR_PROFILE, "%s: expected a JSON object", what);
       return NULL;
@@ -220,15 +220,24 @@ parse_object (JsonParser *parser, const gchar *text, gsize len, const gchar *wha
   return json_node_get_object (root);
 }
 
+/* The node of a member, or NULL when the object has no such member. Every type check
+ * on a member goes through here, so the JSON_NODE_HOLDS_* macros never see a NULL node
+ * (json-glib 1.10 asserts on that). A JSON null member is a node, not NULL, and fails
+ * the type checks, which is the same as absence. */
+static JsonNode *
+member_node (JsonObject *object, const gchar *name)
+{
+  if (object == NULL || !json_object_has_member (object, name))
+    return NULL;
+  return json_object_get_member (object, name);
+}
+
 static const gchar *
 member_string (JsonObject *object, const gchar *name)
 {
-  JsonNode *node;
+  JsonNode *node = member_node (object, name);
 
-  if (!json_object_has_member (object, name))
-    return NULL;
-  node = json_object_get_member (object, name);
-  if (!JSON_NODE_HOLDS_VALUE (node) || json_node_get_value_type (node) != G_TYPE_STRING)
+  if (node == NULL || !JSON_NODE_HOLDS_VALUE (node) || json_node_get_value_type (node) != G_TYPE_STRING)
     return NULL;
   return json_node_get_string (node);
 }
@@ -236,13 +245,19 @@ member_string (JsonObject *object, const gchar *name)
 static gboolean
 member_true (JsonObject *object, const gchar *name)
 {
-  JsonNode *node;
+  JsonNode *node = member_node (object, name);
 
-  if (!json_object_has_member (object, name))
-    return FALSE;
-  node = json_object_get_member (object, name);
-  return JSON_NODE_HOLDS_VALUE (node) && json_node_get_value_type (node) == G_TYPE_BOOLEAN &&
+  return node != NULL && JSON_NODE_HOLDS_VALUE (node) && json_node_get_value_type (node) == G_TYPE_BOOLEAN &&
          json_node_get_boolean (node);
+}
+
+/* The object held by a member, or NULL when the member is absent, null or not an object. */
+static JsonObject *
+member_object (JsonObject *object, const gchar *name)
+{
+  JsonNode *node = member_node (object, name);
+
+  return node != NULL && JSON_NODE_HOLDS_OBJECT (node) ? json_node_get_object (node) : NULL;
 }
 
 /* The CID shape Python's CID_RE accepts: "b" then at least eight base32 characters. */
@@ -433,14 +448,11 @@ am_atproto_resolve_handle (AmAtprotoClient *client, const gchar *handle, GError 
 static gchar *
 doc_handle (JsonObject *doc)
 {
-  JsonNode *node;
+  JsonNode *node = member_node (doc, "alsoKnownAs");
   JsonArray *list;
   guint i;
 
-  if (!json_object_has_member (doc, "alsoKnownAs"))
-    return NULL;
-  node = json_object_get_member (doc, "alsoKnownAs");
-  if (!JSON_NODE_HOLDS_ARRAY (node))
+  if (node == NULL || !JSON_NODE_HOLDS_ARRAY (node))
     return NULL;
   list = json_node_get_array (node);
   for (i = 0; i < json_array_get_length (list); i++)
@@ -448,7 +460,7 @@ doc_handle (JsonObject *doc)
       JsonNode *item = json_array_get_element (list, i);
       gchar *handle;
 
-      if (!JSON_NODE_HOLDS_VALUE (item) || json_node_get_value_type (item) != G_TYPE_STRING)
+      if (item == NULL || !JSON_NODE_HOLDS_VALUE (item) || json_node_get_value_type (item) != G_TYPE_STRING)
         continue;
       if (!g_str_has_prefix (json_node_get_string (item), "at://"))
         continue;
@@ -608,26 +620,19 @@ am_atproto_error_is_temporary (const GError *error)
 static void
 blob_ref (JsonObject *value, gchar **cid, gchar **mime)
 {
-  JsonNode *node;
-  JsonObject *blob;
+  JsonObject *blob = member_object (value, "avatar");
   JsonObject *ref;
   const gchar *link = NULL;
   const gchar *mime_type;
 
   *cid = NULL;
   *mime = NULL;
-  if (!json_object_has_member (value, "avatar"))
+  if (blob == NULL)
     return;
-  node = json_object_get_member (value, "avatar");
-  if (!JSON_NODE_HOLDS_OBJECT (node))
-    return;
-  blob = json_node_get_object (node);
   mime_type = member_string (blob, "mimeType");
-  if (json_object_has_member (blob, "ref") && JSON_NODE_HOLDS_OBJECT (json_object_get_member (blob, "ref")))
-    {
-      ref = json_node_get_object (json_object_get_member (blob, "ref"));
-      link = member_string (ref, "$link");
-    }
+  ref = member_object (blob, "ref");
+  if (ref != NULL)
+    link = member_string (ref, "$link");
   else
     link = member_string (blob, "cid");
   if (cid_shape (link))
@@ -741,8 +746,7 @@ am_atproto_profile (AmAtprotoClient *client, const AmAtprotoIdentity *identity, 
           g_bytes_unref (body);
           return FALSE;
         }
-      if (json_object_has_member (object, "value") && JSON_NODE_HOLDS_OBJECT (json_object_get_member (object, "value")))
-        value = json_node_get_object (json_object_get_member (object, "value"));
+      value = member_object (object, "value");
       g_bytes_unref (body);
     }
 

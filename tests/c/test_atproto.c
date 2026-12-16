@@ -482,6 +482,79 @@ test_other_errors_are_lasting (Fixture *f, gconstpointer unused)
   ASSERT_ERROR (error, AM_ERROR_XRPC);
 }
 
+/* JSON null and missing members must read as "no field", never reach the json-glib
+ * type checks as a NULL node (json-glib 1.10 asserts on that). */
+static void
+test_null_and_missing_profile_fields (Fixture *f, gconstpointer unused)
+{
+  static const gchar *const bodies[] = {
+    "{\"value\":{\"displayName\":null,\"avatar\":null}}",
+    "{\"value\":{\"avatar\":{\"ref\":null,\"mimeType\":null}}}",
+    "{\"value\":{\"avatar\":{\"ref\":{\"$link\":null}}}}",
+    "{\"value\":{\"avatar\":{\"cid\":null}}}",
+    "{\"value\":{\"avatar\":{}}}",
+    "{\"value\":null}",
+    "{\"value\":{}}",
+    "{}",
+  };
+  guint i;
+
+  (void) unused;
+  for (i = 0; i < G_N_ELEMENTS (bodies); i++)
+    {
+      AmAtprotoProfile profile = { { NULL, NULL, NULL }, NULL, NULL, NULL };
+      GError *error = NULL;
+
+      route_set (f, GETREC_PATH, 200, bodies[i]);
+      g_assert_true (am_atproto_profile (f->client, &f->ident, &profile, &error));
+      g_assert_no_error (error);
+      g_assert_null (profile.display_name);
+      g_assert_null (profile.avatar_cid);
+      g_assert_null (profile.avatar_mime);
+      am_atproto_profile_clear (&profile);
+    }
+}
+
+static void
+test_null_and_missing_did_fields (Fixture *f, gconstpointer unused)
+{
+  static const gchar *const service = "\"service\":[{\"id\":\"#atproto_pds\",\"type\":\"AtprotoPersonalDataServer\","
+                                      "\"serviceEndpoint\":\"https://pds.test\"}]";
+  AmAtprotoIdentity got = { NULL, NULL, NULL };
+  GError *error = NULL;
+  gchar *doc;
+
+  (void) unused;
+  /* alsoKnownAs null or missing: resolves, with no handle. */
+  doc = g_strdup_printf ("{\"id\":\"" DID "\",\"alsoKnownAs\":null,%s}", service);
+  set_doc (f, doc);
+  g_assert_true (am_atproto_resolve_did (f->client, DID, &got, &error));
+  g_assert_no_error (error);
+  g_assert_null (got.handle);
+  am_atproto_identity_clear (&got);
+  g_free (doc);
+
+  doc = g_strdup_printf ("{\"id\":\"" DID "\",%s}", service);
+  set_doc (f, doc);
+  g_assert_true (am_atproto_resolve_did (f->client, DID, &got, &error));
+  g_assert_no_error (error);
+  g_assert_null (got.handle);
+  am_atproto_identity_clear (&got);
+  g_free (doc);
+
+  /* A null id is a mismatch, not a crash. */
+  doc = g_strdup_printf ("{\"id\":null,%s}", service);
+  set_doc (f, doc);
+  g_assert_false (am_atproto_resolve_did (f->client, DID, &got, &error));
+  ASSERT_ERROR (error, AM_ERROR_PROFILE);
+  g_free (doc);
+
+  /* A JSON null document is not an object. */
+  set_doc (f, "null");
+  g_assert_false (am_atproto_resolve_did (f->client, DID, &got, &error));
+  ASSERT_ERROR (error, AM_ERROR_PROFILE);
+}
+
 /* -- avatars and CIDs ------------------------------------------------------------ */
 
 static void
@@ -576,6 +649,8 @@ main (int argc, char **argv)
   ADD ("resolve/invalid-input-no-request", test_invalid_input_is_refused_without_a_request);
   ADD ("resolve/verified-handle-needs-claim", test_verified_handle_needs_a_claimed_handle);
   ADD ("profile/fields", test_profile_fields);
+  ADD ("profile/null-and-missing-fields", test_null_and_missing_profile_fields);
+  ADD ("resolve/null-and-missing-fields", test_null_and_missing_did_fields);
   ADD ("profile/legacy-blob-cid", test_legacy_blob_cid_is_read);
   ADD ("profile/wrong-types-ignored", test_wrong_types_are_ignored);
   ADD ("profile/non-object-json-lasting", test_non_object_json_is_lasting);
