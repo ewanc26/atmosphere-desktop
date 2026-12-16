@@ -17,6 +17,15 @@ is in `atmosphere_desktop/__init__.py` and printed by
   documented in the README; proxied notification calls fail with HTTP 500
   otherwise.
 
+### Fixed
+
+- An OAuth session refresh now uses the configured PLC directory, as sign-in
+  does. Before, any process other than the one that signed in (the daemon, a
+  later command) checked the account on plc.directory, so every refresh failed
+  with a sandbox or self-hosted PLC.
+- A failed refresh now names the server's error code (for example
+  `invalid_grant`) instead of only Wolfram's status number.
+
 ### Added
 
 - App-password sign-in, token renewal and all PDS requests go through
