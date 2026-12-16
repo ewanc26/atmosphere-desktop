@@ -12,6 +12,19 @@ is in `atmosphere_desktop/__init__.py` and printed by
   package, D-Bus name (`uk.ewancroft.AtmosphereDesktop`), desktop files and
   systemd units. Existing config, state and keyring entries under the old
   name are still read; see the README for the migration steps.
+- The default `appview` is still production's AppView. Sandboxes and other
+  non-production PDSes must set `appview` to their own AppView DID, as
+  documented in the README; proxied notification calls fail with HTTP 500
+  otherwise.
+
+### Fixed
+
+- An OAuth session refresh now uses the configured PLC directory, as sign-in
+  does. Before, any process other than the one that signed in (the daemon, a
+  later command) checked the account on plc.directory, so every refresh failed
+  with a sandbox or self-hosted PLC.
+- A failed refresh now names the server's error code (for example
+  `invalid_grant`) instead of only Wolfram's status number.
 
 ### Added
 
@@ -20,6 +33,9 @@ is in `atmosphere_desktop/__init__.py` and printed by
   summarised once afterwards, or dropped. `notifications enable|disable TYPE`
   and `status` control each type, and urgency now tells mentions, replies and
   quotes apart from the rest.
+- App-password sign-in, token renewal and all PDS requests go through
+  libwolfram's XRPC transport when it is installed. Without it the app uses its
+  own HTTP code, as before.
 - Sign in with OAuth in your browser (`login`, the default). The protocol runs in libwolfram through the new ctypes binding; `login --app-password` keeps the old path. The session is kept in the keyring, and every command works with either kind of sign-in. Requires libwolfram; see the README.
 - `logout` revokes the OAuth session on the server before clearing it locally.
   A failed revocation is reported and the local session is still removed.

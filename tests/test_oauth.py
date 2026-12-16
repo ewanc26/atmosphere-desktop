@@ -131,6 +131,43 @@ class OAuthSessionCallTests(unittest.TestCase):
         self.assertEqual(client.json_request.call_count, 1)
 
 
+class RefreshTests(unittest.TestCase):
+
+    def _refresh(self, status, last_error, plc_url=None):
+        store = MemoryStore()
+        store.save(DID, _oauth_secret())
+        client = Client(plc_url=plc_url) if plc_url else Client()
+        session = oauth.OAuthSession(client, IDENT, store, _oauth_secret(), "x")
+        lib = mock.Mock()
+        lib.wf_oauth_session_refresh.return_value = status
+        lib.wf_xrpc_last_error.return_value = last_error
+        expired = SimpleNamespace(expires_at=0)
+        with mock.patch("atmosphere_desktop.oauth.wolfram._lib_or_raise", return_value=lib), \
+             mock.patch("atmosphere_desktop.oauth.wolfram.session_from_json", return_value=expired), \
+             mock.patch("atmosphere_desktop.oauth.wolfram.parse_server_metadata"), \
+             mock.patch("atmosphere_desktop.oauth.wolfram.session_free"), \
+             mock.patch("atmosphere_desktop.oauth.wolfram.set_plc_directory") as plc, \
+             mock.patch("atmosphere_desktop.oauth.ctypes.byref", side_effect=lambda o: o):
+            with self.assertRaises(oauth.OAuthError) as cm:
+                session._refresh_if_due()
+        self.plc = plc
+        return str(cm.exception), lib
+
+    def test_a_refresh_uses_the_configured_plc_directory(self):
+        self._refresh(4, None, plc_url="https://plc.sandbox.test")
+        self.plc.assert_called_once_with("https://plc.sandbox.test")
+
+    def test_a_failed_refresh_names_the_servers_error(self):
+        message, lib = self._refresh(4, b"invalid_grant")
+        self.assertIn("wolfram status 4: invalid_grant", message)
+        # the code is read before the transport is freed
+        lib.wf_xrpc_client_free.assert_called_once()
+
+    def test_without_a_server_error_only_the_status_is_shown(self):
+        message, _ = self._refresh(4, None)
+        self.assertIn("(wolfram status 4)", message)
+
+
 class LogoutTests(unittest.TestCase):
 
     def test_a_failed_revocation_still_clears_the_local_session(self):

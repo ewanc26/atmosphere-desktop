@@ -312,6 +312,11 @@ When several things go wrong at once, the most serious code wins.
   (`atmosphere_desktop/wolfram.py`). The app itself only runs the browser
   redirect and makes the DPoP-bound requests. When libwolfram is not installed,
   `login --app-password` still works.
+- **Calls through Wolfram.** With libwolfram installed, every request to your
+  PDS (app-password sign-in and renewal, posting, search, notifications) goes
+  through Wolfram's XRPC transport, via `atmosphere_desktop/xrpc.py`. Without
+  it, the app uses its own standard-library HTTP code. The two paths give the
+  same results; the Wolfram one is the one tested live.
 - **Sign-in.** The public client is a loopback client, the form the AT Protocol
   allows for desktop apps. Its `client_id` is
   `http://localhost?redirect_uri=http://127.0.0.1:PORT/callback&scope=atproto+transition:generic`.
@@ -363,9 +368,12 @@ Not yet tested:
   not be completed headless. GNOME Keyring is the only keyring verified.
 - **Plasma's notification pop-ups and the Dolphin and Nemo menu entries**,
   which need a full Plasma or Cinnamon session.
-- **A real AppView.** The sandbox has none, so notifications used a stand-in
-  for the one AppView query (`tests/e2e/fake_appview.py`); everything else in
-  that path was real.
+- **A real AppView on the sandbox.** The full-stack sandbox has its own AppView,
+  but the app's default `appview` points at production, which the sandbox can't
+  reach, so proxied notification calls return HTTP 500. Setting `appview` to
+  `did:web:appview.atmosbox.test#bsky_appview` fixes it. Live notifications
+  through the GNOME desktop are not tested, so the stand-in
+  (`tests/e2e/fake_appview.py`) is still used for the pop-up path.
 
 Account sync was tested earlier on GDM, LightDM, the GNOME lock screen, GNOME
 Settings and KDE Plasma 6.8.
