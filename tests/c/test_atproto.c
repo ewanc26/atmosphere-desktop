@@ -270,7 +270,10 @@ test_invalid_input_is_refused_without_a_request (Fixture *f, gconstpointer unuse
   static const gchar *const bad[] = {
     "", "not a handle", "did:plc:short", "did:key:z6Mk", "-bad-.com",
   };
-  gchar *long_handle = g_strconcat (g_strnfill (300, 'a'), ".com", NULL);
+  gchar *fill = g_strnfill (300, 'a');
+  gchar *long_handle = g_strconcat (fill, ".com", NULL);
+
+  g_free (fill);
   guint i;
 
   (void) unused;

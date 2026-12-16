@@ -667,7 +667,10 @@ require_active (AmAtprotoClient *client, const AmAtprotoIdentity *ident, GError 
                          "cannot confirm %s is active: %s", ident->did, local->message);
         }
       else
-        g_propagate_error (error, local);
+        {
+          g_propagate_error (error, local);
+          local = NULL;   /* the error now belongs to the caller */
+        }
       g_clear_error (&local);
       refusal_clear (&refusal);
       return FALSE;
@@ -716,7 +719,7 @@ am_atproto_profile (AmAtprotoClient *client, const AmAtprotoIdentity *identity, 
       if (refusal.status != 400 && refusal.status != 404)
         {
           g_propagate_error (error, local);
-          g_clear_error (&local);
+          local = NULL;   /* the error now belongs to the caller */
           refusal_clear (&refusal);
           g_object_unref (parser);
           return FALSE;
@@ -805,7 +808,10 @@ am_atproto_avatar (AmAtprotoClient *client, const AmAtprotoProfile *profile, GEr
         g_set_error (error, AM_ERROR, AM_ERROR_ACCOUNT_INACTIVE, "account %s: %s", profile->identity.did,
                      refusal.name);
       else
-        g_propagate_error (error, local);
+        {
+          g_propagate_error (error, local);
+          local = NULL;   /* the error now belongs to the caller */
+        }
       g_clear_error (&local);
       refusal_clear (&refusal);
       return NULL;
