@@ -15,12 +15,54 @@ version_h = configure_file(
   output: 'version.h',
   configuration: configuration_data({'VERSION': meson.project_version()}))
 
-am_core = static_library('am_core', 'src/version.c', version_h,
-  include_directories: include_directories('src'),
+src_inc = include_directories('src')
+
+# One header and one stub source per Python module (src/<module>.h replaces
+# atmosphere_desktop/<module>.py). The stubs are replaced by the port, module
+# by module, and each module's test checks the header and the stub results.
+am_modules = [
+  'wolfram', 'xrpc', 'links', 'keyring', 'accounts', 'search', 'notify',
+  'daemon', 'sync', 'session', 'oauth', 'atproto', 'post', 'media',
+  'composer', 'cli', 'main',
+]
+
+am_core = static_library('am_core',
+  files(
+    'src/version.c',
+    'src/am-error.c', 'src/am-error.h',
+    'src/wolfram.c', 'src/wolfram.h',
+    'src/xrpc.c', 'src/xrpc.h',
+    'src/links.c', 'src/links.h',
+    'src/keyring.c', 'src/keyring.h',
+    'src/accounts.c', 'src/accounts.h',
+    'src/search.c', 'src/search.h',
+    'src/notify.c', 'src/notify.h',
+    'src/daemon.c', 'src/daemon.h',
+    'src/sync.c', 'src/sync.h',
+    'src/session.c', 'src/session.h',
+    'src/oauth.c', 'src/oauth.h',
+    'src/atproto.c', 'src/atproto.h',
+    'src/post.c', 'src/post.h',
+    'src/media.c', 'src/media.h',
+    'src/composer.c', 'src/composer.h',
+    'src/cli.c', 'src/cli.h',
+    'src/main.c', 'src/main.h',
+  ),
+  version_h,
+  include_directories: src_inc,
   dependencies: [glib_dep, gio_dep, wolfram_dep])
 
 test_version = executable('test_version', 'tests/c/test_version.c',
   link_with: am_core,
+  include_directories: src_inc,
   dependencies: [glib_dep])
 test('C version matches atmosphere_desktop.__version__', test_version,
   args: [meson.project_source_root() / 'atmosphere_desktop' / '__init__.py'])
+
+foreach m : am_modules
+  t = executable('test_' + m, 'tests/c/test_' + m + '.c',
+    link_with: am_core,
+    include_directories: src_inc,
+    dependencies: [glib_dep])
+  test('C ' + m + ' stubs', t)
+endforeach
