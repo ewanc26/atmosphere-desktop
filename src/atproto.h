@@ -34,21 +34,39 @@ void am_atproto_profile_clear (AmAtprotoProfile *profile);
 
 typedef struct _AmAtprotoClient AmAtprotoClient;
 
-/* Client using the given PLC directory and resolver URLs (Client.__init__).
- * Signature inferred from use; confirm in the port. */
+/* Client using the given PLC directory and resolver URLs and an optional CA bundle
+ * (Client.__init__). A NULL or empty resolver_url turns the resolveHandle fallback off. */
 AmAtprotoClient *am_atproto_client_new (const gchar *plc_url, const gchar *resolver_url, const gchar *ca_file);
 void am_atproto_client_free (AmAtprotoClient *client);
 
-/* Resolve a handle or DID to an identity, DID first (resolve). */
+/* Resolve a handle or DID to an identity, DID first (resolve). A handle must be claimed
+ * by its DID document. The identity is written only on success. */
 gboolean am_atproto_resolve (AmAtprotoClient *client, const gchar *actor, AmAtprotoIdentity *identity, GError **error);
 
-/* Read the profile record for an identity (profile). */
+/* Resolve a DID to its identity. The document must name the DID and the PDS must be
+ * https (resolve_did). The identity is written only on success. */
+gboolean am_atproto_resolve_did (AmAtprotoClient *client, const gchar *did, AmAtprotoIdentity *identity, GError **error);
+
+/* Resolve a handle to a DID, DNS and well-known first, then the resolver (resolve_handle).
+ * Returns a new string, or NULL with error set. The caller must still check the document. */
+gchar *am_atproto_resolve_handle (AmAtprotoClient *client, const gchar *handle, GError **error);
+
+/* The identity's handle if its DID document claims it and it resolves back to the DID,
+ * else NULL (verified_handle). Returns a new string. */
+gchar *am_atproto_verified_handle (AmAtprotoClient *client, const AmAtprotoIdentity *identity);
+
+/* Read the profile record for an identity (profile). *profile is filled on success; the
+ * caller clears it with am_atproto_profile_clear. */
 gboolean am_atproto_profile (AmAtprotoClient *client, const AmAtprotoIdentity *identity, AmAtprotoProfile *profile, GError **error);
 
 /* Download the avatar bytes for a profile (avatar). */
 GBytes *am_atproto_avatar (AmAtprotoClient *client, const AmAtprotoProfile *profile, GError **error);
 
-/* TRUE if data hashes to cid (cid_matches). */
+/* TRUE if data hashes to cid (cid_matches). Only the raw sha2-256 form is judged. */
 gboolean am_atproto_cid_matches (const gchar *cid, const guint8 *data, gsize len);
+
+/* TRUE for the errors Python's TemporaryError covers (nothing is known to be wrong:
+ * try again later): AM_ERROR_TEMPORARY, AM_ERROR_NETWORK and AM_ERROR_ACCOUNT_INACTIVE. */
+gboolean am_atproto_error_is_temporary (const GError *error);
 
 G_END_DECLS

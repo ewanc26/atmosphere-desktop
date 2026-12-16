@@ -101,6 +101,16 @@ The `cli`, the launcher and the systemd units are ported last, in E.
   the session falls back to the app password. `session.py`
   stays until `cli.py`, `tests/test_desktop.py`, `tests/test_oauth.py` and
   `tests/e2e/fake_appview.py` no longer import it.
+- Group C, `atproto`: ported to `src/atproto.c`, tested by
+  `tests/c/test_atproto.c` against a local fake PLC and PDS. DID and handle
+  resolution use libwolfram's `wf_did_resolve_raw_status`,
+  `wf_did_resolve_service_by_id` and `wf_handle_resolve`; the reads use
+  `wf_xrpc_query_params`. Handle lookups are not tested offline: libwolfram
+  resolves handles over DNS and the well-known file, which the fake cannot
+  stand in for. `atproto.py` stays until `cli.py`, `daemon.py`, `oauth.py`,
+  `post.py`, `search.py`, `session.py`, `sync.py` and the Python tests that
+  import it (`tests/fakes.py`, `tests/test_cli.py`, `tests/test_desktop.py`,
+  `tests/test_oauth.py`, `tests/test_sync.py`) no longer do.
 - Group A, `media`, and the libwolfram-direct part of `wolfram`: not started.
 - Group B, the response shaping of `xrpc`, and every other module: not started.
 
