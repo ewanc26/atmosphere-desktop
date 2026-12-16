@@ -113,9 +113,10 @@ The `cli`, the launcher and the systemd units are ported last, in E.
   `tests/test_oauth.py`, `tests/test_sync.py`) no longer do.
 - Group D, `notify`: ported to `src/notify.c`, tested by
   `tests/c/test_notify.c` (the poll cursor, held and summarised notifications,
-  muted types, quiet hours, Do Not Disturb, and the notification server on a
-  private bus against a fake). The GNOME and KDE notification check is not yet
-  done: it needs a real notification daemon on screen. `notify.py` stays until
+  muted types, quiet hours, Do Not Disturb, the notification server on a
+  private bus against a fake, and notifications from muted and blocked accounts,
+  which is the first slice of #7 (#51)). The GNOME and KDE notification check is
+  not yet done: it needs a real notification daemon on screen. `notify.py` stays until
   `cli.py`, `tests/test_cli.py` and `tests/test_desktop.py` no longer import it.
 - Group C, `search`: ported to `src/search.c`, tested by `tests/c/test_search.c`
   against a local fake AppView, with the GNOME SearchProvider2 and KRunner

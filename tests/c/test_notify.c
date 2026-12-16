@@ -40,6 +40,10 @@ typedef struct
   guint status;                 /* listNotifications answers with this (200 when 0) */
   void (*hook) (gpointer data); /* run on the server thread during a fetch */
   gpointer hook_data;
+  gchar *mutes;                 /* getMutes "mutes" members, without brackets (empty when NULL) */
+  gchar *blocks;                /* getBlocks "blocks" members, without brackets */
+  gchar *mutes_page2;           /* when set, getMutes is paged: this is the second page */
+  guint list_status;            /* getMutes and getBlocks answer with this (200 when 0) */
 } FakePds;
 
 static void
@@ -59,6 +63,25 @@ handle_pds (const AmFakeRequest *request, AmFakeReply *reply, gpointer user_data
         fake->hook (fake->hook_data);
       reply->status = fake->status != 0 ? fake->status : 200;
       reply->body = g_strdup_printf ("{\"notifications\":[%s]}", fake->notes != NULL ? fake->notes : "");
+    }
+  else if (g_str_has_prefix (request->target, "/xrpc/app.bsky.graph.getMutes"))
+    {
+      /* A second page is asked for with the cursor the first page gave. */
+      gboolean second = strstr (request->target, "cursor=page2") != NULL;
+
+      reply->status = fake->list_status != 0 ? fake->list_status : 200;
+      if (second)
+        reply->body = g_strdup_printf ("{\"mutes\":[%s]}", fake->mutes_page2 != NULL ? fake->mutes_page2 : "");
+      else if (fake->mutes_page2 != NULL)
+        reply->body = g_strdup_printf ("{\"mutes\":[%s],\"cursor\":\"page2\"}",
+                                       fake->mutes != NULL ? fake->mutes : "");
+      else
+        reply->body = g_strdup_printf ("{\"mutes\":[%s]}", fake->mutes != NULL ? fake->mutes : "");
+    }
+  else if (g_str_has_prefix (request->target, "/xrpc/app.bsky.graph.getBlocks"))
+    {
+      reply->status = fake->list_status != 0 ? fake->list_status : 200;
+      reply->body = g_strdup_printf ("{\"blocks\":[%s]}", fake->blocks != NULL ? fake->blocks : "");
     }
   else
     {
@@ -129,6 +152,7 @@ typedef struct
   gchar *dir;
   gchar *state_path;
   gchar *lock_path;
+  AmNotifyAccounts *accounts; /* the mute and block lists, as the daemon keeps them */
   GPtrArray *shown;          /* AmNotifyItem * of what show() received */
   gboolean fail_all;         /* show() fails for every item */
   const gchar *fail_on;      /* show() fails for an item whose summary contains this */
@@ -185,6 +209,7 @@ fixture_setup (Fixture *f, gconstpointer data)
   g_assert_nonnull (f->session);
   f->cursor = am_notify_cursor_new (f->dir, &error);
   g_assert_no_error (error);
+  f->accounts = am_notify_accounts_new ();
   f->shown = g_ptr_array_new_with_free_func (free_item);
 }
 
@@ -194,12 +219,16 @@ fixture_teardown (Fixture *f, gconstpointer data)
   (void) data;
   am_session_free (f->session);
   am_notify_cursor_free (f->cursor);
+  am_notify_accounts_free (f->accounts);
   am_fake_server_free (f->server);
   am_keyring_free (f->store);
   g_free (f->ident.did);
   g_free (f->ident.handle);
   g_free (f->ident.pds);
   g_free (f->pds.notes);
+  g_free (f->pds.mutes);
+  g_free (f->pds.blocks);
+  g_free (f->pds.mutes_page2);
   g_ptr_array_unref (f->shown);
   g_unlink (f->state_path);
   g_unlink (f->lock_path);
@@ -218,7 +247,7 @@ poll_notes (Fixture *f, gchar *notes, gboolean hold, gboolean drop, const gchar 
 
   g_free (f->pds.notes);
   f->pds.notes = notes;
-  result = am_notify_poll (f->session, f->cursor, WEB, show_collect, f, muted, hold, drop, did, &error);
+  result = am_notify_poll (f->session, f->cursor, WEB, show_collect, f, muted, f->accounts, hold, drop, did, &error);
   if (error != NULL)
     {
       /* A failed poll reports -1; the error is checked by the caller that expects one. */
@@ -233,7 +262,7 @@ static gint
 poll_current (Fixture *f, gboolean hold, gboolean drop, const gchar * const *muted, const gchar *did)
 {
   GError *error = NULL;
-  gint result = am_notify_poll (f->session, f->cursor, WEB, show_collect, f, muted, hold, drop, did, &error);
+  gint result = am_notify_poll (f->session, f->cursor, WEB, show_collect, f, muted, f->accounts, hold, drop, did, &error);
 
   if (error != NULL)
     {
@@ -408,7 +437,7 @@ test_failure_part_way_does_not_repeat_shown_ones (Fixture *f, gconstpointer data
 
     g_free (f->pds.notes);
     f->pds.notes = JOIN (note ("follow", 2), note ("reply", 3));
-    g_assert_cmpint (am_notify_poll (f->session, f->cursor, WEB, show_collect, f, NULL, FALSE, FALSE, NULL, &error),
+    g_assert_cmpint (am_notify_poll (f->session, f->cursor, WEB, show_collect, f, NULL, f->accounts, FALSE, FALSE, NULL, &error),
                      ==, -1);
     g_assert_error (error, AM_ERROR, AM_ERROR_FAILED);
     g_clear_error (&error);
@@ -432,7 +461,7 @@ test_offline_keeps_cursor (Fixture *f, gconstpointer data)
   (void) data;
   poll_notes (f, note ("like", 1), FALSE, FALSE, NULL, NULL);
   f->pds.status = 500;
-  g_assert_cmpint (am_notify_poll (f->session, f->cursor, WEB, show_collect, f, NULL, FALSE, FALSE, NULL, &error),
+  g_assert_cmpint (am_notify_poll (f->session, f->cursor, WEB, show_collect, f, NULL, f->accounts, FALSE, FALSE, NULL, &error),
                    ==, -1);
   g_assert_nonnull (error);
   g_clear_error (&error);
@@ -645,6 +674,10 @@ test_reads_only (Fixture *f, gconstpointer data)
           g_assert_cmpstr (req->method, ==, "GET");
           g_assert_true (g_str_has_suffix (req->target, "?limit=50"));
           g_assert_cmpstr (g_hash_table_lookup (req->headers, "atproto-proxy"), ==, AM_SESSION_DEFAULT_APPVIEW);
+        }
+      else if (g_str_has_prefix (req->target, "/xrpc/app.bsky.graph.get"))
+        {
+          g_assert_cmpstr (req->method, ==, "GET");
         }
       else
         {
@@ -1356,6 +1389,192 @@ test_closed_notification_forgets_its_link (void)
 
 /* ----- entry ------------------------------------------------------------- */
 
+/* ----- muted and blocked accounts ----------------------------------------- */
+
+#define THIRD "did:plc:thirdthirdthirdthird333"
+
+/* A notification of reason from author, with an optional author viewer state (JSON). */
+static gchar *
+note_from (const gchar *reason, guint at, const gchar *author, const gchar *viewer)
+{
+  gchar *extra = viewer != NULL ? g_strconcat (",\"viewer\":", viewer, NULL) : g_strdup ("");
+  gchar *json = g_strdup_printf ("{\"uri\":\"at://%s/app.bsky.feed.post/r%u\",\"reason\":\"%s\","
+                                 "\"indexedAt\":\"2026-12-15T10:00:%02uZ\",\"author\":{\"did\":\"%s\","
+                                 "\"handle\":\"bob.test\",\"displayName\":\"Bob\"%s},\"record\":{\"text\":\"hi\"}}",
+                                 author, at, reason, at, author, extra);
+
+  g_free (extra);
+  return json;
+}
+
+/* One entry of a mute or block list, as a profileView. */
+static gchar *
+actor_json (const gchar *did)
+{
+  return g_strdup_printf ("{\"did\":\"%s\",\"handle\":\"x.test\"}", did);
+}
+
+/* How many list reads (getMutes and getBlocks) the fake has answered. */
+static guint
+list_requests (Fixture *f)
+{
+  guint i, n = 0;
+
+  for (i = 0; i < am_fake_server_count (f->server); i++)
+    if (g_str_has_prefix (am_fake_server_request (f->server, i)->target, "/xrpc/app.bsky.graph.get"))
+      n++;
+  return n;
+}
+
+/* One author case: whether the author is on a list, and the viewer state a note carries. */
+typedef struct
+{
+  const gchar *name;
+  gboolean muted_listed;
+  gboolean blocked_listed;
+  const gchar *viewer;   /* the author's viewer state, or NULL */
+  gboolean hidden;       /* expected: dropped before it is shown */
+} AuthorCase;
+
+static const AuthorCase AUTHOR_CASES[] = {
+  {"muted on the list", TRUE, FALSE, NULL, TRUE},
+  {"blocked on the list", FALSE, TRUE, NULL, TRUE},
+  {"neither", FALSE, FALSE, NULL, FALSE},
+  {"viewer muted", FALSE, FALSE, "{\"muted\":true}", TRUE},
+  {"viewer blocked by", FALSE, FALSE, "{\"blockedBy\":true}", TRUE},
+  {"viewer blocking", FALSE, FALSE, "{\"blocking\":\"at://did:plc:me/app.bsky.graph.block/3kabc\"}", TRUE},
+  {"viewer not muted", FALSE, FALSE, "{\"muted\":false,\"blockedBy\":false}", FALSE},
+};
+
+static void
+test_muted_and_blocked_are_dropped_for_every_reason (void)
+{
+  static const gchar *const REASONS[] = {"like", "repost", "reply", "mention", "quote", "follow"};
+  guint r, c;
+
+  for (r = 0; r < G_N_ELEMENTS (REASONS); r++)
+    for (c = 0; c < G_N_ELEMENTS (AUTHOR_CASES); c++)
+      {
+        const AuthorCase *k = &AUTHOR_CASES[c];
+        Fixture f = {0};
+        gchar *note_json, *cur;
+
+        fixture_setup (&f, NULL);
+        f.pds.mutes = k->muted_listed ? actor_json (OTHER) : g_strdup ("");
+        f.pds.blocks = k->blocked_listed ? actor_json (OTHER) : g_strdup ("");
+
+        /* The first poll only sets the cursor; then one notification arrives. */
+        g_assert_cmpint (poll_notes (&f, g_strdup (""), FALSE, FALSE, NULL, NULL), ==, 0);
+        note_json = note_from (REASONS[r], 1, OTHER, k->viewer);
+        g_assert_cmpint (poll_notes (&f, note_json, FALSE, FALSE, NULL, NULL), ==, k->hidden ? 0 : 1);
+        g_assert_cmpuint (f.shown->len, ==, k->hidden ? 0 : 1);
+        if (!k->hidden)
+          g_assert_true (g_str_has_prefix (summary_at (&f, 0), "Bob "));
+
+        /* Dropped or shown, the cursor has moved past it, so it is not seen again. */
+        cur = cursor_value (&f);
+        g_assert_cmpstr (cur, ==, "2026-12-15T10:00:01Z");
+        g_free (cur);
+        fixture_teardown (&f, NULL);
+      }
+}
+
+/* Two pages of mutes: the second page's account is dropped too. */
+static void
+test_mute_list_is_read_page_by_page (Fixture *f, gconstpointer data)
+{
+
+  (void) data;
+  f->pds.mutes = actor_json (OTHER);
+  f->pds.mutes_page2 = actor_json (THIRD);
+  poll_notes (f, g_strdup (""), FALSE, FALSE, NULL, NULL);
+  g_assert_cmpint (poll_notes (f, note_from ("mention", 2, THIRD, NULL), FALSE, FALSE, NULL, NULL), ==, 0);
+  g_assert_cmpuint (f->shown->len, ==, 0);
+  g_assert_cmpuint (list_requests (f), >=, 3); /* getMutes twice, getBlocks once, in the first poll */
+}
+
+/* The lists are sent through the AppView, and the refresh follows the clock. */
+static void
+test_refresh_follows_the_clock (Fixture *f, gconstpointer data)
+{
+  GError *error = NULL;
+  gint64 base = g_get_monotonic_time ();
+  gint64 window = (gint64) AM_NOTIFY_ACCOUNTS_REFRESH_SECONDS * G_USEC_PER_SEC;
+  guint i;
+
+  (void) data;
+  f->pds.mutes = actor_json (OTHER);
+  g_assert_true (am_notify_accounts_refresh_if_due (f->accounts, f->session, base, &error));
+  g_assert_no_error (error);
+  g_assert_cmpuint (list_requests (f), ==, 2);
+  for (i = 0; i < am_fake_server_count (f->server); i++)
+    {
+      const AmFakeRequest *req = am_fake_server_request (f->server, i);
+
+      if (g_str_has_prefix (req->target, "/xrpc/app.bsky.graph.get"))
+        g_assert_cmpstr (g_hash_table_lookup (req->headers, "atproto-proxy"), ==, AM_SESSION_DEFAULT_APPVIEW);
+    }
+
+  /* Inside the window nothing is fetched. */
+  g_assert_true (am_notify_accounts_refresh_if_due (f->accounts, f->session, base + window - 1, &error));
+  g_assert_cmpuint (list_requests (f), ==, 2);
+
+  /* At the window's end the lists are read again, and the change shows. */
+  g_free (f->pds.mutes);
+  f->pds.mutes = g_strdup ("");
+  g_assert_true (am_notify_accounts_refresh_if_due (f->accounts, f->session, base + window, &error));
+  g_assert_no_error (error);
+  g_assert_cmpuint (list_requests (f), ==, 4);
+
+  /* The poll uses the lists just read, so the author is no longer dropped. */
+  poll_notes (f, g_strdup (""), FALSE, FALSE, NULL, NULL);
+  g_assert_cmpint (poll_notes (f, note_from ("mention", 4, OTHER, NULL), FALSE, FALSE, NULL, NULL), ==, 1);
+  g_assert_cmpuint (f->shown->len, ==, 1);
+}
+
+/* A refresh that fails keeps the last good lists, so a blocked account stays hidden. */
+static void
+test_failed_refresh_keeps_the_last_good_lists (Fixture *f, gconstpointer data)
+{
+  GError *error = NULL;
+  gint64 base = g_get_monotonic_time ();
+  gint64 window = (gint64) AM_NOTIFY_ACCOUNTS_REFRESH_SECONDS * G_USEC_PER_SEC;
+
+  (void) data;
+  f->pds.blocks = actor_json (OTHER);
+  g_assert_true (am_notify_accounts_refresh_if_due (f->accounts, f->session, base, &error));
+  g_assert_no_error (error);
+
+  /* The next refresh is due, and the AppView is down. */
+  f->pds.list_status = 500;
+  g_assert_false (am_notify_accounts_refresh_if_due (f->accounts, f->session, base + window, &error));
+  g_assert_nonnull (error);
+  g_clear_error (&error);
+  g_assert_true (am_notify_accounts_loaded (f->accounts));
+
+  /* The poll still runs off the stale list: the blocked author is dropped. */
+  f->pds.list_status = 0;
+  poll_notes (f, g_strdup (""), FALSE, FALSE, NULL, NULL);
+  g_assert_cmpint (poll_notes (f, note_from ("reply", 3, OTHER, NULL), FALSE, FALSE, NULL, NULL), ==, 0);
+  g_assert_cmpuint (f->shown->len, ==, 0);
+}
+
+/* Lists that have never loaded fail the poll: nothing is shown and the cursor does not move. */
+static void
+test_unloaded_lists_fail_closed (Fixture *f, gconstpointer data)
+{
+  gchar *cur;
+
+  (void) data;
+  f->pds.list_status = 500;
+  g_assert_cmpint (poll_notes (f, g_strdup (""), FALSE, FALSE, NULL, NULL), ==, -1);
+  g_assert_false (am_notify_accounts_loaded (f->accounts));
+  g_assert_cmpuint (f->shown->len, ==, 0);
+  cur = cursor_value (f);
+  g_assert_null (cur);
+  g_free (cur);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -1416,6 +1635,15 @@ main (int argc, char **argv)
               test_state_from_before_accounts_were_recorded_is_adopted, fixture_teardown);
   g_test_add ("/notify/state/python-keys", Fixture, NULL, fixture_setup,
               test_state_file_keeps_the_python_keys, fixture_teardown);
+  g_test_add_func ("/notify/accounts/muted-or-blocked-dropped-per-reason", test_muted_and_blocked_are_dropped_for_every_reason);
+  g_test_add ("/notify/accounts/mute-list-paged", Fixture, NULL, fixture_setup,
+              test_mute_list_is_read_page_by_page, fixture_teardown);
+  g_test_add ("/notify/accounts/refresh-follows-the-clock", Fixture, NULL, fixture_setup,
+              test_refresh_follows_the_clock, fixture_teardown);
+  g_test_add ("/notify/accounts/failed-refresh-keeps-lists", Fixture, NULL, fixture_setup,
+              test_failed_refresh_keeps_the_last_good_lists, fixture_teardown);
+  g_test_add ("/notify/accounts/unloaded-lists-fail-closed", Fixture, NULL, fixture_setup,
+              test_unloaded_lists_fail_closed, fixture_teardown);
   g_test_add_func ("/notify/quiet-hours/window", test_quiet_hours);
   g_test_add_func ("/notify/quiet-hours/unusable-is-off", test_unusable_quiet_hours_are_off);
   g_test_add_func ("/notify/dnd/detection", test_desktop_dnd_detection);

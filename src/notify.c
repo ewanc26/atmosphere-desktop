@@ -10,6 +10,7 @@
 #include <unistd.h>
 #include <gio/gio.h>
 #include <json-glib/json-glib.h>
+#include <wolfram/moderation.h>
 
 #include "links.h"
 
@@ -1108,9 +1109,223 @@ newest_of (GPtrArray *notes)
   return top;
 }
 
-/* Notifications newer than the cursor, oldest first (new_items). */
+/* ----- muted and blocked accounts ---------------------------------------- */
+
+#define ACCOUNTS_PAGE_LIMIT 100
+#define ACCOUNTS_MAX_PAGES 100
+
+struct _AmNotifyAccounts
+{
+  GHashTable *mutes;   /* DIDs the user mutes (keys) */
+  GHashTable *blocks;  /* DIDs the user blocks (keys) */
+  gint64 fetched_us;   /* monotonic time of the last complete fetch */
+  gboolean loaded;     /* a complete fetch has succeeded at least once */
+};
+
+AmNotifyAccounts *
+am_notify_accounts_new (void)
+{
+  AmNotifyAccounts *accounts = g_new0 (AmNotifyAccounts, 1);
+
+  accounts->mutes = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
+  accounts->blocks = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
+  return accounts;
+}
+
+gboolean
+am_notify_accounts_loaded (const AmNotifyAccounts *accounts)
+{
+  return accounts != NULL && accounts->loaded;
+}
+
+void
+am_notify_accounts_free (AmNotifyAccounts *accounts)
+{
+  if (accounts == NULL)
+    return;
+  g_hash_table_unref (accounts->mutes);
+  g_hash_table_unref (accounts->blocks);
+  g_free (accounts);
+}
+
+/* Every DID under key in one of the user's list endpoints, page by page (getMutes or
+ * getBlocks, through the AppView). A new set, or NULL with error set. A list longer
+ * than ACCOUNTS_MAX_PAGES is an error, never a silently partial filter. */
+static GHashTable *
+fetch_dids (AmSession *session, const gchar *nsid, const gchar *key, GError **error)
+{
+  GHashTable *dids = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
+  gchar *cursor = NULL;
+  gint page;
+
+  for (page = 0; page < ACCOUNTS_MAX_PAGES; page++)
+    {
+      GVariantBuilder builder;
+      AmCallOptions options = {0};
+      GVariant *params, *res, *list;
+      gsize i;
+      gchar *next;
+
+      g_variant_builder_init (&builder, G_VARIANT_TYPE ("a{sv}"));
+      g_variant_builder_add (&builder, "{sv}", "limit", g_variant_new_int32 (ACCOUNTS_PAGE_LIMIT));
+      if (cursor != NULL)
+        g_variant_builder_add (&builder, "{sv}", "cursor", g_variant_new_string (cursor));
+      params = g_variant_ref_sink (g_variant_builder_end (&builder));
+      options.appview = TRUE;
+      res = am_session_call (session, nsid, params, NULL, &options, error);
+      g_variant_unref (params);
+      if (res == NULL)
+        {
+          g_free (cursor);
+          g_hash_table_unref (dids);
+          return NULL;
+        }
+
+      list = dget (res, key, G_VARIANT_TYPE ("av"));
+      for (i = 0; list != NULL && i < g_variant_n_children (list); i++)
+        {
+          GVariant *child = g_variant_get_child_value (list, i);
+          GVariant *inner = g_variant_get_variant (child);
+
+          if (is_dict (inner))
+            {
+              gchar *did = dstr (inner, "did");
+
+              if (did != NULL && *did != '\0')
+                g_hash_table_add (dids, did);
+              else
+                g_free (did);
+            }
+          g_variant_unref (inner);
+          g_variant_unref (child);
+        }
+      if (list != NULL)
+        g_variant_unref (list);
+
+      next = dstr (res, "cursor");
+      g_variant_unref (res);
+      g_free (cursor);
+      cursor = next;
+      if (cursor == NULL || *cursor == '\0')
+        {
+          g_free (cursor);
+          return dids;
+        }
+    }
+
+  g_free (cursor);
+  g_hash_table_unref (dids);
+  g_set_error (error, AM_ERROR, AM_ERROR_FAILED, "%s: more than %d pages", nsid, ACCOUNTS_MAX_PAGES);
+  return NULL;
+}
+
+gboolean
+am_notify_accounts_refresh_if_due (AmNotifyAccounts *accounts, AmSession *session, gint64 now_us, GError **error)
+{
+  GHashTable *mutes, *blocks;
+
+  if (accounts == NULL || session == NULL)
+    {
+      set_invalid (error, "accounts refresh needs an account list and a session");
+      return FALSE;
+    }
+  if (accounts->loaded && now_us - accounts->fetched_us < (gint64) AM_NOTIFY_ACCOUNTS_REFRESH_SECONDS * G_USEC_PER_SEC)
+    return TRUE;
+
+  mutes = fetch_dids (session, "app.bsky.graph.getMutes", "mutes", error);
+  if (mutes == NULL)
+    return FALSE;
+  blocks = fetch_dids (session, "app.bsky.graph.getBlocks", "blocks", error);
+  if (blocks == NULL)
+    {
+      g_hash_table_unref (mutes);
+      return FALSE;
+    }
+
+  g_hash_table_unref (accounts->mutes);
+  g_hash_table_unref (accounts->blocks);
+  accounts->mutes = mutes;
+  accounts->blocks = blocks;
+  accounts->fetched_us = now_us;
+  accounts->loaded = TRUE;
+  return TRUE;
+}
+
+/* A flag in the author's viewer state: a true boolean, or a non-empty URI (blocking). */
+static gboolean
+viewer_flag (GVariant *viewer, const gchar *key)
+{
+  GVariant *value;
+  gboolean set = FALSE;
+
+  value = dget (viewer, key, G_VARIANT_TYPE_BOOLEAN);
+  if (value != NULL)
+    {
+      set = g_variant_get_boolean (value);
+      g_variant_unref (value);
+      return set;
+    }
+  value = dget (viewer, key, G_VARIANT_TYPE_STRING);
+  if (value != NULL)
+    {
+      set = *g_variant_get_string (value, NULL) != '\0';
+      g_variant_unref (value);
+    }
+  return set;
+}
+
+/* Whether the notification's author is muted, blocked by or blocking the user (the
+ * author's viewer state, or the lists). libwolfram decides it: the author is a
+ * notification subject, and only its mute and block causes are read. Labels and muted
+ * words are not passed, so they play no part here (#7). */
+static gboolean
+author_hidden (GVariant *notification, const AmNotifyAccounts *accounts)
+{
+  GVariant *author = dget (notification, "author", G_VARIANT_TYPE_VARDICT);
+  GVariant *viewer = dget (author, "viewer", G_VARIANT_TYPE_VARDICT);
+  gchar *did = dstr (author, "did");
+  gchar *handle = dstr (author, "handle");
+  gboolean listed_mute = FALSE, listed_block = FALSE, hidden = FALSE;
+  wf_mod_subject_post subject;
+  wf_mod_opts opts;
+  wf_mod_decision decision;
+
+  if (did != NULL)
+    {
+      listed_mute = g_hash_table_contains (accounts->mutes, did);
+      listed_block = g_hash_table_contains (accounts->blocks, did);
+    }
+
+  memset (&subject, 0, sizeof subject);
+  memset (&opts, 0, sizeof opts);
+  memset (&decision, 0, sizeof decision);
+  subject.uri = "";
+  subject.author.did = did != NULL ? did : "";
+  subject.author.handle = handle;
+  /* decide_account reads only whether these are set. The block record URI is not
+   * in the lists, so a fixed non-empty value stands for "blocking". */
+  subject.author.viewer.muted = (listed_mute || viewer_flag (viewer, "muted")) ? "true" : NULL;
+  subject.author.viewer.blocking = (listed_block || viewer_flag (viewer, "blocking")) ? "block" : NULL;
+  subject.author.viewer.blocked_by = viewer_flag (viewer, "blockedBy") ? "true" : NULL;
+
+  if (wf_mod_decide_notification (&decision, &subject, &opts) == WF_OK)
+    hidden = wf_mod_decision_muted (&decision) || wf_mod_decision_blocked (&decision);
+  wf_mod_decision_free (&decision);
+
+  g_free (did);
+  g_free (handle);
+  if (viewer != NULL)
+    g_variant_unref (viewer);
+  if (author != NULL)
+    g_variant_unref (author);
+  return hidden;
+}
+
+/* Notifications newer than the cursor, oldest first (new_items). Those of muted or
+ * blocked accounts are left out here, before they can be shown or held. */
 static GPtrArray *
-new_items (GPtrArray *notes, const gchar *cursor, const gchar *web_client, const gchar * const *muted)
+new_items (GPtrArray *notes, const gchar *cursor, const gchar *web_client, const gchar * const *muted,
+           const AmNotifyAccounts *accounts)
 {
   GPtrArray *items = g_ptr_array_new_with_free_func (item_free);
   guint i;
@@ -1119,6 +1334,11 @@ new_items (GPtrArray *notes, const gchar *cursor, const gchar *web_client, const
     {
       AmNotifyItem *item = item_new ();
 
+      if (accounts != NULL && author_hidden (notes->pdata[i], accounts))
+        {
+          item_free (item);
+          continue;
+        }
       if (am_notify_describe (notes->pdata[i], web_client, item, NULL) &&
           (muted == NULL || !g_strv_contains (muted, item->reason)) &&
           (cursor == NULL || strcmp (item->indexed_at, cursor) > 0))
@@ -1205,7 +1425,7 @@ hold_merge (GPtrArray *waiting, GPtrArray *items)
 static gint
 poll_with_notes (GPtrArray *notes, AmNotifyCursor *cursor, const gchar *web_client,
                  AmNotifyShowFunc show, gpointer show_data, const gchar * const *muted,
-                 gboolean hold, gboolean drop, GError **error)
+                 const AmNotifyAccounts *accounts, gboolean hold, gboolean drop, GError **error)
 {
   gchar *last = am_notify_cursor_load (cursor, error);
   gchar *top = newest_of (notes);
@@ -1228,7 +1448,7 @@ poll_with_notes (GPtrArray *notes, AmNotifyCursor *cursor, const gchar *web_clie
       goto out;
     }
 
-  items = new_items (notes, last, web_client, muted);
+  items = new_items (notes, last, web_client, muted, accounts);
   newest_seen = (top != NULL && strcmp (top, last) > 0) ? g_strdup (top) : g_strdup (last);
   am_notify_cursor_load_held (cursor, &counts, &waiting, &since, NULL);
   /* A type may have been turned off since it was held. */
@@ -1359,7 +1579,7 @@ out:
 gint
 am_notify_poll (AmSession *session, AmNotifyCursor *cursor, const gchar *web_client,
                 AmNotifyShowFunc show, gpointer show_data, const gchar * const *muted,
-                gboolean hold, gboolean drop, const gchar *did, GError **error)
+                AmNotifyAccounts *accounts, gboolean hold, gboolean drop, const gchar *did, GError **error)
 {
   gint fd;
   GVariant *params, *res;
@@ -1368,11 +1588,26 @@ am_notify_poll (AmSession *session, AmNotifyCursor *cursor, const gchar *web_cli
   GPtrArray *notes;
   gchar *account;
   gint result;
+  GError *refresh_error = NULL;
 
   if (session == NULL || cursor == NULL || show == NULL)
     {
       set_invalid (error, "poll needs a session, a cursor and a show function");
       return -1;
+    }
+
+  /* The mute and block lists come first, off the lock. Stale lists are used when a
+   * refresh fails; lists that have never loaded fail the poll, so a blocked account's
+   * notification is never shown because its list could not be read. */
+  if (accounts != NULL &&
+      !am_notify_accounts_refresh_if_due (accounts, session, g_get_monotonic_time (), &refresh_error))
+    {
+      if (!accounts->loaded)
+        {
+          g_propagate_error (error, refresh_error);
+          return -1;
+        }
+      g_clear_error (&refresh_error);
     }
 
   /* Bind and, when holding, record the hold, under the lock. The lock is released
@@ -1430,7 +1665,7 @@ am_notify_poll (AmSession *session, AmNotifyCursor *cursor, const gchar *web_cli
       return 0;
     }
   g_free (account);
-  result = poll_with_notes (notes, cursor, web_client, show, show_data, muted, hold, drop, error);
+  result = poll_with_notes (notes, cursor, web_client, show, show_data, muted, accounts, hold, drop, error);
   lock_release (fd);
   g_ptr_array_unref (notes);
   return result;
