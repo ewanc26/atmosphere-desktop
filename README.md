@@ -72,8 +72,8 @@ Everything that only reads public data works without signing in.
     file-manager "Post to Bluesky" action crash before showing anything.
 - For WebP images, your distribution's `webp-pixbuf-loader`
 - [libwolfram](https://github.com/ewanc26/wolfram), the C SDK for the AT
-  Protocol that makes every network request. It needs Wolfram at commit
-  `18dfabe` or later; the 0.58.0 release is too old. See "Install".
+  Protocol that makes every network request. It needs Wolfram 0.59.0 or
+  later. See "Install".
 - systemd, for the timer and background service (optional)
 
 No pip packages, and no root access, except for one file if you want GNOME
@@ -88,7 +88,7 @@ libcurl4-openssl-dev libssl-dev`; Fedora: `sudo dnf install git cmake
 pkgconf-pkg-config gcc gcc-c++ libcurl-devel openssl-devel`).
 
 ```sh
-git clone https://github.com/ewanc26/wolfram
+git clone --branch v0.59.0 https://github.com/ewanc26/wolfram
 cd wolfram
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON \
   -DWOLFRAM_BUILD_TESTS=OFF -DWOLFRAM_BUILD_EXAMPLES=OFF \
