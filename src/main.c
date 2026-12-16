@@ -1,8 +1,9 @@
 #include "main.h"
 
+#include "cli.h"
+
 gint
 am_main (gint argc, gchar **argv)
 {
-  (void) argc; (void) argv;
-  return 1;
+  return am_cli_main (argc, argv);
 }

@@ -14,6 +14,19 @@ is in `atmosphere_desktop/__init__.py` and printed by
   Notification polls keep the Python retry delays (doubling to 30 minutes after
   a temporary error). The daemon reads and notifies only. The Python daemon
   still runs until the C CLI replaces it, so nothing a user runs has changed.
+- The `atmosphere-desktop` command is now the C program (`src/cli.c`, `src/main.c`,
+  `src/atmosphere-desktop.c`). `set`, `unlink`, `login`, `logout`, `open` and
+  `notifications` are in C, with their own config reader and writer, which keeps the
+  file's keys sorted. `sync`, `status`, `post`, `compose` and `daemon` still run
+  in Python: the program hands them to `lib/atmosphere-desktop/atmosphere-desktop-python`
+  with the original arguments, so the systemd units, the D-Bus service and the
+  file-manager actions keep working. `login` takes the app password from a prompt
+  with echo off, or from `--password-stdin`; no password is read from the command
+  line. Known differences: the config file uses GLib's JSON indentation (`"key" : value`)
+  and writes non-ASCII text unescaped; `open` uses the default record viewer, since
+  the C links module does not yet take the configured one; a missing libwolfram is
+  a link error at build time, not a runtime message. Tests are in `tests/c/test_cli.c`
+  and `tests/c/test_main.c`.
 
 - Notifications from muted and blocked accounts are dropped before they are
   shown or held, in the C `notify` module (`src/notify.c`, issue #51). Likes,

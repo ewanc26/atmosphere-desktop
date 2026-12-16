@@ -15,12 +15,13 @@ BUILDDIR ?= builddir
 # libwolfram, recorded in the launcher. Leave empty when ldconfig knows it.
 WOLFRAM_LIB ?= $(or $(ATMOSPHERE_WOLFRAM_LIB),$(firstword $(wildcard \
 	$(HOME)/.local/lib/libwolfram.so $(HOME)/.local/lib/*/libwolfram.so \
-	$(HOME)/.local/lib64/libwolfram.so /usr/local/lib/libwolfram.so /usr/local/lib64/libwolfram.so)))
+	$(HOME)/.local/lib64/libwolfram.so /usr/local/lib/libwolfram.so /usr/local/lib64/libwolfram.so \
+	$(shell pkg-config --variable=libdir wolfram 2>/dev/null)/libwolfram.so)))
 
 APP = uk.ewancroft.AtmosphereDesktop
 SUBST = sed -e 's|@BINDIR@|$(BINDIR)|g' -e 's|@LIBDIR@|$(LIBDIR)|g' -e 's|@WOLFRAM_LIB@|$(WOLFRAM_LIB)|g'
 
-.PHONY: all check check-python check-c install uninstall enable disable install-gnome-search uninstall-gnome-search
+.PHONY: all check check-python check-c build-c install uninstall enable disable install-gnome-search uninstall-gnome-search
 
 all: check
 
@@ -33,14 +34,21 @@ check-c:
 	@test -d $(BUILDDIR) || $(MESON) setup $(BUILDDIR)
 	$(MESON) test -C $(BUILDDIR) --print-errorlogs
 
-install:
+# The C program that install copies. Built first so a fresh clone can be installed.
+build-c:
+	@test -d $(BUILDDIR) || $(MESON) setup $(BUILDDIR)
+	$(MESON) compile -C $(BUILDDIR)
+
+install: build-c
 	install -d $(DESTDIR)$(BINDIR) $(DESTDIR)$(LIBDIR)/atmosphere_desktop $(DESTDIR)$(UNITDIR) \
 		$(DESTDIR)$(DATADIR)/applications $(DESTDIR)$(DATADIR)/dbus-1/services \
 		$(DESTDIR)$(DATADIR)/krunner/dbusplugins $(DESTDIR)$(DATADIR)/kio/servicemenus \
 		$(DESTDIR)$(DATADIR)/nautilus/scripts $(DESTDIR)$(DATADIR)/nemo/actions
 	install -m 644 atmosphere_desktop/*.py $(DESTDIR)$(LIBDIR)/atmosphere_desktop/
-	$(SUBST) scripts/atmosphere-desktop.in > $(DESTDIR)$(BINDIR)/atmosphere-desktop
-	chmod 755 $(DESTDIR)$(BINDIR)/atmosphere-desktop
+	install -m 755 $(BUILDDIR)/atmosphere-desktop $(DESTDIR)$(BINDIR)/atmosphere-desktop
+	@# The Python launcher, for the subcommands still in Python (sync, status, post, compose, daemon).
+	$(SUBST) scripts/atmosphere-desktop-python.in > $(DESTDIR)$(LIBDIR)/atmosphere-desktop-python
+	chmod 755 $(DESTDIR)$(LIBDIR)/atmosphere-desktop-python
 	$(SUBST) systemd/atmosphere-desktop.service.in > $(DESTDIR)$(UNITDIR)/atmosphere-desktop.service
 	$(SUBST) systemd/atmosphere-desktop-daemon.service.in > $(DESTDIR)$(UNITDIR)/atmosphere-desktop-daemon.service
 	install -m 644 systemd/atmosphere-desktop.timer $(DESTDIR)$(UNITDIR)/

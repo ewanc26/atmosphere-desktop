@@ -1,36 +1,1572 @@
 #include "cli.h"
 
-gint
-am_cli_exit_code (const GError *error)
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <termios.h>
+#include <unistd.h>
+#include <gio/gio.h>
+#include <glib/gstdio.h>
+#include <json-glib/json-glib.h>
+#include <json-glib/json-gvariant.h>
+
+#include <wolfram/syntax.h>
+
+#include "atproto.h"
+#include "daemon.h"
+#include "search.h"
+#include "keyring.h"
+#include "links.h"
+#include "notify.h"
+#include "oauth.h"
+#include "session.h"
+#include "version.h"
+
+/* sysexits.h codes, as cli.py's EX_* constants. */
+enum
 {
-  (void) error;
-  return 1;
+  EX_USAGE = 64,
+  EX_DATAERR = 65,
+  EX_UNAVAILABLE = 69,
+  EX_CANTCREAT = 73,
+  EX_TEMPFAIL = 75,
+  EX_NOPERM = 77,
+  EX_CONFIG = 78
+};
+
+/* Subcommands that are still Python: the launcher runs them with the original
+ * arguments (see python_launcher). */
+#define AM_CLI_PYTHON_ENV "ATMOSPHERE_DESKTOP_PYTHON"
+#define AM_CLI_PYTHON_LAUNCHER "../lib/atmosphere-desktop/atmosphere-desktop-python"
+
+static const gchar *const NOTIFICATION_TYPES[] = {
+  "replies", "mentions", "quotes", "likes", "reposts", "follows", "posts", "verification", NULL
+};
+
+/* Global options, NULL when not given on the command line. */
+typedef struct
+{
+  gchar *plc_url;
+  gchar *resolver_url;
+  gchar *ca_file;
+} CliGlobal;
+
+/* The three URLs and the CA bundle a client is built from. */
+typedef struct
+{
+  gchar *plc_url;
+  gchar *resolver_url;   /* NULL: the handle fallback is off */
+  gchar *ca_file;        /* NULL: the system trust store */
+} Endpoints;
+
+static void
+endpoints_clear (Endpoints *e)
+{
+  g_clear_pointer (&e->plc_url, g_free);
+  g_clear_pointer (&e->resolver_url, g_free);
+  g_clear_pointer (&e->ca_file, g_free);
+}
+
+/* ---- paths and config ------------------------------------------------- */
+
+static gchar *
+home_dir (void)
+{
+  const gchar *home = g_getenv ("HOME");
+
+  return home != NULL && *home != '\0' ? g_strdup (home) : g_strdup (g_get_home_dir ());
+}
+
+/* XDG_CONFIG_HOME, read on every call so tests can point it at a scratch directory. */
+static gchar *
+config_base (void)
+{
+  const gchar *xdg = g_getenv ("XDG_CONFIG_HOME");
+
+  if (xdg != NULL && *xdg != '\0')
+    return g_strdup (xdg);
+  {
+    gchar *home = home_dir ();
+    gchar *base = g_build_filename (home, ".config", NULL);
+
+    g_free (home);
+    return base;
+  }
 }
 
 gchar *
 am_cli_config_path (void)
 {
-  return NULL;
+  gchar *base = config_base ();
+  gchar *path = g_build_filename (base, "atmosphere-desktop", "config.json", NULL);
+  gchar *legacy = g_build_filename (base, "atproto-user-sync", "config.json", NULL);
+  gchar *chosen;
+
+  /* Renamed from atproto-user-sync: keep using an existing config in place. */
+  chosen = (!g_file_test (path, G_FILE_TEST_EXISTS) && g_file_test (legacy, G_FILE_TEST_EXISTS))
+    ? g_strdup (legacy) : g_strdup (path);
+  g_free (base);
+  g_free (path);
+  g_free (legacy);
+  return chosen;
 }
 
+/* Paths.default().state_dir, with the same legacy fallback. */
+static gchar *
+state_dir_default (void)
+{
+  const gchar *xdg = g_getenv ("XDG_STATE_HOME");
+  gchar *base;
+  gchar *state;
+  gchar *legacy;
+  gchar *chosen;
+
+  if (xdg != NULL && *xdg != '\0')
+    base = g_strdup (xdg);
+  else
+    {
+      gchar *home = home_dir ();
+
+      base = g_build_filename (home, ".local", "state", NULL);
+      g_free (home);
+    }
+  state = g_build_filename (base, "atmosphere-desktop", NULL);
+  legacy = g_build_filename (base, "atproto-user-sync", NULL);
+  chosen = (!g_file_test (state, G_FILE_TEST_EXISTS) && g_file_test (legacy, G_FILE_TEST_EXISTS))
+    ? g_strdup (legacy) : g_strdup (state);
+  g_free (base);
+  g_free (state);
+  g_free (legacy);
+  return chosen;
+}
+
+/* JSON to a{sv}: objects become dictionaries, every value a variant. */
+static GVariant *
+json_to_dict (JsonNode *node, GError **error)
+{
+  GVariant *dict;
+
+  if (node == NULL || !JSON_NODE_HOLDS_OBJECT (node))
+    return g_variant_new_array (G_VARIANT_TYPE ("{sv}"), NULL, 0);
+  dict = json_gvariant_deserialize (node, "a{sv}", error);
+  return dict;
+}
+
+static gint
+compare_names (gconstpointer a, gconstpointer b)
+{
+  return strcmp (a, b);
+}
+
+/* A JSON node with its object keys sorted, as Python's sort_keys=True. */
+static JsonNode *
+sorted_node (JsonNode *node)
+{
+  if (JSON_NODE_HOLDS_OBJECT (node))
+    {
+      JsonObject *src = json_node_get_object (node);
+      JsonObject *dst = json_object_new ();
+      GList *names = json_object_get_members (src);
+      GList *l;
+      JsonNode *out = json_node_new (JSON_NODE_OBJECT);
+
+      names = g_list_sort (names, compare_names);
+      for (l = names; l != NULL; l = l->next)
+        json_object_set_member (dst, l->data, sorted_node (json_object_get_member (src, l->data)));
+      g_list_free (names);
+      json_node_take_object (out, dst);
+      return out;
+    }
+  if (JSON_NODE_HOLDS_ARRAY (node))
+    {
+      JsonArray *src = json_node_get_array (node);
+      JsonArray *dst = json_array_new ();
+      guint i;
+      JsonNode *out = json_node_new (JSON_NODE_ARRAY);
+
+      for (i = 0; i < json_array_get_length (src); i++)
+        json_array_add_element (dst, sorted_node (json_array_get_element (src, i)));
+      json_node_take_array (out, dst);
+      return out;
+    }
+  return json_node_copy (node);
+}
+
+/* The config as a{sv}, or an empty dict if there is none (load_config). A file that
+ * is not JSON is an error; the caller prints it and exits 1, as Python's SystemExit. */
 GVariant *
 am_cli_load_config (GError **error)
 {
-  am_error_not_implemented (error, G_STRFUNC);
-  return NULL;
+  gchar *path = am_cli_config_path ();
+  gchar *text = NULL;
+  gsize len = 0;
+  GVariant *dict = NULL;
+
+  if (!g_file_test (path, G_FILE_TEST_EXISTS))
+    {
+      g_free (path);
+      return g_variant_new_array (G_VARIANT_TYPE ("{sv}"), NULL, 0);
+    }
+  if (!g_file_get_contents (path, &text, &len, error))
+    {
+      g_free (path);
+      return NULL;
+    }
+  {
+    JsonParser *parser = json_parser_new ();
+
+    if (!json_parser_load_from_data (parser, text, (gssize) len, error))
+      {
+        GError *parse = *error;
+
+        *error = g_error_new (AM_ERROR, AM_ERROR_INVALID_INPUT, "%s is not valid JSON: %s", path, parse->message);
+        g_error_free (parse);
+      }
+    else
+      dict = json_to_dict (json_parser_get_root (parser), error);
+    g_object_unref (parser);
+  }
+  g_free (text);
+  g_free (path);
+  return dict;
 }
 
+/* Writes the config as indented JSON with sorted keys and a final newline (save_config).
+ * The file is replaced atomically with mode 0644. */
 gboolean
 am_cli_save_config (GVariant *config, GError **error)
 {
-  (void) config;
-  am_error_not_implemented (error, G_STRFUNC);
+  gchar *path = am_cli_config_path ();
+  gchar *dir = g_path_get_dirname (path);
+  JsonNode *node = json_gvariant_serialize (config);
+  JsonNode *sorted;
+  JsonGenerator *gen;
+  gchar *data;
+  gsize len;
+  gboolean ok;
+
+  if (node == NULL)
+    {
+      node = json_node_new (JSON_NODE_OBJECT);
+      json_node_take_object (node, json_object_new ());
+    }
+  sorted = sorted_node (node);
+  gen = json_generator_new ();
+  json_generator_set_pretty (gen, TRUE);
+  json_generator_set_indent (gen, 2);
+  json_generator_set_root (gen, sorted);
+  data = json_generator_to_data (gen, &len);
+  data = g_realloc (data, len + 2);
+  data[len++] = '\n';
+  data[len] = '\0';
+
+  ok = g_mkdir_with_parents (dir, 0755) == 0
+    && g_file_set_contents_full (path, data, len, G_FILE_SET_CONTENTS_CONSISTENT, 0644, error);
+  if (!ok && error != NULL && *error == NULL)
+    g_set_error (error, G_FILE_ERROR, G_FILE_ERROR_FAILED, "cannot create %s", dir);
+
+  g_free (data);
+  g_object_unref (gen);
+  json_node_free (sorted);
+  json_node_free (node);
+  g_free (dir);
+  g_free (path);
+  return ok;
+}
+
+/* A string setting from the config, or NULL when absent or not a string. New string. */
+static gchar *
+cfg_string (GVariant *cfg, const gchar *key)
+{
+  gchar *value = NULL;
+  GVariant *v = g_variant_lookup_value (cfg, key, G_VARIANT_TYPE_STRING);
+
+  if (v != NULL)
+    {
+      value = g_strdup (g_variant_get_string (v, NULL));
+      g_variant_unref (v);
+    }
+  return value;
+}
+
+/* cli.py's pick(): the command line beats the config beats the default. An explicit
+ * "" counts as set. New string. */
+static gchar *
+pick (const gchar *arg, GVariant *cfg, const gchar *key, const gchar *fallback)
+{
+  if (arg != NULL)
+    return g_strdup (arg);
+  {
+    gchar *value = cfg_string (cfg, key);
+
+    return value != NULL ? value : g_strdup (fallback);
+  }
+}
+
+static void
+make_endpoints (const CliGlobal *g, GVariant *cfg, Endpoints *e)
+{
+  gchar *plc = pick (g->plc_url, cfg, "plc_url", AM_ATPROTO_DEFAULT_PLC_URL);
+  gchar *resolver = pick (g->resolver_url, cfg, "resolver_url", AM_ATPROTO_DEFAULT_RESOLVER_URL);
+
+  e->plc_url = *plc != '\0' ? plc : (g_free (plc), g_strdup (AM_ATPROTO_DEFAULT_PLC_URL));
+  /* "" disables the fallback resolver: only HTTPS well-known is used. */
+  e->resolver_url = *resolver != '\0' ? resolver : (g_free (resolver), NULL);
+  e->ca_file = g_strdup (g->ca_file != NULL && *g->ca_file != '\0' ? g->ca_file : NULL);
+  if (e->ca_file == NULL)
+    e->ca_file = cfg_string (cfg, "ca_file");
+  if (e->ca_file != NULL && *e->ca_file == '\0')
+    g_clear_pointer (&e->ca_file, g_free);
+}
+
+static AmAtprotoClient *
+make_client (const Endpoints *e)
+{
+  return am_atproto_client_new (e->plc_url, e->resolver_url, e->ca_file);
+}
+
+/* The notification cursor and held state belong to one account: forget them. */
+static void
+forget_notification_state (void)
+{
+  gchar *dir = state_dir_default ();
+  gchar *path = g_build_filename (dir, AM_NOTIFY_STATE_FILE, NULL);
+
+  if (g_file_test (path, G_FILE_TEST_EXISTS))
+    {
+      AmNotifyCursor *cursor = am_notify_cursor_new (dir, NULL);
+
+      if (cursor != NULL)
+        {
+          am_notify_cursor_reset (cursor, NULL);
+          am_notify_cursor_free (cursor);
+        }
+    }
+  g_free (path);
+  g_free (dir);
+}
+
+/* A new dictionary with key set to value (which is consumed). */
+static GVariant *
+cfg_with (GVariant *cfg, const gchar *key, GVariant *value)
+{
+  GVariantDict dict;
+  GVariant *out;
+
+  g_variant_dict_init (&dict, cfg);
+  g_variant_dict_insert_value (&dict, key, value);
+  out = g_variant_dict_end (&dict);
+  return out;
+}
+
+static gboolean
+linked_did (GVariant *cfg, gchar **did)
+{
+  *did = cfg_string (cfg, "did");
+  if (*did == NULL)
+    g_printerr ("atmosphere-desktop: no account linked; run 'atmosphere-desktop set <did>' first\n");
+  return *did != NULL;
+}
+
+static void
+links_urls (GVariant *cfg, gchar **web_client)
+{
+  *web_client = cfg_string (cfg, "web_client");
+  if (*web_client == NULL)
+    *web_client = g_strdup (AM_LINKS_DEFAULT_WEB_CLIENT);
+}
+
+/* ---- errors ------------------------------------------------------------ */
+
+gint
+am_cli_exit_code (const GError *error)
+{
+  if (error == NULL)
+    return 0;
+  if (g_error_matches (error, AM_ERROR, AM_ERROR_POST))
+    return EX_DATAERR;
+  if (am_atproto_error_is_temporary (error))
+    return EX_TEMPFAIL;
+  if (g_error_matches (error, AM_ERROR, AM_ERROR_LOCAL_WRITE)
+      || g_error_matches (error, G_FILE_ERROR, G_FILE_ERROR_FAILED)
+      || error->domain == G_FILE_ERROR || error->domain == G_IO_ERROR)
+    return EX_CANTCREAT;
+  return EX_UNAVAILABLE;
+}
+
+/* Keyring problems: the keyring is locked or missing. Python exits 77 for these. */
+static gboolean
+is_keyring_error (const GError *error)
+{
+  return g_error_matches (error, AM_ERROR, AM_ERROR_KEYRING)
+    || g_error_matches (error, AM_ERROR, AM_ERROR_UNAVAILABLE);
+}
+
+/* Print a command's error and return its exit code, as cli.main's handlers do. */
+static gint
+report (GError *error)
+{
+  gint code;
+
+  if (am_atproto_error_is_temporary (error))
+    {
+      g_printerr ("atmosphere-desktop: nothing changed, will retry later: %s\n", error->message);
+      code = EX_TEMPFAIL;
+    }
+  else if (g_error_matches (error, AM_ERROR, AM_ERROR_AUTH) || is_keyring_error (error))
+    {
+      g_printerr ("atmosphere-desktop: %s\n", error->message);
+      code = EX_NOPERM;
+    }
+  else
+    {
+      g_printerr ("atmosphere-desktop: %s\n", error->message);
+      code = am_cli_exit_code (error);
+    }
+  g_error_free (error);
+  return code;
+}
+
+/* ---- Python fallback ---------------------------------------------------- */
+
+/* The Python launcher, next to the installed package: ../lib/atmosphere-desktop relative
+ * to this binary's directory, unless ATMOSPHERE_DESKTOP_PYTHON says otherwise. */
+static gchar *
+python_launcher (void)
+{
+  const gchar *env = g_getenv (AM_CLI_PYTHON_ENV);
+  gchar *exe;
+  gchar *dir;
+  gchar *path;
+
+  if (env != NULL && *env != '\0')
+    return g_strdup (env);
+  exe = g_file_read_link ("/proc/self/exe", NULL);
+  if (exe == NULL)
+    exe = g_strdup ("/proc/self/exe");
+  dir = g_path_get_dirname (exe);
+  path = g_build_filename (dir, AM_CLI_PYTHON_LAUNCHER, NULL);
+  g_free (dir);
+  g_free (exe);
+  return path;
+}
+
+/* Replace this process with the Python launcher, given the original arguments. Returns
+ * only if it cannot be run. */
+static gint
+run_python (gint argc, gchar **argv)
+{
+  gchar *launcher = python_launcher ();
+  gchar **av = g_new0 (gchar *, (gsize) argc + 1);
+  gint i;
+
+  av[0] = launcher;
+  for (i = 1; i < argc; i++)
+    av[i] = argv[i];
+  execv (launcher, av);
+  g_printerr ("atmosphere-desktop: cannot run %s: %s\n", launcher, g_strerror (errno));
+  g_free (av);
+  g_free (launcher);
+  return EX_UNAVAILABLE;
+}
+
+static gboolean
+is_python_command (const gchar *cmd)
+{
+  static const gchar *const names[] = { "sync", "status", "post", "compose", NULL };
+  gint i;
+
+  for (i = 0; names[i] != NULL; i++)
+    if (g_strcmp0 (cmd, names[i]) == 0)
+      return TRUE;
   return FALSE;
+}
+
+/* ---- commands ----------------------------------------------------------- */
+
+/* Python's actor.strip().lstrip("@"). New string. */
+static gchar *
+strip_actor (const gchar *text)
+{
+  gchar *s = g_strstrip (g_strdup (text));
+  gchar *p = s;
+  gchar *out;
+
+  while (*p == '@')
+    p++;
+  out = g_strdup (p);
+  g_free (s);
+  return out;
+}
+
+/* The DIDs the app accepts: strict did:plc, or did:web. Other methods are refused even
+ * though the generic DID grammar allows them (wolfram.did_is_supported). */
+static gboolean
+did_supported (const gchar *did)
+{
+  if (g_str_has_prefix (did, "did:plc:"))
+    return wf_syntax_did_plc_is_valid (did);
+  if (g_str_has_prefix (did, "did:web:"))
+    return wf_syntax_did_is_valid (did);
+  return FALSE;
+}
+
+static gint
+cmd_set (const CliGlobal *g, GVariant **cfg, const gchar *arg)
+{
+  Endpoints e = { 0 };
+  AmAtprotoClient *client;
+  AmAtprotoIdentity ident = { 0 };
+  GError *error = NULL;
+  gchar *actor = strip_actor (arg);
+  gchar *old = cfg_string (*cfg, "did");
+  gint code = 0;
+
+  make_endpoints (g, *cfg, &e);
+  client = make_client (&e);
+  if (!g_str_has_prefix (actor, "did:"))
+    {
+      if (!am_atproto_resolve (client, actor, &ident, &error))
+        {
+          if (g_error_matches (error, AM_ERROR, AM_ERROR_PROFILE) || g_error_matches (error, AM_ERROR, AM_ERROR_XRPC)
+              || g_error_matches (error, AM_ERROR, AM_ERROR_AUTH) || am_atproto_error_is_temporary (error))
+            {
+              g_printerr ("atmosphere-desktop: could not resolve the handle '%s' (%s).\n"
+                          "Give your account's DID instead (did:plc:... or did:web:...): it needs no "
+                          "handle lookup. It is the part after at:// in a link to any of your posts or "
+                          "your profile record.\n", actor, error->message);
+              code = am_atproto_error_is_temporary (error) ? EX_TEMPFAIL : EX_USAGE;
+              g_error_free (error);
+              goto out;
+            }
+          code = report (error);
+          goto out;
+        }
+    }
+  else if (!did_supported (actor))
+    {
+      g_printerr ("atmosphere-desktop: '%s' is not a supported DID (did:plc:... or did:web:...)\n", actor);
+      code = EX_USAGE;
+      goto out;
+    }
+  else if (!am_atproto_resolve_did (client, actor, &ident, &error))
+    {
+      code = report (error);
+      goto out;
+    }
+
+  if (g_strcmp0 (old, ident.did) != 0)
+    forget_notification_state ();
+  {
+    GVariant *next = cfg_with (*cfg, "did", g_variant_new_string (ident.did));
+
+    if (g->plc_url != NULL)
+      next = cfg_with (next, "plc_url", g_variant_new_string (g->plc_url));
+    if (g->resolver_url != NULL)
+      next = cfg_with (next, "resolver_url", g_variant_new_string (g->resolver_url));
+    if (g->ca_file != NULL)
+      next = cfg_with (next, "ca_file", g_variant_new_string (g->ca_file));
+    g_variant_unref (*cfg);
+    *cfg = next;
+  }
+  if (!am_cli_save_config (*cfg, &error))
+    {
+      code = report (error);
+      goto out;
+    }
+  if (ident.handle != NULL)
+    g_print ("Linked to %s (@%s). Run 'atmosphere-desktop sync' to apply.\n", ident.did, ident.handle);
+  else
+    g_print ("Linked to %s. Run 'atmosphere-desktop sync' to apply.\n", ident.did);
+
+out:
+  am_atproto_identity_clear (&ident);
+  am_atproto_client_free (client);
+  endpoints_clear (&e);
+  g_free (old);
+  g_free (actor);
+  return code;
+}
+
+static gint
+cmd_unlink (GVariant **cfg)
+{
+  gchar *path = am_cli_config_path ();
+  gint code = 0;
+
+  (void) cfg;
+  forget_notification_state ();
+  /* unlink(missing_ok=True): only a failure to remove is an error. */
+  if (g_unlink (path) != 0 && errno != ENOENT)
+    {
+      g_printerr ("atmosphere-desktop: %s: %s\n", path, g_strerror (errno));
+      code = EX_CANTCREAT;
+    }
+  g_free (path);
+  if (code == 0)
+    g_print ("Unlinked. The current name and picture are left as they are.\n");
+  return code;
+}
+
+/* Read one line from standard input without its newline, as --password-stdin. */
+static gchar *
+read_password_line (void)
+{
+  GString *line = g_string_new (NULL);
+  gint c;
+
+  while ((c = getchar ()) != EOF && c != '\n')
+    g_string_append_c (line, (gchar) c);
+  return g_string_free (line, FALSE);
+}
+
+/* An app password typed at a prompt, with echo off when stdin is a terminal. */
+static gchar *
+prompt_password (const gchar *prompt)
+{
+  struct termios saved;
+  gboolean tty = isatty (STDIN_FILENO);
+  gchar *password;
+
+  g_printerr ("%s", prompt);
+  if (tty && tcgetattr (STDIN_FILENO, &saved) == 0)
+    {
+      struct termios quiet = saved;
+
+      quiet.c_lflag &= ~(tcflag_t) ECHO;
+      tcsetattr (STDIN_FILENO, TCSANOW, &quiet);
+      password = read_password_line ();
+      tcsetattr (STDIN_FILENO, TCSANOW, &saved);
+      g_printerr ("\n");
+    }
+  else
+    password = read_password_line ();
+  return password;
+}
+
+static gboolean
+open_url_cb (const gchar *url, gpointer user_data, GError **error)
+{
+  (void) user_data;
+  return am_links_open_url (url, error);
+}
+
+/* The keyring and the session for the linked account (open_session). */
+static AmSession *
+open_session (const CliGlobal *g, GVariant *cfg, AmKeyring *store, GError **error)
+{
+  gchar *did = NULL;
+  Endpoints e = { 0 };
+  AmAtprotoClient *client;
+  AmAtprotoIdentity ident = { 0 };
+  gchar *appview;
+  AmSession *session = NULL;
+
+  if ((did = cfg_string (cfg, "did")) == NULL)
+    {
+      g_set_error (error, AM_ERROR, AM_ERROR_AUTH, "no account linked; run 'atmosphere-desktop set <did>' first");
+      return NULL;
+    }
+  make_endpoints (g, cfg, &e);
+  client = make_client (&e);
+  appview = cfg_string (cfg, "appview");
+  if (appview == NULL)
+    appview = g_strdup (AM_SESSION_DEFAULT_APPVIEW);
+  if (am_atproto_resolve_did (client, did, &ident, error))
+    session = am_session_open (&ident, store, e.plc_url, e.ca_file, appview, error);
+  am_atproto_identity_clear (&ident);
+  am_atproto_client_free (client);
+  endpoints_clear (&e);
+  g_free (appview);
+  g_free (did);
+  return session;
+}
+
+static gint
+cmd_login (const CliGlobal *g, GVariant *cfg, gboolean app_password, gboolean password_stdin)
+{
+  gchar *did = NULL;
+  Endpoints e = { 0 };
+  AmAtprotoClient *client;
+  AmAtprotoIdentity ident = { 0 };
+  AmKeyring *store;
+  GError *error = NULL;
+  gchar *appview;
+  gint code = 0;
+
+  if (!linked_did (cfg, &did))
+    return EX_CONFIG;
+  make_endpoints (g, cfg, &e);
+  client = make_client (&e);
+  appview = cfg_string (cfg, "appview");
+  if (appview == NULL)
+    appview = g_strdup (AM_SESSION_DEFAULT_APPVIEW);
+  if (!am_atproto_resolve_did (client, did, &ident, &error))
+    {
+      code = report (error);
+      goto out;
+    }
+  store = am_keyring_new (&error);
+  if (store == NULL)
+    {
+      code = report (error);
+      goto out;
+    }
+
+  if (app_password || password_stdin)
+    {
+      gchar *password;
+      AmSession *session;
+
+      if (password_stdin)
+        password = read_password_line ();
+      else
+        {
+          g_printerr ("Use an app password (Settings > Privacy and security > App passwords), "
+                      "not your main password.\n");
+          password = prompt_password ("App password: ");
+        }
+      if (password == NULL || *password == '\0')
+        {
+          g_printerr ("atmosphere-desktop: no password given\n");
+          code = EX_USAGE;
+          g_free (password);
+          am_keyring_free (store);
+          goto out;
+        }
+      session = am_session_login (&ident, store, password, e.ca_file, appview, &error);
+      g_free (password);
+      if (session == NULL)
+        {
+          code = report (error);
+          am_keyring_free (store);
+          goto out;
+        }
+      am_session_free (session);
+      g_print ("Signed in as %s with an app password. It is kept in your desktop keyring.\n", did);
+    }
+  else
+    {
+      AmOAuthSession *session;
+
+      g_printerr ("Opening your browser to sign in. Approve the request there.\n");
+      session = am_oauth_sign_in (&ident, store, e.plc_url, e.ca_file, appview, open_url_cb, NULL, &error);
+      if (session == NULL)
+        {
+          code = report (error);
+          am_keyring_free (store);
+          goto out;
+        }
+      am_oauth_session_free (session);
+      g_print ("Signed in as %s with OAuth. The session is kept in your desktop keyring.\n", did);
+    }
+  am_keyring_free (store);
+
+out:
+  am_atproto_identity_clear (&ident);
+  am_atproto_client_free (client);
+  endpoints_clear (&e);
+  g_free (appview);
+  g_free (did);
+  return code;
+}
+
+static gint
+cmd_logout (const CliGlobal *g, GVariant *cfg)
+{
+  gchar *did = NULL;
+  AmKeyring *store;
+  AmSession *session;
+  GError *error = NULL;
+  gint code = 0;
+
+  if (!linked_did (cfg, &did))
+    return EX_CONFIG;
+  store = am_keyring_new (&error);
+  if (store == NULL)
+    {
+      code = report (error);
+      g_free (did);
+      return code;
+    }
+  session = open_session (g, cfg, store, &error);
+  if (session != NULL)
+    {
+      if (!am_session_logout (session, &error))
+        {
+          if (!g_error_matches (error, AM_ERROR, AM_ERROR_AUTH))
+            {
+              code = report (error);
+              am_session_free (session);
+              am_keyring_free (store);
+              g_free (did);
+              return code;
+            }
+          g_clear_error (&error);
+          am_keyring_clear (store, did, NULL);
+        }
+      am_session_free (session);
+    }
+  else if (g_error_matches (error, AM_ERROR, AM_ERROR_AUTH))
+    {
+      g_clear_error (&error);
+      am_keyring_clear (store, did, NULL);
+    }
+  else
+    {
+      code = report (error);
+      am_keyring_free (store);
+      g_free (did);
+      return code;
+    }
+  am_keyring_free (store);
+  forget_notification_state ();
+  g_print ("Signed out; the keyring entry is removed.\n");
+  g_free (did);
+  return code;
+}
+
+static gint
+cmd_open (GVariant *cfg, const gchar *uri, gboolean print_only)
+{
+  gchar *web_client;
+  gchar *url;
+  GError *error = NULL;
+
+  links_urls (cfg, &web_client);
+  url = am_links_web_url (uri, web_client, &error);
+  g_free (web_client);
+  if (url == NULL)
+    {
+      g_printerr ("atmosphere-desktop: %s\n", error->message);
+      g_error_free (error);
+      return EX_USAGE;
+    }
+  if (print_only)
+    g_print ("%s\n", url);
+  else if (!am_links_open_url (url, &error))
+    {
+      g_printerr ("atmosphere-desktop: %s\n", error->message);
+      g_error_free (error);
+      g_free (url);
+      return EX_UNAVAILABLE;
+    }
+  g_free (url);
+  return 0;
+}
+
+static gboolean
+notification_type_ok (const gchar *kind)
+{
+  gint i;
+
+  for (i = 0; NOTIFICATION_TYPES[i] != NULL; i++)
+    if (g_strcmp0 (kind, NOTIFICATION_TYPES[i]) == 0)
+      return TRUE;
+  return FALSE;
+}
+
+static gchar *
+types_list (void)
+{
+  GString *s = g_string_new (NULL);
+  gint i;
+
+  for (i = 0; NOTIFICATION_TYPES[i] != NULL; i++)
+    g_string_append_printf (s, "%s%s", i ? ", " : "", NOTIFICATION_TYPES[i]);
+  return g_string_free (s, FALSE);
+}
+
+/* The items a poll shows, copied so they can be printed after it (as Python's shown list). */
+typedef struct
+{
+  GPtrArray *items;
+} Collect;
+
+static void
+item_free (gpointer p)
+{
+  AmNotifyItem *item = p;
+
+  am_notify_item_clear (item);
+  g_free (item);
+}
+
+static gboolean
+collect_item (const AmNotifyItem *item, gpointer user_data, GError **error)
+{
+  Collect *c = user_data;
+  AmNotifyItem *copy = g_new0 (AmNotifyItem, 1);
+
+  (void) error;
+  copy->summary = g_strdup (item->summary);
+  copy->body = g_strdup (item->body);
+  copy->url = g_strdup (item->url);
+  copy->indexed_at = g_strdup (item->indexed_at);
+  copy->reason = g_strdup (item->reason);
+  copy->icon_url = g_strdup (item->icon_url);
+  g_ptr_array_add (c->items, copy);
+  return TRUE;
+}
+
+/* A keyring problem during the check means "try again later" (AuthPending). */
+static void
+as_temporary (GError **error)
+{
+  GError *e = g_error_new (AM_ERROR, AM_ERROR_TEMPORARY, "%s", (*error)->message);
+
+  g_error_free (*error);
+  *error = e;
+}
+
+/* One check: poll now, showing what is new, without holding anything back (cli.py's
+ * notification_poller with no Do Not Disturb). */
+static gint
+cmd_notifications_check (const CliGlobal *g, GVariant *cfg)
+{
+  AmKeyring *store;
+  AmSession *session;
+  AmNotifyCursor *cursor;
+  GError *error = NULL;
+  gchar *dir = state_dir_default ();
+  gchar *did = cfg_string (cfg, "did");
+  gchar *web_client;
+  GStrv muted;
+  Collect shown = { g_ptr_array_new_with_free_func (item_free) };
+  gint n = -1;
+  gint code = 0;
+  guint i;
+
+  if (did == NULL)
+    {
+      g_set_error (&error, AM_ERROR, AM_ERROR_AUTH, "no account linked; run 'atmosphere-desktop set <did>' first");
+      code = report (error);
+      goto done;
+    }
+  store = am_keyring_new (&error);
+  if (store == NULL)
+    {
+      as_temporary (&error);
+      code = report (error);
+      goto done;
+    }
+  session = open_session (g, cfg, store, &error);
+  if (session == NULL)
+    {
+      if (is_keyring_error (error))
+        as_temporary (&error);
+      am_keyring_free (store);
+      code = report (error);
+      goto done;
+    }
+  cursor = am_notify_cursor_new (dir, &error);
+  if (cursor == NULL)
+    {
+      am_session_free (session);
+      am_keyring_free (store);
+      code = report (error);
+      goto done;
+    }
+  links_urls (cfg, &web_client);
+  muted = am_notify_muted_reasons (cfg);
+  n = am_notify_poll (session, cursor, web_client, collect_item, &shown, (const gchar *const *) muted,
+                      NULL, FALSE, FALSE, did, &error);
+  g_strfreev (muted);
+  g_free (web_client);
+  am_notify_cursor_free (cursor);
+  am_session_free (session);
+  am_keyring_free (store);
+  if (n < 0)
+    {
+      code = report (error);
+      goto done;
+    }
+
+  for (i = 0; i < shown.items->len; i++)
+    {
+      AmNotifyItem *item = g_ptr_array_index (shown.items, i);
+      gboolean has_body = item->body != NULL && *item->body != '\0';
+
+      g_print ("%s%s%s", item->summary, has_body ? ": " : "", has_body ? item->body : "");
+      if (item->url != NULL)
+        g_print ("\n  %s", item->url);
+      g_print ("\n");
+    }
+  if (n == 0)
+    g_print ("No new notifications.\n");
+
+done:
+  g_ptr_array_unref (shown.items);
+  g_free (did);
+  g_free (dir);
+  return code;
+}
+
+/* Quiet hours as HH:MM, for the status report. */
+static gchar *
+format_clock (gint seconds)
+{
+  return g_strdup_printf ("%02d:%02d", seconds / 3600, (seconds / 60) % 60);
+}
+
+static gint
+cmd_notifications_status (GVariant *cfg)
+{
+  GVariant *types = g_variant_lookup_value (cfg, "notification_types", G_VARIANT_TYPE_VARDICT);
+  gboolean on = FALSE;
+  gint start = 0;
+  gint end = 0;
+  gboolean quiet;
+  gchar *drop;
+  guint i;
+  GVariant *on_v = g_variant_lookup_value (cfg, "notifications", G_VARIANT_TYPE_BOOLEAN);
+  GVariant *held = g_variant_lookup_value (cfg, "held_notifications", G_VARIANT_TYPE_STRING);
+
+  if (on_v != NULL)
+    {
+      on = g_variant_get_boolean (on_v);
+      g_variant_unref (on_v);
+    }
+  g_print ("notifications: %s\n", on ? "on" : "off");
+  for (i = 0; NOTIFICATION_TYPES[i] != NULL; i++)
+    {
+      gboolean enabled = TRUE;
+      GVariant *value = types != NULL ? g_variant_lookup_value (types, NOTIFICATION_TYPES[i], G_VARIANT_TYPE_BOOLEAN) : NULL;
+
+      if (value != NULL)
+        {
+          enabled = g_variant_get_boolean (value);
+          g_variant_unref (value);
+        }
+      g_print ("  %s: %s\n", NOTIFICATION_TYPES[i], enabled ? "on" : "off");
+    }
+  quiet = am_notify_quiet_hours (cfg, &start, &end);
+  if (quiet)
+    {
+      gchar *a = format_clock (start);
+      gchar *b = format_clock (end);
+
+      g_print ("quiet hours: %s\xe2\x80\x93%s (local time)\n", a, b);
+      g_free (a);
+      g_free (b);
+    }
+  else
+    g_print ("quiet hours: off\n");
+  drop = held != NULL ? g_strdup (g_variant_get_string (held, NULL)) : NULL;
+  g_print ("held during quiet hours and Do Not Disturb: %s\n",
+           drop != NULL && g_strcmp0 (drop, "drop") == 0 ? "dropped" : "summarised afterwards");
+  g_free (drop);
+  if (held != NULL)
+    g_variant_unref (held);
+  if (types != NULL)
+    g_variant_unref (types);
+  return 0;
+}
+
+/* enable or disable one notification type, saved in the config. */
+static gint
+cmd_notifications_type (GVariant **cfg, const gchar *action, const gchar *kind)
+{
+  GVariant *old = g_variant_lookup_value (*cfg, "notification_types", G_VARIANT_TYPE_VARDICT);
+  GVariantDict dict;
+  GVariant *types;
+  GVariant *next;
+  GError *error = NULL;
+
+  g_variant_dict_init (&dict, old);
+  g_variant_dict_insert_value (&dict, kind, g_variant_new_boolean (g_strcmp0 (action, "enable") == 0));
+  types = g_variant_dict_end (&dict);
+  next = cfg_with (*cfg, "notification_types", types);
+  g_variant_unref (*cfg);
+  *cfg = next;
+  if (old != NULL)
+    g_variant_unref (old);
+  if (!am_cli_save_config (*cfg, &error))
+    return report (error);
+  g_print ("Notifications for %s %sd.\n", kind, action);
+  return 0;
+}
+
+static gint
+cmd_notifications (const CliGlobal *g, GVariant **cfg, const gchar *action, const gchar *kind)
+{
+  if (g_strcmp0 (action, "enable") == 0 || g_strcmp0 (action, "disable") == 0)
+    {
+      if (kind == NULL || !notification_type_ok (kind))
+        {
+          gchar *choices = types_list ();
+
+          g_printerr ("atmosphere-desktop: %s needs a notification type: %s\n", action, choices);
+          g_free (choices);
+          return EX_USAGE;
+        }
+      return cmd_notifications_type (cfg, action, kind);
+    }
+  if (kind != NULL)
+    {
+      g_printerr ("atmosphere-desktop: 'notifications %s' takes no type\n", action);
+      return EX_USAGE;
+    }
+  if (g_strcmp0 (action, "on") == 0 || g_strcmp0 (action, "off") == 0)
+    {
+      GError *error = NULL;
+      GVariant *next;
+
+      if (g_strcmp0 (action, "on") == 0)
+        {
+          AmKeyring *store = am_keyring_new (&error);
+          AmSession *session;
+
+          if (store == NULL)
+            return report (error);
+          session = open_session (g, *cfg, store, &error);
+          if (session == NULL)
+            {
+              gint code = report (error);
+
+              am_keyring_free (store);
+              return code;
+            }
+          am_session_free (session);
+          am_keyring_free (store);
+        }
+      next = cfg_with (*cfg, "notifications", g_variant_new_boolean (g_strcmp0 (action, "on") == 0));
+      g_variant_unref (*cfg);
+      *cfg = next;
+      if (!am_cli_save_config (*cfg, &error))
+        return report (error);
+      g_print ("Desktop notifications %s. %s\n", action,
+               g_strcmp0 (action, "on") == 0
+               ? "Run 'make enable' (or restart the daemon) to apply."
+               : "The daemon stops polling when it next restarts.");
+      return 0;
+    }
+  if (g_strcmp0 (action, "status") == 0)
+    return cmd_notifications_status (*cfg);
+  return cmd_notifications_check (g, *cfg);
+}
+
+/* ---- the daemon ----------------------------------------------------------- */
+
+/* What the daemon's notification poll keeps between polls (cli.py's notification_poller).
+ * The config is read again on every poll, and the last good one is kept if the file is
+ * half-written. */
+typedef struct
+{
+  CliGlobal g;               /* copies of the command-line URLs */
+  gchar *state_dir;
+  AmNotifyCursor *cursor;
+  AmNotifier *notifier;
+  AmNotifyAccounts *accounts;
+  AmKeyring *store;
+  AmSession *session;
+  gchar *session_did;
+  GVariant *cfg;
+} Poller;
+
+static void
+poller_drop_session (Poller *p)
+{
+  g_clear_pointer (&p->session, am_session_free);
+  g_clear_pointer (&p->session_did, g_free);
+}
+
+static gboolean
+show_item (const AmNotifyItem *item, gpointer user_data, GError **error)
+{
+  return am_notifier_show (user_data, item, error);
+}
+
+/* One poll, on the daemon's worker thread. Returns how many were shown, or -1 with error
+ * set; the daemon retries after a temporary error (am_daemon_retry_delay). */
+static gint
+daemon_poll (gpointer user_data, GError **error)
+{
+  Poller *p = user_data;
+  GError *load_error = NULL;
+  GVariant *fresh = am_cli_load_config (&load_error);
+  GVariant *cfg;
+  gchar *did;
+  gchar *web_client;
+  GStrv muted;
+  gboolean hold;
+  gboolean drop;
+  gint n;
+  GError *local = NULL;
+
+  if (fresh != NULL)
+    {
+      g_variant_unref (p->cfg);
+      p->cfg = fresh;
+    }
+  g_clear_error (&load_error);
+  cfg = p->cfg;
+
+  did = cfg_string (cfg, "did");
+  if (did == NULL)
+    {
+      g_set_error (error, AM_ERROR, AM_ERROR_AUTH, "no account linked; run 'atmosphere-desktop set <did>' first");
+      return -1;
+    }
+  if (p->session != NULL && g_strcmp0 (p->session_did, did) != 0)
+    poller_drop_session (p);
+  if (p->session == NULL)
+    {
+      if (p->store == NULL)
+        p->store = am_keyring_new (&local);
+      if (p->store != NULL)
+        p->session = open_session (&p->g, cfg, p->store, &local);
+      if (p->session == NULL)
+        {
+          /* A locked or missing keyring is retried later (AuthPending). */
+          if (local != NULL && is_keyring_error (local))
+            as_temporary (&local);
+          g_free (did);
+          g_propagate_error (error, local);
+          return -1;
+        }
+      p->session_did = g_strdup (did);
+    }
+
+  links_urls (cfg, &web_client);
+  /* Quiet hours or Do Not Disturb hold what is new, and the notifier is always there here. */
+  hold = am_notify_in_quiet_hours (cfg, NULL) || am_notifier_do_not_disturb (p->notifier);
+  {
+    GVariant *held = g_variant_lookup_value (cfg, "held_notifications", G_VARIANT_TYPE_STRING);
+
+    drop = held != NULL && g_strcmp0 (g_variant_get_string (held, NULL), "drop") == 0;
+    if (held != NULL)
+      g_variant_unref (held);
+  }
+  muted = am_notify_muted_reasons (cfg);
+  n = am_notify_poll (p->session, p->cursor, web_client, show_item, p->notifier,
+                      (const gchar *const *) muted, p->accounts, hold, drop, did, &local);
+  g_strfreev (muted);
+  g_free (web_client);
+  g_free (did);
+  if (n < 0)
+    {
+      if (g_error_matches (local, AM_ERROR, AM_ERROR_AUTH))
+        poller_drop_session (p);
+      g_propagate_error (error, local);
+      return -1;
+    }
+  return n;
+}
+
+static guint
+cfg_poll_seconds (GVariant *cfg)
+{
+  GVariant *v = g_variant_lookup_value (cfg, "poll_seconds", NULL);
+  gint64 seconds = 120;
+
+  if (v != NULL)
+    {
+      if (g_variant_is_of_type (v, G_VARIANT_TYPE_INT64))
+        seconds = g_variant_get_int64 (v);
+      else if (g_variant_is_of_type (v, G_VARIANT_TYPE_INT32))
+        seconds = g_variant_get_int32 (v);
+      g_variant_unref (v);
+    }
+  /* int(cfg.get("poll_seconds") or 120): zero means the default. */
+  if (seconds <= 0)
+    seconds = 120;
+  return seconds > G_MAXUINT ? G_MAXUINT : (guint) seconds;
+}
+
+/* The daemon: the search provider and KRunner, and notifications when they are on
+ * (cli.py's cmd_daemon). */
+static gint
+cmd_daemon (const CliGlobal *g, GVariant *cfg)
+{
+  Poller *p = g_new0 (Poller, 1);
+  AmDaemonConfig dc = { 0 };
+  Endpoints e = { 0 };
+  gchar *search_url;
+  gchar *web_client;
+  GError *error = NULL;
+  AmDaemon *daemon;
+  gint code;
+  GVariant *on;
+
+  p->g.plc_url = g_strdup (g->plc_url);
+  p->g.resolver_url = g_strdup (g->resolver_url);
+  p->g.ca_file = g_strdup (g->ca_file);
+  p->state_dir = state_dir_default ();
+  make_endpoints (g, cfg, &e);
+  search_url = cfg_string (cfg, "search_url");
+  if (search_url == NULL)
+    search_url = g_strdup (AM_SEARCH_DEFAULT_URL);
+  dc.searcher = am_searcher_new (search_url, e.ca_file);
+  endpoints_clear (&e);
+  g_free (search_url);
+  links_urls (cfg, &web_client);
+  dc.web_client = web_client;
+  dc.poll_seconds = cfg_poll_seconds (cfg);
+
+  on = g_variant_lookup_value (cfg, "notifications", G_VARIANT_TYPE_BOOLEAN);
+  if (on != NULL && g_variant_get_boolean (on))
+    {
+      /* Notifications on, but no server or no state: search still works. */
+      p->notifier = am_notifier_new (open_url_cb, NULL, AM_NOTIFY_APP_NAME, &error);
+      if (p->notifier == NULL)
+        {
+          g_printerr ("atmosphere-desktop: notifications are on but unavailable: %s\n", error->message);
+          g_clear_error (&error);
+        }
+      else
+        {
+          p->cursor = am_notify_cursor_new (p->state_dir, &error);
+          if (p->cursor == NULL)
+            {
+              g_printerr ("atmosphere-desktop: notifications are on but unavailable: %s\n", error->message);
+              g_clear_error (&error);
+              g_clear_pointer (&p->notifier, am_notifier_free);
+            }
+          else
+            {
+              p->accounts = am_notify_accounts_new ();
+              p->cfg = g_variant_ref (cfg);
+              dc.poll = daemon_poll;
+              dc.poll_data = p;
+            }
+        }
+    }
+  if (on != NULL)
+    g_variant_unref (on);
+
+  daemon = am_daemon_new (&dc, &error);
+  if (daemon == NULL)
+    {
+      code = report (error);
+      am_searcher_free (dc.searcher);
+      g_free (web_client);
+      goto cleanup;
+    }
+  code = am_daemon_run (daemon, &error);
+  if (error != NULL)
+    code = report (error);
+  am_daemon_free (daemon);
+  g_free (web_client);
+
+cleanup:
+  poller_drop_session (p);
+  g_clear_pointer (&p->store, am_keyring_free);
+  g_clear_pointer (&p->notifier, am_notifier_free);
+  g_clear_pointer (&p->cursor, am_notify_cursor_free);
+  g_clear_pointer (&p->accounts, am_notify_accounts_free);
+  if (p->cfg != NULL)
+    g_variant_unref (p->cfg);
+  g_free (p->g.plc_url);
+  g_free (p->g.resolver_url);
+  g_free (p->g.ca_file);
+  g_free (p->state_dir);
+  g_free (p);
+  return code;
+}
+
+/* ---- argument parsing -------------------------------------------------- */
+
+static void
+print_usage (FILE *out)
+{
+  fprintf (out, "usage: atmosphere-desktop [--plc-url PLC_URL] [--resolver-url RESOLVER_URL] "
+           "[--ca-file CA_FILE] COMMAND ...\n"
+           "commands: set, sync, status, unlink, login, logout, post, compose, open, notifications, daemon\n");
+}
+
+/* Parse a subcommand's own options, leaving its positional arguments in argv. Errors
+ * are argparse-style: printed, with exit 2 (returned FALSE). */
+static gboolean
+parse_sub (const gchar *name, GOptionEntry *entries, gint *argc, gchar ***argv)
+{
+  GOptionContext *ctx = g_option_context_new (NULL);
+  GError *error = NULL;
+  gboolean ok;
+
+  g_option_context_add_main_entries (ctx, entries, NULL);
+  ok = g_option_context_parse (ctx, argc, argv, &error);
+  if (!ok)
+    {
+      g_printerr ("atmosphere-desktop %s: error: %s\n", name, error->message);
+      g_error_free (error);
+    }
+  g_option_context_free (ctx);
+  return ok;
+}
+
+static gint
+usage_error (const gchar *message)
+{
+  print_usage (stderr);
+  g_printerr ("atmosphere-desktop: error: %s\n", message);
+  return 2;
+}
+
+/* Run one subcommand that is in C. Positional arguments are argv[1..] after its own
+ * options were taken out. */
+static gint
+run_command (const CliGlobal *g, GVariant **cfg, const gchar *cmd, gint argc, gchar **argv)
+{
+  gboolean app_password = FALSE;
+  gboolean password_stdin = FALSE;
+  gboolean print_only = FALSE;
+  GOptionEntry none[] = { G_OPTION_ENTRY_NULL };
+  GOptionEntry login_entries[] = {
+    { "app-password", 0, 0, G_OPTION_ARG_NONE, &app_password, "sign in with an app password instead of OAuth", NULL },
+    { "password-stdin", 0, 0, G_OPTION_ARG_NONE, &password_stdin,
+      "read an app password from standard input (implies --app-password)", NULL },
+    G_OPTION_ENTRY_NULL
+  };
+  GOptionEntry open_entries[] = {
+    { "print", 0, 0, G_OPTION_ARG_NONE, &print_only, "print the web address instead of opening it", NULL },
+    G_OPTION_ENTRY_NULL
+  };
+  gint n = argc;
+  gchar **av = argv;
+  gint npos;
+  gchar *message;
+
+  if (g_strcmp0 (cmd, "login") == 0)
+    {
+      if (!parse_sub (cmd, login_entries, &n, &av))
+        return 2;
+    }
+  else if (g_strcmp0 (cmd, "open") == 0)
+    {
+      if (!parse_sub (cmd, open_entries, &n, &av))
+        return 2;
+    }
+  else if (!parse_sub (cmd, none, &n, &av))
+    return 2;
+
+  npos = n - 1;
+  if (g_strcmp0 (cmd, "set") == 0)
+    {
+      if (npos != 1)
+        return usage_error (npos < 1 ? "the following arguments are required: did" : "unrecognized arguments");
+      return cmd_set (g, cfg, av[1]);
+    }
+  if (g_strcmp0 (cmd, "open") == 0)
+    {
+      if (npos != 1)
+        return usage_error (npos < 1 ? "the following arguments are required: uri" : "unrecognized arguments");
+      return cmd_open (*cfg, av[1], print_only);
+    }
+  if (g_strcmp0 (cmd, "notifications") == 0)
+    {
+      static const gchar *const actions[] = { "on", "off", "check", "status", "enable", "disable", NULL };
+      gboolean valid = FALSE;
+      gint i;
+
+      if (npos < 1 || npos > 2)
+        return usage_error (npos < 1 ? "the following arguments are required: action" : "unrecognized arguments");
+      for (i = 0; actions[i] != NULL; i++)
+        valid = valid || g_strcmp0 (av[1], actions[i]) == 0;
+      if (!valid)
+        return usage_error ("argument action: invalid choice (choose from on, off, check, status, enable, disable)");
+      return cmd_notifications (g, cfg, av[1], npos == 2 ? av[2] : NULL);
+    }
+  if (npos != 0)
+    return usage_error ("unrecognized arguments");
+  if (g_strcmp0 (cmd, "daemon") == 0)
+    return cmd_daemon (g, *cfg);
+  if (g_strcmp0 (cmd, "unlink") == 0)
+    return cmd_unlink (cfg);
+  if (g_strcmp0 (cmd, "login") == 0)
+    return cmd_login (g, *cfg, app_password, password_stdin);
+  if (g_strcmp0 (cmd, "logout") == 0)
+    return cmd_logout (g, *cfg);
+  message = g_strdup_printf ("invalid choice: '%s'", cmd);
+  print_usage (stderr);
+  g_printerr ("atmosphere-desktop: error: %s\n", message);
+  g_free (message);
+  return 2;
 }
 
 gint
 am_cli_main (gint argc, gchar **argv)
 {
-  (void) argc; (void) argv;
-  return 1;
+  CliGlobal g = { NULL, NULL, NULL };
+  gchar **orig = g_new0 (gchar *, (gsize) argc + 1);
+  gint orig_argc = argc;
+  gint i;
+  gboolean version = FALSE;
+  gboolean help = FALSE;
+  GOptionContext *ctx;
+  GOptionEntry entries[] = {
+    { "plc-url", 0, 0, G_OPTION_ARG_STRING, &g.plc_url, "PLC directory (default https://plc.directory)", "URL" },
+    { "resolver-url", 0, 0, G_OPTION_ARG_STRING, &g.resolver_url,
+      "fallback handle resolver for DNS-only handles (\"\" to disable)", "URL" },
+    { "ca-file", 0, 0, G_OPTION_ARG_STRING, &g.ca_file, "extra CA bundle to trust, e.g. for a test network", "FILE" },
+    { "help", 'h', 0, G_OPTION_ARG_NONE, &help, "show this help and exit", NULL },
+    { "version", 0, 0, G_OPTION_ARG_NONE, &version, "show the version and exit", NULL },
+    G_OPTION_ENTRY_NULL
+  };
+  GError *error = NULL;
+  GVariant *cfg;
+  gint code;
+
+  for (i = 0; i < argc; i++)
+    orig[i] = argv[i];
+
+  /* Global options come before the command, as in argparse: strict POSIX stops at it. */
+  ctx = g_option_context_new ("COMMAND [ARGS]");
+  g_option_context_set_strict_posix (ctx, TRUE);
+  g_option_context_set_help_enabled (ctx, FALSE);
+  g_option_context_add_main_entries (ctx, entries, NULL);
+  if (!g_option_context_parse (ctx, &argc, &argv, &error))
+    {
+      g_option_context_free (ctx);
+      code = usage_error (error->message);
+      g_error_free (error);
+      goto out;
+    }
+  g_option_context_free (ctx);
+
+  if (help)
+    {
+      print_usage (stdout);
+      g_print ("\n AT Protocol (Bluesky) on the Linux desktop: account sync, notifications, posting,\n"
+               " at:// links and account search.\n");
+      code = 0;
+      goto out;
+    }
+  if (version)
+    {
+      g_print ("atmosphere-desktop %s\n", AM_VERSION);
+      code = 0;
+      goto out;
+    }
+  if (argc < 2)
+    {
+      code = usage_error ("the following arguments are required: command");
+      goto out;
+    }
+
+  /* The Python commands get the original arguments: their parser reads all of them. */
+  if (is_python_command (argv[1]))
+    {
+      code = run_python (orig_argc, orig);
+      goto out;
+    }
+
+  cfg = am_cli_load_config (&error);
+  if (cfg == NULL)
+    {
+      g_printerr ("atmosphere-desktop: %s\n", error->message);
+      g_error_free (error);
+      code = 1;
+      goto out;
+    }
+  code = run_command (&g, &cfg, argv[1], argc - 1, argv + 1);
+  g_variant_unref (cfg);
+
+out:
+  g_free (g.plc_url);
+  g_free (g.resolver_url);
+  g_free (g.ca_file);
+  g_free (orig);
+  return code;
 }

@@ -1,26 +1,343 @@
+#include <stdarg.h>
 #include <glib.h>
+#include <glib/gstdio.h>
 #include "cli.h"
-#include "am-test-util.h"
+#include "am-error.h"
+#include "notify.h"
 
-static void
-test_stubs (void)
+/* Every test gets its own HOME and XDG directories, so the user's config, state and
+ * keyring are never read or written. */
+static gchar *
+fresh_home (void)
+{
+  gchar *root = g_dir_make_tmp ("am-cli-XXXXXX", NULL);
+
+  g_assert_nonnull (root);
+  g_setenv ("HOME", root, TRUE);
+  g_setenv ("XDG_CONFIG_HOME", g_build_filename (root, "config", NULL), TRUE);
+  g_setenv ("XDG_STATE_HOME", g_build_filename (root, "state", NULL), TRUE);
+  g_unsetenv ("ATMOSPHERE_DESKTOP_PYTHON");
+  return root;
+}
+
+/* Run the CLI with the given arguments (NULL-terminated, after the program name). */
+static gint
+cli (const gchar *first, ...)
+{
+  GPtrArray *argv = g_ptr_array_new_with_free_func (g_free);
+  const gchar *arg;
+  va_list ap;
+  gint rc;
+
+  g_ptr_array_add (argv, g_strdup ("atmosphere-desktop"));
+  va_start (ap, first);
+  for (arg = first; arg != NULL; arg = va_arg (ap, const gchar *))
+    g_ptr_array_add (argv, g_strdup (arg));
+  va_end (ap);
+  g_ptr_array_add (argv, NULL);
+  rc = am_cli_main ((gint) argv->len - 1, (gchar **) argv->pdata);
+  g_ptr_array_unref (argv);
+  return rc;
+}
+
+static GVariant *
+config_now (void)
 {
   GError *error = NULL;
-  gchar *argv[] = { "atmosphere-desktop", "status", NULL };
+  GVariant *cfg = am_cli_load_config (&error);
 
-  g_assert_cmpint (am_cli_exit_code (NULL), ==, 1);
-  g_assert_null (am_cli_config_path ());
-  g_assert_null (am_cli_load_config (&error));
-  AM_ASSERT_NOT_IMPLEMENTED (error);
-  g_assert_false (am_cli_save_config (NULL, &error));
-  AM_ASSERT_NOT_IMPLEMENTED (error);
-  g_assert_cmpint (am_cli_main (2, argv), ==, 1);
+  g_assert_no_error (error);
+  g_assert_nonnull (cfg);
+  return cfg;
+}
+
+static void
+test_exit_codes (void)
+{
+  GError *error;
+
+  g_assert_cmpint (am_cli_exit_code (NULL), ==, 0);
+
+  error = g_error_new (AM_ERROR, AM_ERROR_POST, "too long");
+  g_assert_cmpint (am_cli_exit_code (error), ==, 65);
+  g_error_free (error);
+
+  error = g_error_new (AM_ERROR, AM_ERROR_TEMPORARY, "try later");
+  g_assert_cmpint (am_cli_exit_code (error), ==, 75);
+  g_error_free (error);
+
+  error = g_error_new (AM_ERROR, AM_ERROR_LOCAL_WRITE, "cannot write");
+  g_assert_cmpint (am_cli_exit_code (error), ==, 73);
+  g_error_free (error);
+
+  error = g_error_new (AM_ERROR, AM_ERROR_FAILED, "other");
+  g_assert_cmpint (am_cli_exit_code (error), ==, 69);
+  g_error_free (error);
+}
+
+static void
+test_config_path (void)
+{
+  gchar *root = fresh_home ();
+  gchar *legacy_dir = g_build_filename (root, "config", "atproto-user-sync", NULL);
+  gchar *legacy = g_build_filename (legacy_dir, "config.json", NULL);
+  gchar *current = g_build_filename (root, "config", "atmosphere-desktop", "config.json", NULL);
+  gchar *path;
+
+  /* No file yet: the current name. */
+  path = am_cli_config_path ();
+  g_assert_cmpstr (path, ==, current);
+  g_free (path);
+
+  /* Only a legacy file: keep using it in place. */
+  g_mkdir_with_parents (legacy_dir, 0755);
+  g_file_set_contents (legacy, "{}", -1, NULL);
+  path = am_cli_config_path ();
+  g_assert_cmpstr (path, ==, legacy);
+  g_free (path);
+
+  /* Once the current file exists it wins. */
+  g_mkdir_with_parents (g_path_get_dirname (current), 0755);
+  g_file_set_contents (current, "{}", -1, NULL);
+  path = am_cli_config_path ();
+  g_assert_cmpstr (path, ==, current);
+  g_free (path);
+
+  g_free (legacy_dir);
+  g_free (legacy);
+  g_free (current);
+  g_free (root);
+}
+
+static void
+test_config_round_trip_is_sorted (void)
+{
+  GVariantBuilder b;
+  GVariant *cfg;
+  GVariant *loaded;
+  GError *error = NULL;
+  gchar *path;
+  gchar *text = NULL;
+  gsize len;
+  gchar *root = fresh_home ();
+
+  g_variant_builder_init (&b, G_VARIANT_TYPE ("a{sv}"));
+  g_variant_builder_add (&b, "{sv}", "zeta", g_variant_new_string ("last"));
+  g_variant_builder_add (&b, "{sv}", "alpha", g_variant_new_boolean (TRUE));
+  cfg = g_variant_builder_end (&b);
+
+  g_assert_true (am_cli_save_config (cfg, &error));
+  g_assert_no_error (error);
+  g_variant_unref (cfg);
+
+  path = am_cli_config_path ();
+  g_assert_true (g_file_get_contents (path, &text, &len, NULL));
+  g_assert_nonnull (strstr (text, "\"alpha\""));
+  g_assert_true (strstr (text, "\"alpha\"") < strstr (text, "\"zeta\""));
+  g_assert_cmpint (text[len - 1], ==, '\n');
+  g_free (text);
+  g_free (path);
+
+  loaded = config_now ();
+  g_assert_nonnull (g_variant_lookup_value (loaded, "alpha", G_VARIANT_TYPE_BOOLEAN));
+  g_assert_cmpstr (g_variant_get_string (g_variant_lookup_value (loaded, "zeta", G_VARIANT_TYPE_STRING), NULL), ==, "last");
+  g_variant_unref (loaded);
+  g_free (root);
+}
+
+static void
+test_config_invalid_json (void)
+{
+  gchar *root = fresh_home ();
+  gchar *path = am_cli_config_path ();
+  GError *error = NULL;
+  GVariant *cfg;
+
+  g_mkdir_with_parents (g_path_get_dirname (path), 0755);
+  g_file_set_contents (path, "{ not json", -1, NULL);
+  cfg = am_cli_load_config (&error);
+  g_assert_null (cfg);
+  g_assert_error (error, AM_ERROR, AM_ERROR_INVALID_INPUT);
+  g_error_free (error);
+  g_free (path);
+  g_free (root);
+}
+
+static void
+test_notification_types (void)
+{
+  gchar *root = fresh_home ();
+  GVariant *cfg;
+  GVariant *types;
+  gboolean value;
+
+  g_assert_cmpint (cli ("notifications", "disable", "replies", NULL), ==, 0);
+  cfg = config_now ();
+  types = g_variant_lookup_value (cfg, "notification_types", G_VARIANT_TYPE_VARDICT);
+  g_assert_nonnull (types);
+  g_assert_nonnull (g_variant_lookup_value (types, "replies", G_VARIANT_TYPE_BOOLEAN));
+  g_variant_lookup (types, "replies", "b", &value);
+  g_assert_false (value);
+  g_variant_unref (types);
+  g_variant_unref (cfg);
+
+  g_assert_cmpint (cli ("notifications", "enable", "replies", NULL), ==, 0);
+  g_assert_cmpint (cli ("notifications", "status", NULL), ==, 0);
+  g_free (root);
+}
+
+static void
+test_notification_bad_arguments (void)
+{
+  gchar *root = fresh_home ();
+
+  g_assert_cmpint (cli ("notifications", "enable", "bogus", NULL), ==, 64);
+  g_assert_cmpint (cli ("notifications", "enable", NULL), ==, 64);
+  g_assert_cmpint (cli ("notifications", "status", "replies", NULL), ==, 64);
+  g_assert_cmpint (cli ("notifications", "sideways", NULL), ==, 2);
+  g_free (root);
+}
+
+static void
+test_unlink_removes_config (void)
+{
+  gchar *root = fresh_home ();
+  gchar *path = am_cli_config_path ();
+
+  g_mkdir_with_parents (g_path_get_dirname (path), 0755);
+  g_file_set_contents (path, "{\"did\": \"did:plc:abc\"}", -1, NULL);
+  g_assert_cmpint (cli ("unlink", NULL), ==, 0);
+  g_assert_false (g_file_test (path, G_FILE_TEST_EXISTS));
+  g_free (path);
+  g_free (root);
+}
+
+static void
+test_set_refuses_unsupported_did (void)
+{
+  gchar *root = fresh_home ();
+  gchar *path = am_cli_config_path ();
+
+  /* Refused before any lookup: no network, and nothing is saved. */
+  g_assert_cmpint (cli ("set", "did:key:zQ3shExample", NULL), ==, 64);
+  g_assert_cmpint (cli ("set", "did:plc:", NULL), ==, 64);
+  g_assert_false (g_file_test (path, G_FILE_TEST_EXISTS));
+  g_free (path);
+  g_free (root);
+}
+
+static void
+test_accounts_need_a_linked_account (void)
+{
+  gchar *root = fresh_home ();
+
+  g_assert_cmpint (cli ("login", NULL), ==, 78);
+  g_assert_cmpint (cli ("logout", NULL), ==, 78);
+  g_free (root);
+}
+
+static void
+test_usage (void)
+{
+  gchar *root = fresh_home ();
+
+  g_assert_cmpint (cli ("open", NULL), ==, 2);
+  g_assert_cmpint (cli ("set", NULL), ==, 2);
+  g_assert_cmpint (cli ("set", "did:plc:abc", "extra", NULL), ==, 2);
+  g_assert_cmpint (cli ("--version", NULL), ==, 0);
+  g_free (root);
+}
+
+/* Unlink forgets the poll cursor and the held state, which belong to one account (Python's
+ * forget_notification_state): a cursor saved before unlink is gone after it. */
+static void
+test_unlink_clears_notification_state (void)
+{
+  gchar *root = fresh_home ();
+  gchar *state = g_build_filename (root, "state", "atmosphere-desktop", NULL);
+  AmNotifyCursor *cursor;
+  GError *error = NULL;
+  gchar *value;
+
+  g_mkdir_with_parents (state, 0755);
+  cursor = am_notify_cursor_new (state, &error);
+  g_assert_no_error (error);
+  g_assert_true (am_notify_cursor_save (cursor, "2026-01-01T00:00:00.000Z", FALSE, &error));
+  g_assert_no_error (error);
+  am_notify_cursor_free (cursor);
+
+  g_assert_cmpint (cli ("unlink", NULL), ==, 0);
+
+  cursor = am_notify_cursor_new (state, &error);
+  g_assert_no_error (error);
+  value = am_notify_cursor_load (cursor, &error);
+  g_assert_no_error (error);
+  g_assert_null (value);
+  am_notify_cursor_free (cursor);
+  g_free (state);
+  g_free (root);
+}
+
+static void
+test_open_child (void)
+{
+  gchar *root;
+
+  if (!g_test_subprocess ())
+    return;
+  root = fresh_home ();
+  g_assert_cmpint (cli ("open", "at://did:plc:ragtjsm2j2vknwkz3zp4oxrd/app.bsky.feed.post/3k", "--print", NULL), ==, 0);
+  g_free (root);
+}
+
+static void
+test_open_prints_web_address (void)
+{
+  g_test_trap_subprocess ("/cli/open-prints-web-address/child", 0, 0);
+  g_test_trap_assert_passed ();
+  g_test_trap_assert_stdout ("https://bsky.app/*");
+}
+
+static void
+test_delegate_child (void)
+{
+  if (!g_test_subprocess ())
+    return;
+  gchar *echo = g_find_program_in_path ("echo");
+
+  g_assert_nonnull (echo);
+  /* Stands in for the Python launcher: echo prints its arguments, which must be
+   * the original command. */
+  g_setenv ("ATMOSPHERE_DESKTOP_PYTHON", echo, TRUE);
+  g_assert_cmpint (cli ("status", NULL), ==, 0);
+}
+
+static void
+test_delegates_to_python (void)
+{
+  g_test_trap_subprocess ("/cli/delegates-to-python/child", 0, 0);
+  g_test_trap_assert_passed ();
+  g_test_trap_assert_stdout ("status\n");
 }
 
 int
 main (int argc, char **argv)
 {
   g_test_init (&argc, &argv, NULL);
-  g_test_add_func ("/cli/stubs-not-implemented", test_stubs);
+  g_test_add_func ("/cli/exit-codes", test_exit_codes);
+  g_test_add_func ("/cli/config/path", test_config_path);
+  g_test_add_func ("/cli/config/round-trip-sorted", test_config_round_trip_is_sorted);
+  g_test_add_func ("/cli/config/invalid-json", test_config_invalid_json);
+  g_test_add_func ("/cli/notifications/types", test_notification_types);
+  g_test_add_func ("/cli/notifications/bad-arguments", test_notification_bad_arguments);
+  g_test_add_func ("/cli/unlink/removes-config", test_unlink_removes_config);
+  g_test_add_func ("/cli/unlink/clears-notification-state", test_unlink_clears_notification_state);
+  g_test_add_func ("/cli/set/refuses-unsupported-did", test_set_refuses_unsupported_did);
+  g_test_add_func ("/cli/accounts/need-a-linked-account", test_accounts_need_a_linked_account);
+  g_test_add_func ("/cli/usage", test_usage);
+  g_test_add_func ("/cli/open-prints-web-address/child", test_open_child);
+  g_test_add_func ("/cli/open-prints-web-address", test_open_prints_web_address);
+  g_test_add_func ("/cli/delegates-to-python/child", test_delegate_child);
+  g_test_add_func ("/cli/delegates-to-python", test_delegates_to_python);
   return g_test_run ();
 }
