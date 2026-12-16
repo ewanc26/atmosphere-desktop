@@ -23,10 +23,10 @@ src_inc = include_directories('src')
 # One header and one stub source per Python module (src/<module>.h replaces
 # atmosphere_desktop/<module>.py). The stubs are replaced by the port, module
 # by module, and each module's test checks the header and the stub results.
-# links, keyring and accounts are ported and have their own tests below.
+# links, keyring, accounts and oauth are ported and have their own tests below.
 am_modules = [
   'wolfram', 'xrpc', 'search', 'notify',
-  'daemon', 'sync', 'session', 'oauth', 'atproto', 'post', 'media',
+  'daemon', 'sync', 'session', 'atproto', 'post', 'media',
   'composer', 'cli', 'main',
 ]
 
@@ -90,6 +90,17 @@ test('C accounts', find_program('tests/c/private-bus.sh'),
   args: [test_accounts],
   depends: [test_accounts],
   timeout: 120)
+
+# The HTTP fake the OAuth and session tests call (never a real PDS).
+am_fake_server = static_library('am_fake_server', 'tests/c/am-fake-server.c',
+  include_directories: src_inc,
+  dependencies: [glib_dep, gio_dep])
+
+test_oauth = executable('test_oauth', 'tests/c/test_oauth.c',
+  link_with: [am_core, am_fake_server],
+  include_directories: src_inc,
+  dependencies: [glib_dep, gio_dep, wolfram_dep, libsecret_dep, json_glib_dep])
+test('C oauth', test_oauth, timeout: 120)
 
 foreach m : am_modules
   t = executable('test_' + m, 'tests/c/test_' + m + '.c',

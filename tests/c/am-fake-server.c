@@ -1,0 +1,343 @@
+#include "am-fake-server.h"
+
+#include <string.h>
+#include <gio/gio.h>
+
+#define HEAD_MAX 16384
+#define BODY_MAX (1 << 20)
+
+typedef struct
+{
+  guint status;
+  gchar *headers;
+  gchar *body;
+} QueuedReply;
+
+struct _AmFakeServer
+{
+  AmFakeHandler handler;
+  gpointer user_data;
+  GMainContext *context;
+  GMainLoop *loop;
+  GThread *thread;
+  GSocketService *service;
+  guint16 port;
+  GMutex mutex;
+  GPtrArray *requests;   /* AmFakeRequest * */
+  GQueue *queue;         /* QueuedReply * */
+};
+
+static void
+free_request (gpointer data)
+{
+  AmFakeRequest *request = data;
+
+  g_free (request->method);
+  g_free (request->target);
+  g_hash_table_unref (request->headers);
+  g_free (request->body);
+  g_free (request);
+}
+
+static void
+free_queued (gpointer data)
+{
+  QueuedReply *reply = data;
+
+  g_free (reply->headers);
+  g_free (reply->body);
+  g_free (reply);
+}
+
+static const gchar *
+reason (guint status)
+{
+  switch (status)
+    {
+    case 200: return "OK";
+    case 400: return "Bad Request";
+    case 401: return "Unauthorized";
+    case 404: return "Not Found";
+    case 500: return "Internal Server Error";
+    case 503: return "Service Unavailable";
+    default: return "Status";
+    }
+}
+
+/* Read until the blank line after the head and the Content-Length body are in. */
+static GString *
+read_message (GSocketConnection *connection)
+{
+  GInputStream *input = g_io_stream_get_input_stream (G_IO_STREAM (connection));
+  GString *buffer = g_string_new (NULL);
+  gchar chunk[4096];
+  gsize head_end = 0;
+  gsize want = 0;
+
+  g_socket_set_timeout (g_socket_connection_get_socket (connection), 5);
+  for (;;)
+    {
+      gchar *blank;
+      gssize n;
+
+      if (head_end == 0 && (blank = strstr (buffer->str, "\r\n\r\n")) != NULL)
+        {
+          const gchar *cl;
+          gchar *lower = g_ascii_strdown (buffer->str, (gssize) (blank - buffer->str));
+
+          head_end = (gsize) (blank - buffer->str) + 4;
+          cl = strstr (lower, "\r\ncontent-length:");
+          want = cl ? (gsize) g_ascii_strtoull (cl + 17, NULL, 10) : 0;
+          g_free (lower);
+        }
+      if (head_end != 0 && buffer->len >= head_end + want)
+        break;
+      if (buffer->len > HEAD_MAX + BODY_MAX)
+        break;
+      n = g_input_stream_read (input, chunk, sizeof chunk, NULL, NULL);
+      if (n <= 0)
+        break;
+      g_string_append_len (buffer, chunk, n);
+    }
+  return buffer;
+}
+
+static void
+parse_headers (GHashTable *headers, const gchar *block)
+{
+  gchar **lines = g_strsplit (block, "\r\n", -1);
+
+  for (gchar **line = lines; *line != NULL; line++)
+    {
+      gchar *colon = strchr (*line, ':');
+
+      if (colon == NULL)
+        continue;
+      *colon = '\0';
+      g_hash_table_replace (headers, g_ascii_strdown (*line, -1), g_strdup (g_strstrip (colon + 1)));
+    }
+  g_strfreev (lines);
+}
+
+static void
+send_reply (GSocketConnection *connection, const AmFakeReply *reply)
+{
+  GString *out = g_string_new (NULL);
+  const gchar *body = reply->body ? reply->body : "";
+
+  g_string_append_printf (out, "HTTP/1.1 %u %s\r\nContent-Type: application/json\r\n"
+                          "Content-Length: %zu\r\nConnection: close\r\n%s\r\n%s",
+                          reply->status, reason (reply->status), strlen (body),
+                          reply->headers ? reply->headers : "", body);
+  g_output_stream_write_all (g_io_stream_get_output_stream (G_IO_STREAM (connection)),
+                             out->str, out->len, NULL, NULL, NULL);
+  g_string_free (out, TRUE);
+}
+
+static gboolean
+on_incoming (GSocketService *service, GSocketConnection *connection, GObject *source, gpointer user_data)
+{
+  AmFakeServer *server = user_data;
+  GString *message = read_message (connection);
+  AmFakeRequest *request = g_new0 (AmFakeRequest, 1);
+  AmFakeReply reply = { 200, NULL, NULL };
+  const gchar *blank = strstr (message->str, "\r\n\r\n");
+  gchar *line_end = strstr (message->str, "\r\n");
+  gchar **parts;
+
+  (void) service;
+  (void) source;
+  if (blank == NULL || line_end == NULL)
+    {
+      free_request (request);
+      g_string_free (message, TRUE);
+      return TRUE;
+    }
+
+  gchar *request_line = g_strndup (message->str, line_end - message->str);
+  gchar *header_block = g_strndup (line_end + 2, blank - (line_end + 2));
+
+  request->headers = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, g_free);
+  parts = g_strsplit (request_line, " ", 3);
+  request->method = g_strdup (parts[0] ? parts[0] : "");
+  request->target = g_strdup (parts[0] && parts[1] ? parts[1] : "");
+  g_strfreev (parts);
+  g_free (request_line);
+  parse_headers (request->headers, header_block);
+  g_free (header_block);
+  request->body_len = message->len - ((blank + 4) - message->str);
+  /* Binary bodies can hold NUL bytes, so copy the bytes rather than a C string. */
+  request->body = g_malloc0 (request->body_len + 1);
+  memcpy (request->body, blank + 4, request->body_len);
+
+  g_mutex_lock (&server->mutex);
+  g_ptr_array_add (server->requests, request);
+  if (server->handler == NULL)
+    {
+      QueuedReply *queued = g_queue_pop_head (server->queue);
+
+      if (queued != NULL)
+        {
+          reply.status = queued->status;
+          reply.headers = g_strdup (queued->headers);
+          reply.body = g_strdup (queued->body);
+          free_queued (queued);
+        }
+      else
+        reply.body = g_strdup ("{}");
+    }
+  g_mutex_unlock (&server->mutex);
+
+  if (server->handler != NULL)
+    server->handler (request, &reply, server->user_data);
+
+  send_reply (connection, &reply);
+  g_free (reply.headers);
+  g_free (reply.body);
+  g_string_free (message, TRUE);
+  return TRUE;
+}
+
+static gboolean
+quit_loop (gpointer loop)
+{
+  g_main_loop_quit (loop);
+  return G_SOURCE_REMOVE;
+}
+
+static gpointer
+run_loop (gpointer data)
+{
+  AmFakeServer *server = data;
+
+  g_main_context_push_thread_default (server->context);
+  g_main_loop_run (server->loop);
+  g_main_context_pop_thread_default (server->context);
+  return NULL;
+}
+
+AmFakeServer *
+am_fake_server_new (AmFakeHandler handler, gpointer user_data)
+{
+  AmFakeServer *server = g_new0 (AmFakeServer, 1);
+  GInetAddress *loopback = g_inet_address_new_loopback (G_SOCKET_FAMILY_IPV4);
+  GSocketAddress *bind_address = g_inet_socket_address_new (loopback, 0);
+  GSocketAddress *effective = NULL;
+  GError *error = NULL;
+
+  g_object_unref (loopback);
+  server->handler = handler;
+  server->user_data = user_data;
+  server->requests = g_ptr_array_new_with_free_func (free_request);
+  server->queue = g_queue_new ();
+  g_mutex_init (&server->mutex);
+  server->context = g_main_context_new ();
+  server->loop = g_main_loop_new (server->context, FALSE);
+
+  g_main_context_push_thread_default (server->context);
+  server->service = g_socket_service_new ();
+  g_signal_connect (server->service, "incoming", G_CALLBACK (on_incoming), server);
+  if (!g_socket_listener_add_address (G_SOCKET_LISTENER (server->service), bind_address,
+                                      G_SOCKET_TYPE_STREAM, G_SOCKET_PROTOCOL_TCP, NULL,
+                                      &effective, &error))
+    g_error ("fake server: %s", error->message);
+  g_socket_service_start (server->service);
+  server->port = g_inet_socket_address_get_port (G_INET_SOCKET_ADDRESS (effective));
+  g_main_context_pop_thread_default (server->context);
+  g_object_unref (bind_address);
+  g_object_unref (effective);
+
+  server->thread = g_thread_new ("am-fake-server", run_loop, server);
+  return server;
+}
+
+void
+am_fake_server_free (AmFakeServer *server)
+{
+  if (server == NULL)
+    return;
+
+  g_main_context_invoke (server->context, quit_loop, server->loop);
+  g_thread_join (server->thread);
+  g_socket_listener_close (G_SOCKET_LISTENER (server->service));
+  g_object_unref (server->service);
+  g_main_loop_unref (server->loop);
+  g_main_context_unref (server->context);
+  g_queue_free_full (server->queue, free_queued);
+  g_ptr_array_unref (server->requests);
+  g_mutex_clear (&server->mutex);
+  g_free (server);
+}
+
+gchar *
+am_fake_server_url (const AmFakeServer *server)
+{
+  return g_strdup_printf ("http://127.0.0.1:%u", server->port);
+}
+
+guint16
+am_fake_server_port (const AmFakeServer *server)
+{
+  return server->port;
+}
+
+void
+am_fake_server_queue (AmFakeServer *server, guint status, const gchar *headers, const gchar *body)
+{
+  QueuedReply *reply = g_new0 (QueuedReply, 1);
+
+  reply->status = status;
+  reply->headers = g_strdup (headers);
+  reply->body = g_strdup (body);
+  g_mutex_lock (&server->mutex);
+  g_queue_push_tail (server->queue, reply);
+  g_mutex_unlock (&server->mutex);
+}
+
+guint
+am_fake_server_count (AmFakeServer *server)
+{
+  guint count;
+
+  g_mutex_lock (&server->mutex);
+  count = server->requests->len;
+  g_mutex_unlock (&server->mutex);
+  return count;
+}
+
+const AmFakeRequest *
+am_fake_server_request (AmFakeServer *server, guint index)
+{
+  const AmFakeRequest *request;
+
+  g_mutex_lock (&server->mutex);
+  request = g_ptr_array_index (server->requests, index);
+  g_mutex_unlock (&server->mutex);
+  return request;
+}
+
+gchar *
+am_fake_raw_exchange (guint16 port, const gchar *raw_request, GError **error)
+{
+  GSocketClient *client = g_socket_client_new ();
+  GSocketConnection *connection;
+  GString *response = g_string_new (NULL);
+  gchar chunk[1024];
+  gssize n;
+
+  connection = g_socket_client_connect_to_host (client, "127.0.0.1", port, NULL, error);
+  g_object_unref (client);
+  if (connection == NULL)
+    {
+      g_string_free (response, TRUE);
+      return NULL;
+    }
+  g_output_stream_write_all (g_io_stream_get_output_stream (G_IO_STREAM (connection)),
+                             raw_request, strlen (raw_request), NULL, NULL, error);
+  while ((n = g_input_stream_read (g_io_stream_get_input_stream (G_IO_STREAM (connection)),
+                                  chunk, sizeof chunk, NULL, error)) > 0)
+    g_string_append_len (response, chunk, n);
+  g_io_stream_close (G_IO_STREAM (connection), NULL, NULL);
+  g_object_unref (connection);
+  return g_string_free (response, FALSE);
+}

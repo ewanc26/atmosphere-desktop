@@ -19,6 +19,11 @@ is in `atmosphere_desktop/__init__.py` and printed by
 - The `links` module is ported to C (`src/links.c`): `at://` and `at:space/`
   parsing through libwolfram, web URLs, and opening https links with GAppInfo.
   Its tests are in `tests/c/test_links.c`. Nothing a user runs has changed.
+- The `oauth` module is ported to C (`src/oauth.c`): OAuth sign-in through
+  libwolfram's `wf_oauth_*` calls, with a loopback redirect listener on
+  127.0.0.1 and DPoP-bound XRPC calls through `wf_auth_client`. Its tests are in
+  `tests/c/test_oauth.c`, against a local fake PDS. Nothing a user runs has
+  changed.
 - The `keyring` and `accounts` modules are ported to C. `src/keyring.c` keeps
   the secret for each DID in the Secret Service through libsecret, in the same
   JSON form as before, so entries from the Python version still load.
