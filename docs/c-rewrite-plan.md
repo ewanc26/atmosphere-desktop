@@ -145,8 +145,9 @@ The `cli`, the launcher and the systemd units are ported last, in E.
   `src/atmosphere-desktop.c`, tested by `tests/c/test_cli.c` and `tests/c/test_main.c`.
   `set`, `unlink`, `login`, `logout`, `open`, `notifications`, `sync` and `status` are
   in C. `post` and `compose` still run in Python through
-  `scripts/atmosphere-desktop-python.in`, because `composer.c` (the GTK post window)
-  is not ported yet. `cli.py` and the Python launcher stay until those are ported. The systemd units point at the C binary. The GNOME and KDE
+  `scripts/atmosphere-desktop-python.in`: `composer.c` (the GTK post window) is ported,
+  but `cli.c` does not call it yet. `cli.py` and the Python launcher stay until those are
+  ported. The systemd units point at the C binary. The GNOME and KDE
   on-screen checks (notifications, search providers) are not done yet: they need
   the C daemon running in a desktop session, which the `daemon` cut-over provides.
 - Group A, `media`: ported to `src/media.c`, tested by `tests/c/test_media.c`
@@ -158,9 +159,22 @@ The `cli`, the launcher and the systemd units are ported last, in E.
   resolved through `am_atproto_resolve_handle`, and the publish tests use no
   mention, since that lookup goes to DNS). `post.py` stays until `composer.py`,
   `cli.py` and `tests/test_desktop.py` no longer import it. The post window
-  (`composer.py`) is not ported yet, and its GNOME and KDE checks are not done.
+  (`composer.py`) is ported to `src/composer.c` (Group E); see there.
   The 300-grapheme limit uses libwolfram's `wf_richtext_grapheme_clusters`,
   which needs the pin at `495d534` (Wolfram main after #372).
+- Group E, `composer`: ported to `src/composer.c` (the GTK 4 post window),
+  tested by `tests/c/test_composer.c`. The tests cover the text state (typed
+  text and text from shared files), the split of shared files, the grapheme
+  count shown to the user, the four-image cap and when Post is enabled. They
+  run headless; the window is not opened in the tests. GTK 4 is optional in the
+  build: without it `am_composer_run` reports `AM_ERROR_UNAVAILABLE`. Publishing
+  happens only on the Post button, on a worker thread. One intentional
+  difference: Post stays disabled while a post is in flight, so editing the text
+  during a post cannot start a second one (Python re-enabled it on every edit).
+  `composer.py` stays until `cli.py` (`cmd_compose`) and `tests/test_desktop.py`
+  (`split_files`) no longer import it. The GNOME and KDE on-screen checks and
+  screenshots are not done: they need a GNOME VM and `atsync-kde`, which were not
+  reachable from this session.
 - Group A, the libwolfram-direct part of `wolfram`: not started.
 - Group B, the response shaping of `xrpc`, and every other module: not started.
 

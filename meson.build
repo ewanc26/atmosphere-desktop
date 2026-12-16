@@ -14,6 +14,14 @@ libsecret_dep = dependency('libsecret-1', version: '>= 0.18')
 json_glib_dep = dependency('json-glib-1.0', version: '>= 1.6')
 # media.c: re-encoding and shrinking images for a post.
 gdk_pixbuf_dep = dependency('gdk-pixbuf-2.0', version: '>= 2.36')
+# composer.c: the post window. Optional: without GTK 4 the build still works and the window reports that it
+# is unavailable (am_composer_run). The logic in composer.c is GTK-free and is tested either way.
+gtk4_dep = dependency('gtk4', version: '>= 4.6', required: false)
+core_deps = [glib_dep, gio_dep, wolfram_dep, libsecret_dep, json_glib_dep, gdk_pixbuf_dep]
+if gtk4_dep.found()
+  core_deps += gtk4_dep
+  add_project_arguments('-DAM_HAVE_GTK4', language: 'c')
+endif
 
 version_h = configure_file(
   input: 'src/version.h.in',
@@ -25,11 +33,10 @@ src_inc = include_directories('src')
 # One header and one stub source per Python module (src/<module>.h replaces
 # atmosphere_desktop/<module>.py). The stubs are replaced by the port, module
 # by module, and each module's test checks the header and the stub results.
-# links, keyring, accounts, oauth, session, atproto, notify, search, daemon, post and media are ported and have their own tests below.
-# cli and main are ported too (tests below).
+# links, keyring, accounts, oauth, session, atproto, notify, search, daemon, post, media, composer,
+# cli and main are ported and have their own tests below.
 am_modules = [
   'wolfram', 'xrpc',
-  'composer',
 ]
 
 am_core = static_library('am_core',
@@ -56,7 +63,7 @@ am_core = static_library('am_core',
   ),
   version_h,
   include_directories: src_inc,
-  dependencies: [glib_dep, gio_dep, wolfram_dep, libsecret_dep, json_glib_dep, gdk_pixbuf_dep])
+  dependencies: core_deps)
 
 test_version = executable('test_version', 'tests/c/test_version.c',
   link_with: am_core,
@@ -178,6 +185,19 @@ test_media = executable('test_media', 'tests/c/test_media.c',
   include_directories: src_inc,
   dependencies: [glib_dep, gdk_pixbuf_dep])
 test('C media', test_media, timeout: 120)
+
+# composer.c: the text state, the split of shared files, the grapheme count, the image cap and when Post is
+# enabled. These run headless. The window itself is not opened by the tests (no display in CI); it is
+# built only when GTK 4 is found, and the tests link it when it is.
+composer_deps = [glib_dep, gio_dep, wolfram_dep, libsecret_dep, json_glib_dep, gdk_pixbuf_dep]
+if gtk4_dep.found()
+  composer_deps += gtk4_dep
+endif
+test_composer = executable('test_composer', 'tests/c/test_composer.c',
+  link_with: am_core,
+  include_directories: src_inc,
+  dependencies: composer_deps)
+test('C composer', test_composer, timeout: 120)
 
 foreach m : am_modules
   t = executable('test_' + m, 'tests/c/test_' + m + '.c',
