@@ -29,11 +29,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: ./.github/actions/libwolfram
-        with:
-          ref: ${{ env.WOLFRAM_REF }}
+      # setup-python sets PKG_CONFIG_PATH itself, so it runs before the libwolfram
+      # action, which appends its own path to the value.
       - uses: actions/setup-python@v7
         with:
           python-version: "3.10"
+      - uses: ./.github/actions/libwolfram
+        with:
+          ref: ${{ env.WOLFRAM_REF }}
       - run: sudo apt-get update && sudo apt-get install -y meson ninja-build libglib2.0-dev
       - run: make check
