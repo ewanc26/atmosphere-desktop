@@ -4,6 +4,7 @@ __pycache__/
 
 # Build output
 /build/
+/builddir/
 
 # IDE configurations
 .idea/

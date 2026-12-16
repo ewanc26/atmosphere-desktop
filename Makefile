@@ -9,6 +9,9 @@ UNITDIR ?= $(HOME)/.config/systemd/user
 # GNOME Shell only reads search providers from system data directories.
 GNOME_SEARCH_DIR ?= /usr/local/share/gnome-shell/search-providers
 PYTHON  ?= python3
+# The C port is built with Meson in BUILDDIR; see meson.build.
+MESON   ?= meson
+BUILDDIR ?= builddir
 # libwolfram, recorded in the launcher. Leave empty when ldconfig knows it.
 WOLFRAM_LIB ?= $(or $(ATMOSPHERE_WOLFRAM_LIB),$(firstword $(wildcard \
 	$(HOME)/.local/lib/libwolfram.so $(HOME)/.local/lib/*/libwolfram.so \
@@ -17,12 +20,18 @@ WOLFRAM_LIB ?= $(or $(ATMOSPHERE_WOLFRAM_LIB),$(firstword $(wildcard \
 APP = uk.ewancroft.AtmosphereDesktop
 SUBST = sed -e 's|@BINDIR@|$(BINDIR)|g' -e 's|@LIBDIR@|$(LIBDIR)|g' -e 's|@WOLFRAM_LIB@|$(WOLFRAM_LIB)|g'
 
-.PHONY: all check install uninstall enable disable install-gnome-search uninstall-gnome-search
+.PHONY: all check check-python check-c install uninstall enable disable install-gnome-search uninstall-gnome-search
 
 all: check
 
-check:
+check: check-python check-c
+
+check-python:
 	$(PYTHON) -m unittest discover -s tests -t .
+
+check-c:
+	@test -d $(BUILDDIR) || $(MESON) setup $(BUILDDIR)
+	$(MESON) test -C $(BUILDDIR) --print-errorlogs
 
 install:
 	install -d $(DESTDIR)$(BINDIR) $(DESTDIR)$(LIBDIR)/atmosphere_desktop $(DESTDIR)$(UNITDIR) \
