@@ -7,11 +7,15 @@ every protocol operation. This page is the plan. It is not finished work.
 
 ## Ground rules
 
-- Each PR ports one module: its C replacement, its tests ported from the Python
-  tests, and the deletion of the Python file. `main` works at every step.
-- Python stays until the last module is ported. The last PR deletes
-  `atmosphere_desktop/`, `tests/*.py`, the launcher's Python entry point and
-  every Python-only build or CI step.
+- The port lands as one rewrite, merged when every module is ported and tested.
+  Python stays in the tree until then. The rewrite deletes `atmosphere_desktop/`,
+  `tests/*.py`, the launcher's Python entry point and every Python-only build or
+  CI step in the same change.
+- The interfaces are declared first (`src/*.h`, one per Python module, with
+  stub sources and one test per module under `tests/c/`). Ports then fill in
+  the stubs group by group, in parallel within a group (see Groups below).
+- `flake.nix` is kept and switched from Python to the Meson build. Its Python
+  packages and `python3` inputs go; its other packages and outputs stay.
 - C is the default. C++ is allowed where a C++ library is clearly better for
   the job, and it has to be a distribution package.
 - No bundled or vendored code. Dependencies come from pkg-config.
@@ -22,9 +26,9 @@ every protocol operation. This page is the plan. It is not finished work.
 ## Build
 
 Meson with pkg-config for the C tree, with `make check` kept as the entry point
-that AGENTS.md requires. The Makefile calls Meson and runs the test suite. The
-Nix flake and the CI workflow are updated in the PR that deletes the last
-Python.
+that AGENTS.md requires. The Makefile calls Meson and runs the test suite.
+`flake.nix` is kept and switched from Python to the Meson build. The CI
+workflow is updated in the rewrite.
 
 ## Module map
 
@@ -53,21 +57,32 @@ The Python lines are from `main` at the start of this plan.
 The C line counts will differ. The test suite is ported with the modules, and
 the shell end-to-end scripts in `tests/e2e/` stay as they are.
 
-## Order
+## Groups
 
-1. This plan, and the AGENTS.md change that replaces the Python rules.
-2. Build skeleton: Meson, `make check`, one ported test, CI on the C build.
-3. `links`, `keyring`, `accounts`: the parts with no network.
-4. `wolfram` and `xrpc`: the C side uses libwolfram directly.
-5. `session`, `oauth` and `atproto`.
-6. `notify`, `search` and `daemon`.
-7. `post`, `media` and `composer`.
-8. `cli`, the launcher and the systemd units.
-9. Delete the last Python, and update the flake, CI, README and CHANGELOG.
+Derived from the imports between the Python modules (`from . import` and
+`from .x import`, including the ones inside functions). Within a group the
+modules are independent and can be ported in parallel. A group starts once
+the groups it depends on have their stubs replaced by working code.
 
-Each step is tested in the Ubuntu and Fedora VMs, with OAuth and app-password
-sign-in, following `tests/e2e/README.md`. UI modules are checked on GNOME and
-KDE with screenshots in the PR.
+| Group | Modules | Depends on |
+| --- | --- | --- |
+| A | `accounts`, `keyring`, `media`, and the libwolfram-direct part of `wolfram` | none (libwolfram and system libraries only) |
+| B | `links`, the response shaping of `xrpc` | libwolfram (`wolfram`) |
+| C | `atproto`, `search`, `post`, `oauth` | `atproto` needs `xrpc`; `search` needs `atproto`; `post` needs `atproto` and `media`; `oauth` needs `atproto` and `xrpc` |
+| D | `session`, `sync`, `notify`, `daemon` | `session` needs `atproto` and `oauth`; `sync` needs `accounts` and `atproto`; `notify` needs `links` and `sync`; `daemon` needs `atproto`, `links` and `search` |
+| E | `composer`, `cli`, `main` | `composer` needs `post`; `cli` needs every module above; `main` needs `cli` |
+
+The `wolfram` and `xrpc` modules are not ported as such: the C code calls
+libwolfram directly, so their groups collapse into libwolfram use in B and C.
+The `cli`, the launcher and the systemd units are ported last, in E.
+
+## Landing and testing
+
+Each group is tested before the rewrite merges: the GLib tests under
+`tests/c/`, the Python behaviour tests ported from `tests/*.py`, and the
+end-to-end runs. The end-to-end runs use the Ubuntu and Fedora VMs, with OAuth
+and app-password sign-in, following `tests/e2e/README.md`. UI modules are
+checked on GNOME and KDE with screenshots in the PR that merges the rewrite.
 
 ## Decisions
 
@@ -79,8 +94,10 @@ KDE with screenshots in the PR.
 ## Risks
 
 - The scope is large: about 4,100 lines of app code, 2,400 of tests, and the
-  packaging. Each step must stay shippable, which is why the order matters.
+  packaging. Because `main` only moves once the whole rewrite is done, the
+  interfaces must be right before the groups start; changing a header later
+  touches every group that uses it.
 - Desktop behaviour (AccountsService, the notification and search interfaces)
-  is tested only on the VMs, so VM runs gate each step.
+  is tested only on the VMs, so VM runs gate the rewrite's merge.
 - Python's `http.server` in the OAuth and test fakes has no direct C
   equivalent. The C tests use a small fake built on GSocketService.
