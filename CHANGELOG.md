@@ -44,6 +44,15 @@ is in `atmosphere_desktop/__init__.py` and printed by
   `tests/c/test_accounts.c`: the keyring cases use a throwaway keyring and the
   D-Bus cases a private bus, never the login keyring, the host's bus or a real
   account. Nothing a user runs has changed.
+- The `notify` module is ported to C (`src/notify.c`): new notifications are
+  read through the AppView and shown as org.freedesktop.Notifications
+  notifications on GIO D-Bus, with the poll cursor, the held state during Do
+  Not Disturb and quiet hours, and the per-account state file. Nothing is
+  marked read on the account. The body is escaped when the server supports
+  markup, and the summary is sent as plain text. The tests are in
+  `tests/c/test_notify.c`, on a private bus with a fake notification server and
+  a local fake AppView. Not yet checked on a real GNOME or KDE session: the
+  desktop behaviour is still to be checked. Nothing a user runs has changed.
 
 ### Fixed
 

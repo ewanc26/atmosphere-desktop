@@ -23,9 +23,9 @@ src_inc = include_directories('src')
 # One header and one stub source per Python module (src/<module>.h replaces
 # atmosphere_desktop/<module>.py). The stubs are replaced by the port, module
 # by module, and each module's test checks the header and the stub results.
-# links, keyring, accounts, oauth, session and atproto are ported and have their own tests below.
+# links, keyring, accounts, oauth, session, atproto and notify are ported and have their own tests below.
 am_modules = [
-  'wolfram', 'xrpc', 'search', 'notify',
+  'wolfram', 'xrpc', 'search',
   'daemon', 'sync', 'post', 'media',
   'composer', 'cli', 'main',
 ]
@@ -115,6 +115,16 @@ test_atproto = executable('test_atproto', 'tests/c/test_atproto.c',
   include_directories: src_inc,
   dependencies: [glib_dep, gio_dep, wolfram_dep, json_glib_dep])
 test('C atproto', test_atproto, timeout: 120)
+# Notifications: the freedesktop server is a fake on the private bus, and the AppView
+# is a local fake (tests/c/private-bus.sh sets the bus up; the D-Bus cases skip without it).
+test_notify = executable('test_notify', 'tests/c/test_notify.c',
+  link_with: [am_core, am_fake_server],
+  include_directories: src_inc,
+  dependencies: [glib_dep, gio_dep, wolfram_dep, libsecret_dep, json_glib_dep])
+test('C notify', find_program('tests/c/private-bus.sh'),
+  args: [test_notify],
+  depends: [test_notify],
+  timeout: 180)
 
 foreach m : am_modules
   t = executable('test_' + m, 'tests/c/test_' + m + '.c',
