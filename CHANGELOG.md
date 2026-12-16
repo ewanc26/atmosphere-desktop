@@ -27,6 +27,10 @@ is in `atmosphere_desktop/__init__.py` and printed by
   as the AT Protocol specifies: a two-segment collection such as `a.b` and a
   record key of `.` or `..` are now refused by `atmosphere-desktop open`.
   DIDs are still limited to `plc` and `web`.
+- `at://` links are parsed by libwolfram's `wf_syntax_aturi_parse` rather than
+  by the app's own splitting and checks. The app still strips a query, a
+  fragment, percent-encoding and an `@` prefix from links that browsers and
+  chat apps produce, since those are not part of the URI.
 - **libwolfram is now required.** Every HTTP request (PDS calls, the PLC
   directory, the handle well-known file, avatars), handle and DID resolution
   and the avatar CID check go through libwolfram, and the standard-library

@@ -54,9 +54,17 @@ class Links(unittest.TestCase):
     def test_rejects_junk(self):
         for bad in ("https://bsky.app", "at://", "at://not a handle", f"at://{DID}/no_dots/x",
                     f"at://{DID}/app.bsky.feed.post/bad key", f"at://{DID}/a.b/c/d",
-                    "at://javascript:alert(1)"):
+                    "at://javascript:alert(1)", "at://did:key:z6Mkabc/app.bsky.feed.post/x"):
             with self.assertRaises(links.LinkError, msg=bad):
                 links.web_url(bad)
+
+    def test_browser_and_chat_cleanup_before_wolfram(self):
+        # Query, fragment, percent-encoding and an "@" prefix are removed from links, not treated as errors.
+        self.assertEqual(links.parse_at_uri("at://@alice.test/app.bsky.feed.post/3kabc?ref=x#y"),
+                         ("alice.test", "app.bsky.feed.post", "3kabc"))
+        self.assertEqual(links.parse_at_uri("at://alice.test/app.bsky.feed.post/3k%61bc"),
+                         ("alice.test", "app.bsky.feed.post", "3kabc"))
+        self.assertEqual(links.parse_at_uri("at://alice.test/"), ("alice.test", None, None))
 
     def test_open_refuses_non_https(self):
         with self.assertRaises(links.LinkError):

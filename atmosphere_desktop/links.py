@@ -36,19 +36,19 @@ def parse_at_uri(uri: str) -> tuple[str, str | None, str | None]:
         uri = uri[len("web+"):]
     if not uri.lower().startswith("at://"):
         raise LinkError(f"not an at:// URI: {uri!r}")
+    # Links from browsers and chat apps may be percent-encoded, carry a query
+    # or a fragment, or prefix the handle with "@". None of that is part of an
+    # at:// URI, so it is cleaned up here; Wolfram checks what is left.
     rest = urllib.parse.unquote(uri[len("at://"):].split("?", 1)[0].split("#", 1)[0]).strip("/")
-    parts = rest.split("/") if rest else []
-    if not parts or len(parts) > 3:
+    head, _, tail = rest.partition("/")
+    parts = wolfram.aturi_parts("at://" + head.lstrip("@") + ("/" + tail if tail else ""))
+    if parts is None:
         raise LinkError(f"malformed at:// URI: {uri!r}")
-    authority = parts[0].lstrip("@")
-    if not (wolfram.did_is_supported(authority) or wolfram.handle_is_valid(authority)):
-        raise LinkError(f"at:// URI has no valid DID or handle: {uri!r}")
-    collection = parts[1] if len(parts) > 1 else None
-    rkey = parts[2] if len(parts) > 2 else None
-    if collection is not None and not wolfram.nsid_is_valid(collection):
-        raise LinkError(f"at:// URI has an invalid collection: {collection!r}")
-    if rkey is not None and not wolfram.record_key_is_valid(rkey):
-        raise LinkError(f"at:// URI has an invalid record key: {rkey!r}")
+    authority, collection, rkey = parts
+    # The app accepts only did:plc and did:web, though the DID grammar allows more.
+    if authority.startswith("did:"):
+        if not wolfram.did_is_supported(authority):
+            raise LinkError(f"at:// URI has an unsupported DID: {uri!r}")
     return authority, collection, rkey
 
 

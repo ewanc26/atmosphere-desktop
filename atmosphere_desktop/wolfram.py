@@ -208,8 +208,21 @@ class DpopProofOptions(Structure):
     ]
 
 
+class SyntaxAturi(Structure):
+    """wf_syntax_aturi: the parts point into `alloc`, freed by wf_syntax_aturi_free."""
+    _fields_ = [
+        ("authority", c_char_p),
+        ("collection", c_char_p),
+        ("record_key", c_char_p),
+        ("fragment", c_char_p),
+        ("alloc", c_void_p),
+    ]
+
+
 _SIGNATURES = {
     # name: (restype, argtypes)
+    "wf_syntax_aturi_parse": (c_int, [c_char_p, POINTER(SyntaxAturi)]),
+    "wf_syntax_aturi_free": (None, [POINTER(SyntaxAturi)]),
     "wf_oauth_string_free": (None, [c_void_p]),
     "wf_oauth_pkce_generate": (c_int, [POINTER(Pkce)]),
     "wf_oauth_dpop_key_generate": (c_int, [POINTER(c_void_p)]),
@@ -414,6 +427,27 @@ def handle_is_valid(handle) -> bool:
 
 def nsid_is_valid(nsid) -> bool:
     return _syntax("wf_syntax_nsid_is_valid", nsid)
+
+
+def aturi_parts(uri) -> tuple[str, str | None, str | None] | None:
+    """(authority, collection, record key) of a strict at:// URI, or None if
+    Wolfram refuses it. Wolfram also accepts a fragment, which is dropped."""
+    if not isinstance(uri, str) or "\x00" in uri:
+        return None
+    try:
+        raw = uri.encode("utf-8")
+    except UnicodeEncodeError:
+        return None
+    lib = _lib_or_raise()
+    parsed = SyntaxAturi()
+    if not lib.wf_syntax_aturi_parse(raw, byref(parsed)):
+        return None
+    try:
+        def text(value):
+            return value.decode() if value is not None else None
+        return text(parsed.authority), text(parsed.collection), text(parsed.record_key)
+    finally:
+        lib.wf_syntax_aturi_free(byref(parsed))
 
 
 def record_key_is_valid(key) -> bool:
