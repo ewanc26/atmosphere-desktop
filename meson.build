@@ -9,6 +9,9 @@ glib_dep = dependency('glib-2.0', version: '>= 2.74')
 gio_dep = dependency('gio-2.0', version: '>= 2.74')
 # libwolfram is a hard requirement, so the build refuses to run without it.
 wolfram_dep = dependency('wolfram', version: '>= 0.59.0')
+# keyring.c: the Secret Service, and the JSON form the secret is stored in.
+libsecret_dep = dependency('libsecret-1', version: '>= 0.18')
+json_glib_dep = dependency('json-glib-1.0', version: '>= 1.6')
 
 version_h = configure_file(
   input: 'src/version.h.in',
@@ -20,9 +23,9 @@ src_inc = include_directories('src')
 # One header and one stub source per Python module (src/<module>.h replaces
 # atmosphere_desktop/<module>.py). The stubs are replaced by the port, module
 # by module, and each module's test checks the header and the stub results.
-# links is ported and has its own test below.
+# links and keyring are ported and have their own tests below.
 am_modules = [
-  'wolfram', 'xrpc', 'keyring', 'accounts', 'search', 'notify',
+  'wolfram', 'xrpc', 'accounts', 'search', 'notify',
   'daemon', 'sync', 'session', 'oauth', 'atproto', 'post', 'media',
   'composer', 'cli', 'main',
 ]
@@ -51,7 +54,7 @@ am_core = static_library('am_core',
   ),
   version_h,
   include_directories: src_inc,
-  dependencies: [glib_dep, gio_dep, wolfram_dep])
+  dependencies: [glib_dep, gio_dep, wolfram_dep, libsecret_dep, json_glib_dep])
 
 test_version = executable('test_version', 'tests/c/test_version.c',
   link_with: am_core,
@@ -65,6 +68,17 @@ test_links = executable('test_links', 'tests/c/test_links.c',
   include_directories: src_inc,
   dependencies: [glib_dep, gio_dep, wolfram_dep])
 test('C links', test_links)
+
+# The Secret Service cases run on a private bus with a throwaway keyring: see
+# tests/c/private-bus.sh. They are never run against the login keyring.
+test_keyring = executable('test_keyring', 'tests/c/test_keyring.c',
+  link_with: am_core,
+  include_directories: src_inc,
+  dependencies: [glib_dep, libsecret_dep])
+test('C keyring', find_program('tests/c/private-bus.sh'),
+  args: ['--keyring', test_keyring],
+  depends: [test_keyring],
+  timeout: 120)
 
 foreach m : am_modules
   t = executable('test_' + m, 'tests/c/test_' + m + '.c',
