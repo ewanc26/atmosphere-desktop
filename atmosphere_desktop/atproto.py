@@ -1,8 +1,11 @@
 """AT Protocol transport, identity resolution and public profile data.
 
-Everything in this module is public and unauthenticated; signed-in calls
-live in session.py and reuse the transport here. The profile is read from the account's own PDS (com.atproto.repo.getRecord),
-so no AppView is needed.
+Wolfram (libwolfram) is the protocol layer: it makes every HTTP request, resolves
+handles and DIDs, and computes CIDs. This module maps its results onto the
+app's errors and reads the profile record. Everything here is public and
+unauthenticated; signed-in calls live in session.py and oauth.py. The profile
+is read from the account's own PDS (com.atproto.repo.getRecord), so no AppView
+is needed.
 
 Errors fall into two groups. TemporaryError means "nothing is known to be
 wrong with the profile; try again later" (offline, server trouble, account
@@ -12,25 +15,20 @@ the user should see.
 
 from __future__ import annotations
 
-import base64
-import hashlib
-import http.client
 import json
 import re
 import socket
-import ssl
-import time
-import urllib.error
 import urllib.parse
-import urllib.request
 from dataclasses import dataclass
+
+from . import wolfram
+from .xrpc import Http, HttpFailure, HttpStatus
 
 DEFAULT_PLC_URL = "https://plc.directory"
 # Used only when a handle has no HTTPS well-known file (e.g. DNS TXT handles).
 # The result is always checked against the DID document.
 DEFAULT_RESOLVER_URL = "https://public.api.bsky.app"
 USER_AGENT = "atmosphere-desktop/0.1 (+https://github.com/ewanc26/atmosphere-desktop)"
-TIMEOUT = 20  # per socket operation
 DEADLINE = 60  # whole response, so a server dripping bytes cannot stall the sync
 MAX_JSON_BYTES = 1 << 20
 MAX_BLOB_BYTES = 10 << 20
@@ -81,15 +79,6 @@ class Profile:
     avatar_mime: str | None
 
 
-class _HttpsOnlyRedirects(urllib.request.HTTPRedirectHandler):
-    max_redirections = 5
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        if not newurl.lower().startswith("https://") and req.full_url.lower().startswith("https://"):
-            raise ProfileError(f"{req.full_url}: refusing redirect to non-HTTPS {newurl}")
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
-
-
 class Client:
     def __init__(
         self,
@@ -100,14 +89,13 @@ class Client:
         self.plc_url = plc_url.rstrip("/")
         self.resolver_url = resolver_url.rstrip("/") if resolver_url else None
         self.ca_file = ca_file
-        self._ctx = ssl.create_default_context()
-        if ca_file:
-            self._ctx.load_verify_locations(cafile=ca_file)  # in addition to system CAs
-        self._opener = urllib.request.build_opener(
-            urllib.request.HTTPSHandler(context=self._ctx), _HttpsOnlyRedirects()
-        )
+        wolfram._lib_or_raise()  # libwolfram is required: fail here, not mid-sync
 
     # -- transport ---------------------------------------------------------
+
+    def _http(self, url: str, limit: int) -> Http:
+        return Http(url, max_bytes=limit, timeout=DEADLINE, ca_file=self.ca_file,
+                    user_agent=USER_AGENT)
 
     def request(self, url: str, limit: int, *, data: bytes | None = None,
                 headers: dict | None = None) -> tuple[bytes, str]:
@@ -117,40 +105,51 @@ class Client:
 
     def request_full(self, url: str, limit: int, *, data: bytes | None = None,
                      headers: dict | None = None) -> tuple[bytes, str, dict]:
-        """As `request`, and also the response headers (lower-cased names).
+        """As `request`, and also the response headers Wolfram keeps (lower-cased
+        names; only `dpop-nonce` today). The content type is not kept, so it is "".
 
-        An HTTP error carries those headers on the XrpcError as `.headers`,
-        which is where a DPoP nonce arrives."""
-        h = {"User-Agent": USER_AGENT, **(headers or {})}
-        req = urllib.request.Request(url, data=data, headers=h, method="POST" if data is not None else "GET")
+        An HTTP error carries the same headers on the XrpcError as `.headers`."""
+        headers = dict(headers or {})
         try:
-            with self._opener.open(req, timeout=TIMEOUT) as resp:
-                body = _read_limited(resp, limit, url)
-                ctype = resp.headers.get("Content-Type", "")
-                received = {k.lower(): v for k, v in resp.headers.items()}
-                expected = resp.headers.get("Content-Length")
-                # http.client returns a short body, not an error, when the
-                # connection closes early.
-                if expected and expected.isdigit() and int(expected) != len(body):
-                    raise NetworkError(f"{url}: connection closed after {len(body)} of {expected} bytes")
-        except urllib.error.HTTPError as e:
-            err = _http_error(url, e)
-            if isinstance(err, XrpcError):
-                err.headers = {k.lower(): v for k, v in e.headers.items()}
-            raise err from e
-        except urllib.error.URLError as e:
-            reason = e.reason
-            if isinstance(reason, ssl.SSLCertVerificationError):
-                # Not "offline": a real problem that should not be retried silently.
-                raise ProfileError(f"{url}: TLS certificate not trusted: {reason.verify_message}") from e
-            if isinstance(reason, socket.gaierror) and reason.errno == socket.EAI_NONAME:
+            with self._http(url, limit) as http:
+                if data is None:
+                    body, nonce = http.get(url, headers)
+                else:
+                    ctype = headers.pop("Content-Type", "application/json")
+                    nsid = urllib.parse.urlsplit(url).path.rpartition("/xrpc/")[2]
+                    if ctype != "application/json" and nsid:
+                        body, nonce = http.upload_blob(nsid, data, ctype, headers)
+                    else:
+                        # A procedure with no input still gets an empty JSON object.
+                        body, nonce = http.post(url, data.decode() or "{}", ctype, headers)
+        except HttpStatus as e:
+            raise self._status_error(url, e) from e
+        except HttpFailure as e:
+            raise self._failure(url, e) from e
+        return body, "", ({"dpop-nonce": nonce} if nonce else {})
+
+    @staticmethod
+    def _status_error(url: str, e: HttpStatus) -> ProfileError:
+        msg = f"{url}: HTTP {e.status}" + (f" {e.error}" if e.error else "")
+        if e.status in TEMPORARY_HTTP:
+            return NetworkError(msg)
+        err = XrpcError(msg, e.status, e.error)
+        if e.nonce:
+            err.headers = {"dpop-nonce": e.nonce}
+        return err
+
+    @staticmethod
+    def _failure(url: str, e: HttpFailure) -> ProfileError:
+        if e.kind == "tls":
+            # Not "offline": a real problem that should not be retried silently.
+            return ProfileError(f"{url}: TLS failure: {e}")
+        if e.kind == "network":
+            host = urllib.parse.urlsplit(url).hostname
+            if host and _host_does_not_exist(host):
                 # The name definitely does not exist. Being offline gives EAI_AGAIN instead.
-                raise ProfileError(f"{url}: host not found") from e
-            raise NetworkError(f"{url}: {reason}") from e
-        except (http.client.HTTPException, ssl.SSLError, OSError) as e:
-            # Timeouts, resets and truncated bodies part-way through a response.
-            raise NetworkError(f"{url}: {type(e).__name__}: {e}") from e
-        return body, ctype, received
+                return ProfileError(f"{url}: host not found")
+            return NetworkError(f"{url}: {e}")
+        return ProfileError(f"{url}: {e}")
 
     def _get(self, url: str, limit: int) -> tuple[bytes, str]:
         return self.request(url, limit)
@@ -188,21 +187,63 @@ class Client:
 
     # -- identity ----------------------------------------------------------
 
+    def _lookup_handle(self, handle: str) -> tuple[int, str | None]:
+        """Wolfram's (status, DID): DNS TXT first, then the HTTPS well-known file."""
+        with self._http(self.resolver_url or self.plc_url, 4096) as http:
+            return wolfram.resolve_handle(http.handle, handle)
+
+    def _lookup_did(self, did: str) -> tuple[int, int, str | None, str | None]:
+        """Wolfram's (status, HTTP status of a refusal, raw document, error text)."""
+        wolfram.set_plc_directory(self.plc_url)
+        with self._http(self.plc_url, MAX_JSON_BYTES) as http:
+            status, refused, raw = wolfram.did_document(http.handle, did)
+            return status, refused, raw, http.last_error()
+
+    def _wire_handle(self, handle: str) -> str:
+        status, did = self._lookup_handle(handle)
+        if status != wolfram.WF_OK or not did:
+            if status == wolfram.WF_NETWORK:
+                raise NetworkError(f"{handle}: handle lookup failed (wolfram status {status})")
+            raise ProfileError(f"{handle}: handle lookup failed (wolfram status {status})")
+        return did
+
+    def _wire_did_document(self, did: str) -> dict:
+        """The DID document, fetched by Wolfram (did:plc from this client's PLC directory)."""
+        status, refused, raw, detail = self._lookup_did(did)
+        if status == wolfram.WF_OK and raw is not None:
+            try:
+                doc = json.loads(raw)
+            except ValueError as e:
+                raise ProfileError(f"{did}: DID document is not JSON") from e
+            if not isinstance(doc, dict):
+                raise ProfileError(f"{did}: DID document is not an object")
+            return doc
+        if status == wolfram.WF_HTTP:
+            if refused == 410:
+                raise ProfileError(f"{did} has been deleted (tombstoned in the PLC directory)")
+            msg = f"{did}: DID lookup refused with HTTP {refused}"
+            if refused in TEMPORARY_HTTP:
+                raise NetworkError(msg)
+            raise XrpcError(msg, refused, None)
+        if status in (wolfram.WF_NETWORK, wolfram.WF_TIMEOUT):
+            raise NetworkError(f"{did}: DID lookup failed ({detail or f'wolfram status {status}'})")
+        raise ProfileError(f"{did}: DID lookup failed ({detail or f'wolfram status {status}'})")
+
     def resolve_handle(self, handle: str) -> str:
         """Resolve a handle to a DID.
 
-        Tries the HTTPS well-known method first. The standard library cannot
-        query DNS TXT records, so DNS-only handles fall back to the configured
-        resolver's com.atproto.identity.resolveHandle. Callers must still check
-        the DID document claims the handle.
+        Wolfram tries DNS TXT and then the HTTPS well-known file. When both fail
+        and a resolver is configured, its com.atproto.identity.resolveHandle is
+        asked as a last resort. Callers must still check the DID document
+        claims the handle.
         """
         handle = handle.lower().lstrip("@")
         if not HANDLE_RE.match(handle):
             raise ProfileError(f"not a valid handle: {handle!r}")
         try:
-            did = self.get_text(f"https://{handle}/.well-known/atproto-did")
+            did = self._wire_handle(handle)
             if not DID_RE.match(did):
-                raise ProfileError(f"{handle}: well-known file does not hold a DID")
+                raise ProfileError(f"{handle}: lookup did not return a DID")
         except ProfileError:
             if not self.resolver_url:
                 raise
@@ -216,17 +257,7 @@ class Client:
     def resolve_did(self, did: str) -> Identity:
         if not DID_RE.match(did):
             raise ProfileError(f"not a supported DID: {did!r}")
-        if did.startswith("did:plc:"):
-            try:
-                doc = self.get_json(f"{self.plc_url}/{did}")
-            except XrpcError as e:
-                if e.status == 410:
-                    raise ProfileError(f"{did} has been deleted (tombstoned in the PLC directory)") from e
-                raise
-        else:
-            # did:web:host[%3Aport]. Paths (further colons) are not allowed for atproto.
-            host = urllib.parse.unquote(did[len("did:web:"):])
-            doc = self.get_json(f"https://{host}/.well-known/did.json")
+        doc = self._wire_did_document(did)
         if doc.get("id") != did:
             raise ProfileError(f"DID document id does not match {did}")
         return Identity(did=did, handle=_doc_handle(doc), pds=_doc_pds(doc, did))
@@ -307,43 +338,26 @@ class Client:
         return data
 
 
-def _read_limited(resp, limit: int, url: str) -> bytes:
-    start, chunks, size = time.monotonic(), [], 0
-    while True:
-        chunk = resp.read(65536)
-        if not chunk:
-            return b"".join(chunks)
-        size += len(chunk)
-        if size > limit:
-            raise ProfileError(f"{url}: response larger than {limit} bytes")
-        if time.monotonic() - start > DEADLINE:
-            raise NetworkError(f"{url}: response took longer than {DEADLINE}s")
-        chunks.append(chunk)
-
-
-def _http_error(url: str, e: urllib.error.HTTPError) -> ProfileError:
-    error = None
+def _host_does_not_exist(host: str) -> bool:
+    """True when DNS says the name does not exist (EAI_NONAME), as opposed to
+    being unreachable (EAI_AGAIN, offline)."""
     try:
-        body = json.loads(e.read(65536))
-        error = body.get("error") if isinstance(body, dict) and isinstance(body.get("error"), str) else None
-    except (ValueError, OSError, http.client.HTTPException):
-        pass
-    msg = f"{url}: HTTP {e.code}" + (f" {error}" if error else "")
-    if e.code in TEMPORARY_HTTP:
-        return NetworkError(msg)
-    return XrpcError(msg, e.code, error)
+        socket.getaddrinfo(host, None)
+    except socket.gaierror as e:
+        return e.errno == socket.EAI_NONAME
+    except OSError:
+        return False
+    return False
 
 
 def cid_matches(cid: str, data: bytes) -> bool:
-    """Check data against a CIDv1 (base32, sha2-256). Unknown forms pass."""
-    try:
-        raw = base64.b32decode(cid[1:].upper() + "=" * (-len(cid[1:]) % 8))
-    except ValueError:
+    """Check data against a blob CID. Wolfram computes the CID of the bytes; only
+    the raw sha2-256 form (bafkrei...) is judged, other forms pass."""
+    if not CID_RE.match(cid):
         return False
-    # version 1, codec raw (0x55) or dag-pb/cbor are single-byte varints, then sha2-256 (0x12, 32)
-    if len(raw) == 36 and raw[0] == 0x01 and raw[2:4] == b"\x12\x20":
-        return raw[4:] == hashlib.sha256(data).digest()
-    return True
+    if not cid.startswith("bafkrei"):
+        return True
+    return wolfram.raw_cid(data) == cid
 
 
 def _doc_handle(doc: dict) -> str | None:

@@ -24,6 +24,13 @@ ENV_LIB = "ATMOSPHERE_WOLFRAM_LIB"
 PKCE_VERIFIER_MAX = 128
 PKCE_CHALLENGE_LEN = 43
 WF_OK = 0
+# wf_status values the app tells apart (include/wolfram/xrpc.h).
+WF_NETWORK = 3
+WF_HTTP = 4
+WF_PARSE = 5
+WF_NOT_FOUND = 6
+WF_TIMEOUT = 18
+WF_TLS = 28
 
 
 class WolframError(Exception):
@@ -32,6 +39,11 @@ class WolframError(Exception):
     def __init__(self, what: str, status: int):
         super().__init__(f"{what} failed (wolfram status {status})")
         self.status = status
+
+
+class Cid(Structure):
+    """Mirror of wf_cid (include/wolfram/repo/cid.h)."""
+    _fields_ = [("bytes", ctypes.c_ubyte * 36), ("len", c_size_t)]
 
 
 class StringList(Structure):
@@ -245,6 +257,11 @@ _SIGNATURES = {
                                          POINTER(ClientAuth), POINTER(SessionState),
                                          c_int64]),
     "wf_did_set_plc_directory": (c_int, [c_char_p]),
+    "wf_did_resolve_raw_status": (c_int, [c_void_p, c_char_p, POINTER(c_void_p),
+                                          POINTER(ctypes.c_long)]),
+    "wf_handle_resolve": (c_int, [c_void_p, c_char_p, POINTER(c_void_p)]),
+    "wf_cid_of_bytes": (c_int, [c_char_p, c_size_t, POINTER(Cid)]),
+    "wf_cid_to_string": (c_void_p, [POINTER(Cid)]),
     "wf_oauth_revoke": (c_int, [c_void_p, c_char_p, c_void_p, POINTER(ClientAuth), c_char_p]),
     "wf_xrpc_client_new": (c_void_p, [c_char_p]),
     "wf_xrpc_client_free": (None, [c_void_p]),
@@ -318,6 +335,57 @@ def _owned_string(lib, ptr) -> str | None:
     text = ctypes.cast(ptr, c_char_p).value.decode("utf-8")
     lib.wf_oauth_string_free(ptr)
     return text
+
+
+def _free(ptr) -> None:
+    """Release a heap string Wolfram returned (they are plain malloc memory)."""
+    _libc().free(ptr)
+
+
+_libc_handle = None
+
+
+def _libc():
+    global _libc_handle
+    if _libc_handle is None:
+        _libc_handle = ctypes.CDLL(ctypes.util.find_library("c"))
+        _libc_handle.free.argtypes = [c_void_p]
+        _libc_handle.free.restype = None
+    return _libc_handle
+
+
+def _take_string(ptr) -> str | None:
+    if not ptr:
+        return None
+    try:
+        return ctypes.cast(ptr, c_char_p).value.decode("utf-8", "replace")
+    finally:
+        _free(ptr)
+
+
+def resolve_handle(transport, handle: str) -> tuple[int, str | None]:
+    """(status, DID) from Wolfram's handle resolution: DNS TXT, then well-known."""
+    lib = _lib_or_raise()
+    out = c_void_p()
+    status = lib.wf_handle_resolve(transport, handle.encode(), byref(out))
+    return status, (_take_string(out.value) if status == WF_OK else None)
+
+
+def did_document(transport, did: str) -> tuple[int, int, str | None]:
+    """(status, HTTP status of a refusal or 0, raw DID document JSON)."""
+    lib = _lib_or_raise()
+    out = c_void_p()
+    http = ctypes.c_long(0)
+    status = lib.wf_did_resolve_raw_status(transport, did.encode(), byref(out), byref(http))
+    return status, http.value, (_take_string(out.value) if status == WF_OK else None)
+
+
+def raw_cid(data: bytes) -> str:
+    """The CID string of `data` as an AT Protocol blob (CIDv1, raw, sha2-256)."""
+    lib = _lib_or_raise()
+    cid = Cid()
+    _check(lib.wf_cid_of_bytes(data, len(data), byref(cid)), "CID")
+    return _take_string(lib.wf_cid_to_string(byref(cid))) or ""
 
 
 def pkce() -> tuple[str, str]:
@@ -449,7 +517,7 @@ def session_free(session: SessionState) -> None:
 
 
 __all__ = [
-    "ENV_LIB", "WolframError", "available", "unavailable_reason", "pkce",
+    "ENV_LIB", "WolframError", "resolve_handle", "did_document", "raw_cid", "available", "unavailable_reason", "pkce",
     "dpop_proof", "parse_server_metadata", "parse_client_metadata",
     "loopback_client_metadata", "session_from_json", "session_to_json", "session_free", "set_plc_directory", "revoke", "Metadata", "ServerMetadata", "ClientMetadata",
     "ClientAuth", "AuthorizationBeginOptions", "AuthorizationBeginResult",

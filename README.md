@@ -71,6 +71,11 @@ Everything that only reads public data works without signing in.
     which a minimal install may not pull in. Without it the post window and the
     file-manager "Post to Bluesky" action crash before showing anything.
 - For WebP images, your distribution's `webp-pixbuf-loader`
+- [libwolfram](https://github.com/ewanc26/wolfram), the C SDK for the AT
+  Protocol that makes every network request (version 0.58 or newer, built
+  with `cmake --install`). The loader finds it through the system library
+  path, or through `ATMOSPHERE_WOLFRAM_LIB` set to the library's path.
+  Without it the tool stops with a message saying so.
 - systemd, for the timer and background service (optional)
 
 No pip packages, and no root access, except for one file if you want GNOME
@@ -91,8 +96,8 @@ To post and get notifications, sign in. `login` opens your browser on your
 PDS's own sign-in page, so your password never reaches this app:
 
 ```sh
-atmosphere-desktop login                   # OAuth, in your browser (needs libwolfram)
-atmosphere-desktop login --app-password    # or an app password, if libwolfram is absent
+atmosphere-desktop login                   # OAuth, in your browser
+atmosphere-desktop login --app-password    # or an app password
 atmosphere-desktop notifications on
 make enable                               # again, so the service picks it up
 ```
@@ -156,7 +161,8 @@ Global options, which `set` also saves to the config:
 - `--plc-url URL`: PLC directory (default `https://plc.directory`)
 - `--resolver-url URL`: fallback handle resolver for DNS-only handles (default
   `https://public.api.bsky.app`; pass `""` to disable it)
-- `--ca-file FILE`: extra CA certificate, for test networks with a private CA
+- `--ca-file FILE`: CA certificates to trust instead of the system's, for test
+  networks with a private CA
 
 Further settings live in `~/.config/atmosphere-desktop/config.json`:
 
@@ -311,13 +317,15 @@ When several things go wrong at once, the most serious code wins.
   [Wolfram](https://github.com/ewanc26/wolfram), a C SDK for the AT Protocol,
   and this app calls it through a small ctypes binding
   (`atmosphere_desktop/wolfram.py`). The app itself only runs the browser
-  redirect and makes the DPoP-bound requests. When libwolfram is not installed,
-  `login --app-password` still works.
-- **Calls through Wolfram.** With libwolfram installed, every request to your
-  PDS (app-password sign-in and renewal, posting, search, notifications) goes
-  through Wolfram's XRPC transport, via `atmosphere_desktop/xrpc.py`. Without
-  it, the app uses its own standard-library HTTP code. The two paths give the
-  same results; the Wolfram one is the one tested live.
+  redirect and makes the DPoP-bound requests.
+- **Wolfram is the protocol layer.** libwolfram is required. Every request to
+  your PDS and to the PLC directory goes through Wolfram's HTTP transport
+  (`atmosphere_desktop/xrpc.py`), handles and DIDs are resolved by Wolfram
+  (DNS TXT, the HTTPS well-known file, did:plc and did:web), and an avatar is
+  checked against its CID with Wolfram's hashing. The Python standard library
+  makes no network requests of its own. A response over the size limit is
+  reported by Wolfram as a network failure, so the app treats it as temporary
+  and changes nothing.
 - **Sign-in.** The public client is a loopback client, the form the AT Protocol
   allows for desktop apps. Its `client_id` is
   `http://localhost?redirect_uri=http://127.0.0.1:PORT/callback&scope=atproto+transition:generic`.

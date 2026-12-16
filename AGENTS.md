@@ -4,7 +4,8 @@ Guidance for AI coding agents working in **atmosphere-desktop**.
 
 ## Project overview
 
-- Language: Python 3.10+ (standard library plus the distribution's PyGObject)
+- Language: Python 3.10+ (standard library plus the distribution's PyGObject),
+  with libwolfram (https://github.com/ewanc26/wolfram) as a hard requirement
 - Default branch: main
 - An AT Protocol layer for Linux desktops: one-way account sync through
   AccountsService, desktop notifications, posting and sharing, an `at://`
@@ -23,8 +24,12 @@ Guidance for AI coding agents working in **atmosphere-desktop**.
   account happen only on an explicit user action (posting).
 - Credentials go through `keyring.py` (Secret Service) only: never a file,
   log or command-line argument. Sign in with OAuth through libwolfram
-  (`atmosphere_desktop/oauth.py`, `wolfram.py`); app passwords are the fallback
-  when libwolfram is absent. Protocol code stays in Wolfram.
+  (`atmosphere_desktop/oauth.py`, `wolfram.py`); `login --app-password` is an
+  alternative sign-in, not a fallback. libwolfram is required: every HTTP
+  request, handle and DID resolution and CID check goes through it
+  (`xrpc.py`, `wolfram.py`), and the Python standard library makes no
+  network requests of its own. Protocol code stays in Wolfram: when it is
+  missing or wrong there, fix Wolfram rather than working around it here.
 - Desktop search must only send queries the user marked with `@`.
 - Run end-to-end tests only in throwaway VMs (see `tests/e2e/README.md`),
   never against real accounts or the host's trust store.

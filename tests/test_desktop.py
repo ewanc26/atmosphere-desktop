@@ -18,23 +18,6 @@ from atmosphere_desktop.keyring import MemoryStore
 from atmosphere_desktop.session import AuthError, Session
 
 
-# These tests fake the HTTP layer on Client. Route PDS calls through Client
-# here, so the fakes apply whether or not libwolfram is installed; the Wolfram
-# transport has its own tests in test_xrpc.py.
-_transport_patch = None
-
-
-def setUpModule():
-    global _transport_patch
-    _transport_patch = unittest.mock.patch("atmosphere_desktop.session.pds_transport",
-                                           side_effect=lambda client: client)
-    _transport_patch.start()
-
-
-def tearDownModule():
-    if _transport_patch is not None:
-        _transport_patch.stop()
-
 DID = "did:plc:abcdefghijklmnopqrstuvwx"
 OTHER = "did:plc:zzzzzzzzzzzzzzzzzzzzzzzz"
 IDENT = Identity(did=DID, handle="alice.test", pds="https://pds.test")
