@@ -235,18 +235,6 @@ on_name_lost (GDBusConnection *connection, const gchar *name, gpointer user_data
   g_main_loop_quit (d->loop);
 }
 
-/* Give the name back synchronously, so a daemon started next sees it free. */
-static void
-release_name (AmDaemon *d)
-{
-  g_autoptr (GVariant) reply = NULL;
-
-  reply = g_dbus_connection_call_sync (d->connection, "org.freedesktop.DBus", "/org/freedesktop/DBus",
-                                       "org.freedesktop.DBus", "ReleaseName",
-                                       g_variant_new ("(s)", AM_DAEMON_BUS_NAME), G_VARIANT_TYPE ("(u)"),
-                                       G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL);
-}
-
 /* -- worker threads ------------------------------------------------------ */
 
 /* Runs on the search worker. The result comes back to the main context. */
@@ -663,7 +651,6 @@ shutdown_service (AmDaemon *d)
       if (d->krunner_id != 0)
         g_dbus_connection_unregister_object (d->connection, d->krunner_id);
       d->gnome_id = d->krunner_id = 0;
-      release_name (d);
     }
   if (d->owner_id != 0)
     g_bus_unown_name (d->owner_id);

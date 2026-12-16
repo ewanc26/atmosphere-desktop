@@ -259,6 +259,32 @@ poll_once (gpointer user_data, GError **error)
   return 0;
 }
 
+/* The daemon gives the name back asynchronously, so wait until the bus no longer owns it
+ * before the next daemon asks for it. */
+static void
+wait_name_free (void)
+{
+  g_autoptr (GDBusConnection) conn = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, NULL);
+
+  for (gint i = 0; i < 500; i++)
+    {
+      g_autoptr (GError) error = NULL;
+      g_autoptr (GVariant) reply = g_dbus_connection_call_sync (conn, "org.freedesktop.DBus", "/org/freedesktop/DBus",
+                                                                "org.freedesktop.DBus", "NameHasOwner",
+                                                                g_variant_new ("(s)", AM_DAEMON_BUS_NAME),
+                                                                G_VARIANT_TYPE ("(b)"), G_DBUS_CALL_FLAGS_NONE,
+                                                                1000, NULL, &error);
+      gboolean owned = TRUE;
+
+      g_assert_no_error (error);
+      g_variant_get (reply, "(b)", &owned);
+      if (!owned)
+        return;
+      g_usleep (10 * 1000);
+    }
+  g_error ("the bus still owns %s", AM_DAEMON_BUS_NAME);
+}
+
 /* Build a daemon with the fake AppView, run it with body on a client thread, and check it quit. */
 static void
 run_fixture (Fixture *f, AmDaemonPollFunc poll, guint idle_exit_seconds, void (*body) (gpointer))
@@ -291,6 +317,7 @@ run_fixture (Fixture *f, AmDaemonPollFunc poll, guint idle_exit_seconds, void (*
   g_assert_no_error (error);
   g_assert_cmpint (rc, ==, 0);
   g_thread_join (client);
+  wait_name_free ();
 
   am_daemon_free (f->daemon);
   am_fake_server_free (f->appview);
@@ -339,6 +366,7 @@ test_idle_quit_without_notifications (void)
   g_assert_cmpint (am_daemon_run (daemon, &error), ==, 0);
   g_assert_no_error (error);
   g_assert_cmpint (g_get_monotonic_time () - start, <, 60 * G_USEC_PER_SEC);
+  wait_name_free ();
   am_daemon_free (daemon);
 }
 
