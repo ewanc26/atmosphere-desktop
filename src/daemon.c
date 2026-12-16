@@ -155,6 +155,39 @@ am_daemon_quit (AmDaemon *d)
     g_main_loop_quit (d->loop);
 }
 
+/* -- sources ---------------------------------------------------------------- */
+
+/* Attach source to the daemon's context, not the default one: the loop runs that context. */
+static guint
+attach_source (AmDaemon *d, GSource *source, GSourceFunc func)
+{
+  guint id;
+
+  g_source_set_callback (source, func, d, NULL);
+  id = g_source_attach (source, d->context);
+  g_source_unref (source);
+  return id;
+}
+
+static guint
+attach_timeout (AmDaemon *d, guint seconds, GSourceFunc func)
+{
+  return attach_source (d, g_timeout_source_new_seconds (seconds), func);
+}
+
+static void
+remove_source (AmDaemon *d, guint *id)
+{
+  GSource *source;
+
+  if (*id == 0)
+    return;
+  source = g_main_context_find_source_by_id (d->context, *id);
+  if (source != NULL)
+    g_source_destroy (source);
+  *id = 0;
+}
+
 /* -- the idle timer and the bus name -------------------------------------- */
 
 static gboolean
@@ -173,8 +206,8 @@ touch (AmDaemon *d)
 {
   if (d->poll != NULL)
     return;
-  g_clear_handle_id (&d->idle_source, g_source_remove);
-  d->idle_source = g_timeout_add_seconds (d->idle_exit_seconds, idle_quit, d);
+  remove_source (d, &d->idle_source);
+  d->idle_source = attach_timeout (d, d->idle_exit_seconds, idle_quit);
 }
 
 static void
@@ -404,7 +437,7 @@ poll_done (gpointer data)
   g_clear_error (&job->error);
   g_free (job);
   if (!d->quitting)
-    d->poll_source = g_timeout_add_seconds (delay, poll_tick, d);
+    d->poll_source = attach_timeout (d, delay, poll_tick);
   return G_SOURCE_REMOVE;
 }
 
@@ -642,8 +675,8 @@ static void
 shutdown_service (AmDaemon *d)
 {
   d->quitting = TRUE;
-  g_clear_handle_id (&d->idle_source, g_source_remove);
-  g_clear_handle_id (&d->poll_source, g_source_remove);
+  remove_source (d, &d->idle_source);
+  remove_source (d, &d->poll_source);
   if (d->connection != NULL)
     {
       if (d->gnome_id != 0)
@@ -676,7 +709,7 @@ am_daemon_run (AmDaemon *d, GError **error)
   d->owner_id = g_bus_own_name (G_BUS_TYPE_SESSION, AM_DAEMON_BUS_NAME, G_BUS_NAME_OWNER_FLAGS_NONE,
                                 on_bus_acquired, NULL, on_name_lost, d, NULL);
   if (d->poll != NULL)
-    g_idle_add (start_notifications, d);
+    attach_source (d, g_idle_source_new (), start_notifications);
   else
     touch (d);
   g_main_loop_run (d->loop);
