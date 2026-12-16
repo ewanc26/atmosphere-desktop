@@ -194,7 +194,9 @@ bus_body (gpointer user_data)
   {
     g_autoptr (GVariant) reply = call (conn, AM_DAEMON_KRUNNER_PATH, KRUNNER_IFACE, "Match",
                                        g_variant_new ("(s)", "alice"), "(a(sssida{sv}))");
-    g_assert_cmpuint (g_variant_n_children (g_variant_get_child_value (reply, 0)), ==, 0);
+    g_autoptr (GVariant) rows = g_variant_get_child_value (reply, 0);
+
+    g_assert_cmpuint (g_variant_n_children (rows), ==, 0);
     g_assert_cmpint (g_atomic_int_get (&f->searches), ==, 2);
   }
   {
@@ -216,16 +218,17 @@ bus_body (gpointer user_data)
     g_assert_cmpstr (subtext, ==, "@alice.test");
     g_assert_cmpint (g_atomic_int_get (&f->searches), ==, 3);
   }
-  call (conn, AM_DAEMON_KRUNNER_PATH, KRUNNER_IFACE, "Actions", NULL, "(a(sss))");
+  g_variant_unref (call (conn, AM_DAEMON_KRUNNER_PATH, KRUNNER_IFACE, "Actions", NULL, "(a(sss))"));
 
   /* Opening: a profile from KRunner and from the search provider, and a search page. */
-  call (conn, AM_DAEMON_KRUNNER_PATH, KRUNNER_IFACE, "Run", g_variant_new ("(ss)", DID, ""), "()");
-  call (conn, AM_DAEMON_GNOME_PATH, GNOME_IFACE, "ActivateResult",
-        g_variant_new ("(s^asu)", DID, none, 0u), "()");
-  call (conn, AM_DAEMON_GNOME_PATH, GNOME_IFACE, "LaunchSearch",
-        g_variant_new ("(^asu)", alice, 0u), "()");
-  call (conn, AM_DAEMON_GNOME_PATH, GNOME_IFACE, "LaunchSearch",
-        g_variant_new ("(^asu)", holiday, 0u), "()");
+  g_variant_unref (call (conn, AM_DAEMON_KRUNNER_PATH, KRUNNER_IFACE, "Run",
+                         g_variant_new ("(ss)", DID, ""), "()"));
+  g_variant_unref (call (conn, AM_DAEMON_GNOME_PATH, GNOME_IFACE, "ActivateResult",
+                         g_variant_new ("(s^asu)", DID, none, 0u), "()"));
+  g_variant_unref (call (conn, AM_DAEMON_GNOME_PATH, GNOME_IFACE, "LaunchSearch",
+                         g_variant_new ("(^asu)", alice, 0u), "()"));
+  g_variant_unref (call (conn, AM_DAEMON_GNOME_PATH, GNOME_IFACE, "LaunchSearch",
+                         g_variant_new ("(^asu)", holiday, 0u), "()"));
 
   g_mutex_lock (&f->lock);
   g_assert_cmpuint (f->opened->len, ==, 3);
