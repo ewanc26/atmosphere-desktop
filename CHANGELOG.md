@@ -6,6 +6,12 @@ is in `atmosphere_desktop/__init__.py` and printed by
 
 ## Unreleased
 
+### Fixed
+
+- `make install` records where libwolfram is, so the timer, the background
+  service and the desktop actions find it without a shell's environment or
+  `ldconfig`, and warns when it cannot be loaded.
+
 ### Changed
 
 - **libwolfram is now required.** Every HTTP request (PDS calls, the PLC

@@ -1,13 +1,14 @@
-"""ctypes binding to libwolfram's OAuth and DPoP functions.
+"""ctypes binding to libwolfram, the app's protocol layer.
 
-Wolfram (https://github.com/ewanc26/wolfram) owns the protocol code: PKCE,
-DPoP keys and proofs, pushed authorisation requests, the callback check and
-token refresh. This module only mirrors the C structs and calls them, using
-the standard library, so the app keeps no pip dependencies.
+Wolfram (https://github.com/ewanc26/wolfram) owns the protocol code: HTTP,
+handle and DID resolution, CIDs, PKCE, DPoP keys and proofs, pushed
+authorisation requests, the callback check and token refresh. This module and
+xrpc.py only mirror the C structs and call them, using the standard library,
+so the app keeps no pip dependencies.
 
-The library is found through ATMOSPHERE_WOLFRAM_LIB (a path) or the system
-loader. When it is missing, `available()` is False and the app signs in with
-app passwords instead.
+The library is required. It is found through ATMOSPHERE_WOLFRAM_LIB (a path)
+or the system loader; when it cannot be loaded, `available()` is False and the
+command line says why and stops.
 """
 
 from __future__ import annotations

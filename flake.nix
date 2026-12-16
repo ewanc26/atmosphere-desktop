@@ -26,10 +26,16 @@
               libsecret
               gtk4
               gnumake
+              # To build libwolfram, which the app and its tests require.
+              cmake
+              pkg-config
+              curl
+              openssl
             ];
 
             shellHook = ''
               echo "atmosphere-desktop dev shell ready (Python 3 + PyGObject)"
+              echo "Build libwolfram (README, Install) and set ATMOSPHERE_WOLFRAM_LIB."
             '';
           };
         }

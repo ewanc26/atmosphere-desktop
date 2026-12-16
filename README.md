@@ -72,16 +72,34 @@ Everything that only reads public data works without signing in.
     file-manager "Post to Bluesky" action crash before showing anything.
 - For WebP images, your distribution's `webp-pixbuf-loader`
 - [libwolfram](https://github.com/ewanc26/wolfram), the C SDK for the AT
-  Protocol that makes every network request (version 0.58 or newer, built
-  with `cmake --install`). The loader finds it through the system library
-  path, or through `ATMOSPHERE_WOLFRAM_LIB` set to the library's path.
-  Without it the tool stops with a message saying so.
+  Protocol that makes every network request. It needs Wolfram at commit
+  `18dfabe` or later; the 0.58.0 release is too old. See "Install".
 - systemd, for the timer and background service (optional)
 
 No pip packages, and no root access, except for one file if you want GNOME
 search.
 
 ## Install
+
+First install libwolfram, here into `~/.local`. Building it needs `git`,
+`cmake`, `pkg-config`, a C and C++ compiler and the libcurl and OpenSSL
+headers (Debian/Ubuntu: `sudo apt install git cmake pkg-config gcc g++
+libcurl4-openssl-dev libssl-dev`; Fedora: `sudo dnf install git cmake
+pkgconf-pkg-config gcc gcc-c++ libcurl-devel openssl-devel`).
+
+```sh
+git clone https://github.com/ewanc26/wolfram
+cd wolfram
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON \
+  -DWOLFRAM_BUILD_TESTS=OFF -DWOLFRAM_BUILD_EXAMPLES=OFF \
+  -DCMAKE_INSTALL_PREFIX="$HOME/.local"
+cmake --build build -j4 && cmake --install build
+cd ..
+```
+
+`make install` below records where the library is (`~/.local` or
+`/usr/local`), so the timer and desktop actions find it too. For anywhere
+else, pass `WOLFRAM_LIB=/path/to/libwolfram.so` to `make install`.
 
 ```sh
 git clone https://github.com/ewanc26/atmosphere-desktop

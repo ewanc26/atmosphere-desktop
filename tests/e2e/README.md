@@ -188,6 +188,25 @@ with `atmosphere-desktop login --password-stdin`.
   type with a Clutter virtual pointer and keyboard created through `Eval`
   (`imports.gi.Clutter.get_default_backend().get_default_seat()`).
 
+## Wolfram protocol layer (#36)
+
+Run on Ubuntu 24.04 (OrbStack) against the full-stack sandbox, with libwolfram
+built in the VM from the Wolfram commit that CI pins.
+
+- Unit suite: 171 tests, OK, none skipped.
+- App password: link, sync, sign-in, text post, image post, notification check,
+  logout.
+- OAuth: sign-in, text post, image post, notification check through the
+  AppView proxy, logout. The consent page was approved by a script calling the
+  PDS's `/@atproto/oauth-provider/~api/sign-in` and `consent` endpoints, not in
+  a browser.
+- OAuth refresh: the stored session was marked expired before each of two
+  posts. Both succeeded, so the rotated refresh token was saved.
+- Not run: a graphical session, KDE, or a real browser sign-in.
+
+The older results below predate #36. Where they mention `WolframPds` or an
+app-password fallback, neither exists any more.
+
 ## OAuth and app-password results
 
 What was run, and on which machine. Nothing here is claimed beyond that.
