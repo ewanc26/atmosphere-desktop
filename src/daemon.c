@@ -346,7 +346,7 @@ search_done (gpointer data)
               g_variant_builder_add (&extra, "{sv}", "subtext", g_variant_new_string (subtitle != NULL ? subtitle : ""));
               dict = g_variant_builder_end (&extra);
               g_variant_builder_add_value (&builder,
-                                           g_variant_new ("(sssida@a{sv})", did, title != NULL ? title : "", "im-user",
+                                           g_variant_new ("(sssid@a{sv})", did, title != NULL ? title : "", "im-user",
                                                           (gint32) 30, 0.9 - (gdouble) i * 0.05, dict));
               g_free (title);
               g_free (subtitle);
