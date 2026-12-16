@@ -65,6 +65,9 @@ gboolean am_oauth_session_logout (AmOAuthSession *session, GError **error);
 
 void am_oauth_session_free (AmOAuthSession *session);
 
+/* The account DID the session belongs to. Borrowed from the session. */
+const gchar *am_oauth_session_did (const AmOAuthSession *session);
+
 /* XRPC call helpers shared with session.c. */
 
 /* The query string (without '?') for params: lists repeat, booleans are lower case, None is left out. */

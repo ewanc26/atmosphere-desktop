@@ -48,7 +48,7 @@ The Python lines are from `main` at the start of this plan.
 | `session.py` | 149 | `session.c`: session state on top of libwolfram sessions | libwolfram |
 | `oauth.py` | 325 | `oauth.c`: loopback redirect listener | GSocketService, libwolfram |
 | `atproto.py` | 389 | `atproto.c`: record and profile reads and writes | libwolfram |
-| `post.py` | 161 | `post.c`: text, facets and the 300-grapheme check | libwolfram (grapheme count from Wolfram #369) |
+| `post.py` | 161 | `post.c`: text, facets and the 300-grapheme check | libwolfram (`wf_richtext_grapheme_clusters`, Wolfram #372) |
 | `media.py` | 185 | `media.c`: image checks and resizing | GdkPixbuf |
 | `composer.py` | 139 | `composer.c`: the post window | GTK 4 |
 | `cli.py` | 441 | `cli.c`: subcommands | GOptionContext |
@@ -137,12 +137,24 @@ The `cli`, the launcher and the systemd units are ported last, in E.
   `src/atmosphere-desktop.c`, tested by `tests/c/test_cli.c` and `tests/c/test_main.c`.
   `set`, `unlink`, `login`, `logout`, `open` and `notifications` are in C. `sync`,
   `status`, `post`, `compose` and `daemon` still run in Python through
-  `scripts/atmosphere-desktop-python.in`, because `sync.c`, `post.c`, `composer.c`,
-  `media.c` and `daemon.c` are not ported yet. `cli.py` and the Python launcher stay
+  `scripts/atmosphere-desktop-python.in`, because `sync.c` and `composer.c`
+  are not ported yet. `cli.py` and the Python launcher stay
   until those are ported. The systemd units point at the C binary. The GNOME and KDE
   on-screen checks (notifications, search providers) are not done yet: they need
   the C daemon running in a desktop session, which the `daemon` cut-over provides.
-- Group A, `media`, and the libwolfram-direct part of `wolfram`: not started.
+- Group A, `media`: ported to `src/media.c`, tested by `tests/c/test_media.c`
+  (JPEG and PNG metadata removal, dimensions, EXIF orientation, and the
+  GdkPixbuf re-encode and shrink, which uses `gdk-pixbuf-2.0`). `media.py` stays
+  until `post.py` and `tests/test_desktop.py` no longer import it.
+- Group C, `post`: ported to `src/post.c`, tested by `tests/c/test_post.c`
+  (facets, limits, and publishing against a local fake PDS; mention handles are
+  resolved through `am_atproto_resolve_handle`, and the publish tests use no
+  mention, since that lookup goes to DNS). `post.py` stays until `composer.py`,
+  `cli.py` and `tests/test_desktop.py` no longer import it. The post window
+  (`composer.py`) is not ported yet, and its GNOME and KDE checks are not done.
+  The 300-grapheme limit uses libwolfram's `wf_richtext_grapheme_clusters`,
+  which needs the pin at `495d534` (Wolfram main after #372).
+- Group A, the libwolfram-direct part of `wolfram`: not started.
 - Group B, the response shaping of `xrpc`, and every other module: not started.
 
 ## Landing and testing

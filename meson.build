@@ -12,6 +12,8 @@ wolfram_dep = dependency('wolfram', version: '>= 0.59.0')
 # keyring.c: the Secret Service, and the JSON form the secret is stored in.
 libsecret_dep = dependency('libsecret-1', version: '>= 0.18')
 json_glib_dep = dependency('json-glib-1.0', version: '>= 1.6')
+# media.c: re-encoding and shrinking images for a post.
+gdk_pixbuf_dep = dependency('gdk-pixbuf-2.0', version: '>= 2.36')
 
 version_h = configure_file(
   input: 'src/version.h.in',
@@ -23,11 +25,11 @@ src_inc = include_directories('src')
 # One header and one stub source per Python module (src/<module>.h replaces
 # atmosphere_desktop/<module>.py). The stubs are replaced by the port, module
 # by module, and each module's test checks the header and the stub results.
-# links, keyring, accounts, oauth, session, atproto, notify, search and daemon are ported and have their own tests below.
+# links, keyring, accounts, oauth, session, atproto, notify, search, daemon, post and media are ported and have their own tests below.
 # cli and main are ported too (tests below).
 am_modules = [
   'wolfram', 'xrpc',
-  'sync', 'post', 'media',
+  'sync',
   'composer',
 ]
 
@@ -55,7 +57,7 @@ am_core = static_library('am_core',
   ),
   version_h,
   include_directories: src_inc,
-  dependencies: [glib_dep, gio_dep, wolfram_dep, libsecret_dep, json_glib_dep])
+  dependencies: [glib_dep, gio_dep, wolfram_dep, libsecret_dep, json_glib_dep, gdk_pixbuf_dep])
 
 test_version = executable('test_version', 'tests/c/test_version.c',
   link_with: am_core,
@@ -148,6 +150,20 @@ test('C daemon', find_program('tests/c/private-bus.sh'),
   args: [test_daemon],
   depends: [test_daemon],
   timeout: 180)
+
+# post.c and the post tests use a local fake PDS for publishing (never a real one). Mention
+# resolution is a callback in the tests: handle lookups go to DNS.
+test_post = executable('test_post', 'tests/c/test_post.c',
+  link_with: [am_core, am_fake_server],
+  include_directories: src_inc,
+  dependencies: [glib_dep, gio_dep, wolfram_dep, libsecret_dep, json_glib_dep, gdk_pixbuf_dep])
+test('C post', test_post, timeout: 120)
+
+test_media = executable('test_media', 'tests/c/test_media.c',
+  link_with: am_core,
+  include_directories: src_inc,
+  dependencies: [glib_dep, gdk_pixbuf_dep])
+test('C media', test_media, timeout: 120)
 
 foreach m : am_modules
   t = executable('test_' + m, 'tests/c/test_' + m + '.c',

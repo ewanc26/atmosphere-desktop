@@ -995,6 +995,12 @@ am_oauth_session_logout (AmOAuthSession *session, GError **error)
   return ok;
 }
 
+const gchar *
+am_oauth_session_did (const AmOAuthSession *session)
+{
+  return session->did;
+}
+
 void
 am_oauth_session_free (AmOAuthSession *session)
 {

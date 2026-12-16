@@ -10,7 +10,7 @@ permissions:
 
 env:
   # libwolfram is required. Pinned to a commit; raise it on purpose, not by drift.
-  WOLFRAM_REF: e9e073a7534febcb4ba09ad155f9f0fc3c5c8c79  # wolfram main after #371; 0.59.0 or later
+  WOLFRAM_REF: 495d534aaeaa6baee2e532383d36a4da4eed3e46  # wolfram main after #372 (grapheme clusters); 0.59.0 or later
 
 jobs:
   system-python:
@@ -21,7 +21,7 @@ jobs:
       - uses: ./.github/actions/libwolfram
         with:
           ref: ${{ env.WOLFRAM_REF }}
-      - run: sudo apt-get update && sudo apt-get install -y python3-gi gir1.2-gdkpixbuf-2.0 meson ninja-build libglib2.0-dev libsecret-1-dev libjson-glib-dev dbus-daemon gnome-keyring
+      - run: sudo apt-get update && sudo apt-get install -y python3-gi gir1.2-gdkpixbuf-2.0 meson ninja-build libglib2.0-dev libsecret-1-dev libjson-glib-dev libgdk-pixbuf-2.0-dev dbus-daemon gnome-keyring
       - run: make check PYTHON=/usr/bin/python3
 
   oldest-python:
@@ -37,5 +37,5 @@ jobs:
       - uses: ./.github/actions/libwolfram
         with:
           ref: ${{ env.WOLFRAM_REF }}
-      - run: sudo apt-get update && sudo apt-get install -y meson ninja-build libglib2.0-dev libsecret-1-dev libjson-glib-dev dbus-daemon gnome-keyring
+      - run: sudo apt-get update && sudo apt-get install -y meson ninja-build libglib2.0-dev libsecret-1-dev libjson-glib-dev libgdk-pixbuf-2.0-dev dbus-daemon gnome-keyring
       - run: make check
