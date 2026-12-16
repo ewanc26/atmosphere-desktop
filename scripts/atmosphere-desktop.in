@@ -1,6 +1,12 @@
 #!/usr/bin/python3
 # Uses the system Python so the distribution's PyGObject is available.
+import os
 import sys
+
+# Where `make install` found libwolfram. The timer, the D-Bus service and the
+# desktop actions do not inherit a shell's environment, so it is recorded here.
+if "@WOLFRAM_LIB@":
+    os.environ.setdefault("ATMOSPHERE_WOLFRAM_LIB", "@WOLFRAM_LIB@")
 
 sys.path.insert(0, "@LIBDIR@")
 from atmosphere_desktop.cli import main

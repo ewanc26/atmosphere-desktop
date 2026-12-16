@@ -9,9 +9,13 @@ UNITDIR ?= $(HOME)/.config/systemd/user
 # GNOME Shell only reads search providers from system data directories.
 GNOME_SEARCH_DIR ?= /usr/local/share/gnome-shell/search-providers
 PYTHON  ?= python3
+# libwolfram, recorded in the launcher. Leave empty when ldconfig knows it.
+WOLFRAM_LIB ?= $(or $(ATMOSPHERE_WOLFRAM_LIB),$(firstword $(wildcard \
+	$(HOME)/.local/lib/libwolfram.so $(HOME)/.local/lib/*/libwolfram.so \
+	$(HOME)/.local/lib64/libwolfram.so /usr/local/lib/libwolfram.so /usr/local/lib64/libwolfram.so)))
 
 APP = uk.ewancroft.AtmosphereDesktop
-SUBST = sed -e 's|@BINDIR@|$(BINDIR)|g' -e 's|@LIBDIR@|$(LIBDIR)|g'
+SUBST = sed -e 's|@BINDIR@|$(BINDIR)|g' -e 's|@LIBDIR@|$(LIBDIR)|g' -e 's|@WOLFRAM_LIB@|$(WOLFRAM_LIB)|g'
 
 .PHONY: all check install uninstall enable disable install-gnome-search uninstall-gnome-search
 
@@ -43,6 +47,8 @@ install:
 	$(SUBST) data/post-to-bluesky.nemo_action.in > $(DESTDIR)$(DATADIR)/nemo/actions/post-to-bluesky.nemo_action
 	-[ -n "$(DESTDIR)" ] || update-desktop-database -q $(DATADIR)/applications 2>/dev/null
 	-[ -n "$(DESTDIR)" ] || xdg-mime default $(APP).Open.desktop x-scheme-handler/at 2>/dev/null
+	@ATMOSPHERE_WOLFRAM_LIB="$(WOLFRAM_LIB)" PYTHONDONTWRITEBYTECODE=1 $(PYTHON) -c \
+		'from atmosphere_desktop import wolfram; r = wolfram.unavailable_reason(); r and print("WARNING: " + r + "; atmosphere-desktop will not run until libwolfram is installed (see README, Install)")'
 	@echo "Installed. Next: atmosphere-desktop set <did> && make enable"
 	@echo "GNOME search needs one system file: sudo make install-gnome-search"
 
