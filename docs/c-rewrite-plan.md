@@ -76,6 +76,14 @@ The `wolfram` and `xrpc` modules are not ported as such: the C code calls
 libwolfram directly, so their groups collapse into libwolfram use in B and C.
 The `cli`, the launcher and the systemd units are ported last, in E.
 
+## Status
+
+- Plan, AGENTS.md rules and Meson build: done.
+- Group B, `links`: ported to `src/links.c`, tested by `tests/c/test_links.c`.
+  `links.py` stays until `notify.py`, `daemon.py`, `cli.py` and
+  `tests/test_desktop.py` no longer import it.
+- Group B, the response shaping of `xrpc`, and every other module: not started.
+
 ## Landing and testing
 
 Each group is tested before the rewrite merges: the GLib tests under
