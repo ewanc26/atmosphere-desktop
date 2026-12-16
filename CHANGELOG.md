@@ -12,6 +12,10 @@ is in `atmosphere_desktop/__init__.py` and printed by
   parsed by libwolfram's `wf_space_uri_parse`. `open` recognises and checks
   them, then refuses with a message, since the app has no web address for
   space records yet. Spaces are beta upstream, so the form may change.
+- The start of the move from Python to C (`docs/c-rewrite-plan.md`): a Meson
+  build (`meson.build`) that links libwolfram through pkg-config, and a first
+  test that checks the C version against the Python package's `__version__`.
+  `make check` runs it with the Python tests. Nothing a user runs has changed.
 
 ### Fixed
 

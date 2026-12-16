@@ -30,3 +30,7 @@ runs:
         test -n "$lib"
         echo "ATMOSPHERE_WOLFRAM_LIB=$lib" >> "$GITHUB_ENV"
         echo "LD_LIBRARY_PATH=$(dirname "$lib")${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
+        # Meson finds libwolfram through its pkg-config file.
+        pc="$(find "$prefix" -name wolfram.pc | head -n1)"
+        test -n "$pc"
+        echo "PKG_CONFIG_PATH=$(dirname "$pc")${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}" >> "$GITHUB_ENV"
