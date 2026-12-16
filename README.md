@@ -261,6 +261,10 @@ Further settings live in `~/.config/atmosphere-desktop/config.json`:
   leaving out types you turned off.
 - Post text is shown as plain text: markup in a post cannot style or hide
   anything in the notification.
+- **Muted and blocked accounts.** Likes, reposts, replies, mentions, quotes
+  and follows from an account you mute or block, or that blocks you, are never
+  shown. Their mute and block lists are read at sign-in and again every 15
+  minutes. Nothing is changed on your account.
 - Offline or server trouble: the service waits longer between tries (up to 30
   minutes) and catches up when it can.
 
