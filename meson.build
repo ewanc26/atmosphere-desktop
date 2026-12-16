@@ -24,10 +24,11 @@ src_inc = include_directories('src')
 # atmosphere_desktop/<module>.py). The stubs are replaced by the port, module
 # by module, and each module's test checks the header and the stub results.
 # links, keyring, accounts, oauth, session, atproto, notify, search and daemon are ported and have their own tests below.
+# cli and main are ported too (tests below).
 am_modules = [
   'wolfram', 'xrpc',
   'sync', 'post', 'media',
-  'composer', 'cli', 'main',
+  'composer',
 ]
 
 am_core = static_library('am_core',
@@ -155,3 +156,27 @@ foreach m : am_modules
     dependencies: [glib_dep])
   test('C ' + m + ' stubs', t)
 endforeach
+
+# cli and main: the subcommands run against the local config and the libwolfram
+# syntax checks only. No test signs in, sends a post or reaches the network: the
+# commands that would are not run by the tests (see the VM notes in the PR).
+test_cli = executable('test_cli', 'tests/c/test_cli.c',
+  link_with: am_core,
+  include_directories: src_inc,
+  dependencies: [glib_dep, gio_dep, wolfram_dep, libsecret_dep, json_glib_dep])
+test('C cli', test_cli, timeout: 120)
+
+test_main = executable('test_main', 'tests/c/test_main.c',
+  link_with: am_core,
+  include_directories: src_inc,
+  dependencies: [glib_dep, gio_dep, wolfram_dep, libsecret_dep, json_glib_dep])
+test('C main', test_main, timeout: 120)
+
+# The program. install_rpath is the RUNPATH that the copy in BINDIR keeps: make install
+# copies the binary and does not relink it, so units and desktop actions (which do not
+# inherit LD_LIBRARY_PATH) find libwolfram from pkg-config's libdir.
+executable('atmosphere-desktop', 'src/atmosphere-desktop.c',
+  link_with: am_core,
+  include_directories: src_inc,
+  dependencies: [glib_dep, gio_dep, wolfram_dep, libsecret_dep, json_glib_dep],
+  install_rpath: wolfram_dep.get_variable(pkgconfig: 'libdir'))

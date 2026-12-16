@@ -63,7 +63,8 @@ Everything that only reads public data works without signing in.
 
 - Linux with a mainstream desktop (anything with AccountsService and a
   notification server, which is all of them)
-- Python 3.10 or newer, and GObject bindings from your distribution:
+- Python 3.10 or newer, for the subcommands still in Python (`sync`, `status`, `post`,
+  `compose` and `daemon`), and GObject bindings from your distribution:
   - Debian/Ubuntu: `sudo apt install python3-gi gir1.2-secret-1 gir1.2-gtk-4.0 accountsservice`
   - Fedora: `sudo dnf install python3-gobject libsecret gtk4 mesa-libGLES accountsservice`
   - Arch: `sudo pacman -S python-gobject libsecret gtk4 accountsservice`
@@ -74,6 +75,11 @@ Everything that only reads public data works without signing in.
 - [libwolfram](https://github.com/ewanc26/wolfram), the C SDK for the AT
   Protocol that makes every network request. It needs Wolfram 0.59.0 or
   later. See "Install".
+- To build the program: meson, ninja, gcc, and the development files for GLib, GIO,
+  libsecret-1 and json-glib-1.0 (Debian/Ubuntu: `sudo apt install meson ninja-build gcc
+  pkg-config libglib2.0-dev libsecret-1-dev libjson-glib-dev`)
+  - Fedora: `sudo dnf install meson ninja-build gcc pkgconfig glib2-devel libsecret-devel json-glib-devel`
+  - Arch: `sudo pacman -S meson ninja gcc pkgconfig glib2 libsecret json-glib`
 - systemd, for the timer and background service (optional)
 
 No pip packages, and no root access, except for one file if you want GNOME
@@ -101,6 +107,9 @@ cd ..
 `make install` below records where the library is (`~/.local` or
 `/usr/local`), so the timer and desktop actions find it too. For anywhere
 else, pass `WOLFRAM_LIB=/path/to/libwolfram.so` to `make install`.
+The program is built with Meson, which finds libwolfram through its pkg-config
+file. If libwolfram is in `~/.local`, set
+`PKG_CONFIG_PATH=$HOME/.local/lib/pkgconfig` (or `lib64/pkgconfig`) before `make install`.
 
 ```sh
 git clone https://github.com/ewanc26/atmosphere-desktop
@@ -134,6 +143,9 @@ removes the keyring entry; delete
 the rest.
 
 For a system-wide install: `sudo make install PREFIX=/usr/local UNITDIR=/usr/lib/systemd/user`.
+Build as your own user first, so the program is not built as root: `make build-c`,
+then the `sudo` install. Building needs meson, ninja, gcc and the GLib, libsecret and
+json-glib development files (see Requirements).
 
 Renamed from atproto-user-sync: if you installed that, run `make uninstall`
 from this checkout first (it removes the old command, units and desktop
