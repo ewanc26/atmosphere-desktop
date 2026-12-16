@@ -12,6 +12,10 @@ is in `atmosphere_desktop/__init__.py` and printed by
   package, D-Bus name (`uk.ewancroft.AtmosphereDesktop`), desktop files and
   systemd units. Existing config, state and keyring entries under the old
   name are still read; see the README for the migration steps.
+- The default `appview` is still production's AppView. Sandboxes and other
+  non-production PDSes must set `appview` to their own AppView DID, as
+  documented in the README; proxied notification calls fail with HTTP 500
+  otherwise.
 
 ### Added
 
