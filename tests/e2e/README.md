@@ -194,10 +194,12 @@ What was run, and on which machine. Nothing here is claimed beyond that.
 
 **Verified**
 
-- **Unit suite:** macOS 3.9 with no libwolfram: 6 skipped, OK. macOS with
-  libwolfram: 139 run, 1 skipped, OK. Python 3.10 in `python:3.10-slim`, no
-  libwolfram: 139 run, 8 skipped, OK. Ubuntu 24.04 system Python with libwolfram
-  built from source in the VM: 139 run, OK.
+- **Unit suite, latest round** (#32 and #34 combined, libwolfram from Wolfram
+  #361): Python 3.10.22 in `python:3.10-slim` as a non-root user, libwolfram
+  built in the container: 154 run, 2 skipped, OK. Ubuntu 24.04.5 system Python
+  3.12.3 with GdkPixbuf 2.42.10 and libwolfram: 154 run, 1 skipped, OK. macOS,
+  #34 alone: Python 3.9 without libwolfram, `make check` OK (6 skipped); earlier
+  in the round, Python 3.12 with libwolfram: 151 run, 2 skipped, OK.
 - **OAuth sign-in:** Fedora 44 KDE VM against the full-stack sandbox, sign-in
   through the browser, session kept in the keyring. Post, image post, and
   notification check over OAuth also worked there (earlier round).
