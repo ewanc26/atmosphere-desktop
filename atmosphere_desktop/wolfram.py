@@ -219,10 +219,25 @@ class SyntaxAturi(Structure):
     ]
 
 
+class SpaceUri(Structure):
+    """wf_space_uri: every string is owned and freed by wf_space_uri_free.
+    The author, collection and record key are NULL in a space reference."""
+    _fields_ = [
+        ("authority", c_char_p),
+        ("type", c_char_p),
+        ("skey", c_char_p),
+        ("author", c_char_p),
+        ("collection", c_char_p),
+        ("rkey", c_char_p),
+    ]
+
+
 _SIGNATURES = {
     # name: (restype, argtypes)
     "wf_syntax_aturi_parse": (c_int, [c_char_p, POINTER(SyntaxAturi)]),
     "wf_syntax_aturi_free": (None, [POINTER(SyntaxAturi)]),
+    "wf_space_uri_parse": (c_int, [c_char_p, POINTER(SpaceUri)]),
+    "wf_space_uri_free": (None, [POINTER(SpaceUri)]),
     "wf_oauth_string_free": (None, [c_void_p]),
     "wf_oauth_pkce_generate": (c_int, [POINTER(Pkce)]),
     "wf_oauth_dpop_key_generate": (c_int, [POINTER(c_void_p)]),
@@ -443,11 +458,34 @@ def aturi_parts(uri) -> tuple[str, str | None, str | None] | None:
     if not lib.wf_syntax_aturi_parse(raw, byref(parsed)):
         return None
     try:
-        def text(value):
-            return value.decode() if value is not None else None
-        return text(parsed.authority), text(parsed.collection), text(parsed.record_key)
+        return _text(parsed.authority), _text(parsed.collection), _text(parsed.record_key)
     finally:
         lib.wf_syntax_aturi_free(byref(parsed))
+
+
+def space_uri_parts(uri) -> tuple[str, str, str, str | None, str | None, str | None] | None:
+    """(authority, type, skey, author, collection, rkey) of an at:space/ URI,
+    with the last three None for a space reference, or None if Wolfram refuses
+    it. A query or a fragment is refused."""
+    if not isinstance(uri, str) or "\x00" in uri:
+        return None
+    try:
+        raw = uri.encode("utf-8")
+    except UnicodeEncodeError:
+        return None
+    lib = _lib_or_raise()
+    parsed = SpaceUri()
+    if lib.wf_space_uri_parse(raw, byref(parsed)) != WF_OK:
+        return None
+    try:
+        return (_text(parsed.authority), _text(parsed.type), _text(parsed.skey),
+                _text(parsed.author), _text(parsed.collection), _text(parsed.rkey))
+    finally:
+        lib.wf_space_uri_free(byref(parsed))
+
+
+def _text(value) -> str | None:
+    return value.decode() if value is not None else None
 
 
 def record_key_is_valid(key) -> bool:

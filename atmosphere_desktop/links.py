@@ -52,8 +52,35 @@ def parse_at_uri(uri: str) -> tuple[str, str | None, str | None]:
     return authority, collection, rkey
 
 
+SPACE_PREFIX = "at:space/"
+
+
+def is_space_uri(uri: str) -> bool:
+    return uri.strip()[:len(SPACE_PREFIX)].lower() == SPACE_PREFIX
+
+
+def parse_space_uri(uri: str) -> tuple[str, str, str, str | None, str | None, str | None]:
+    """(authority, type, skey, author, collection, rkey) from an
+    at:space/authority/type/skey[/author/collection/rkey] link. The last three
+    are None for a space reference. Spaces are beta upstream, so the form may change."""
+    uri = uri.strip()
+    if not is_space_uri(uri):
+        raise LinkError(f"not an at:space/ URI: {uri!r}")
+    # As for at:// links, a query, a fragment and percent-encoding are not part of the URI.
+    clean = SPACE_PREFIX + urllib.parse.unquote(uri[len(SPACE_PREFIX):].split("?", 1)[0].split("#", 1)[0])
+    parts = wolfram.space_uri_parts(clean)
+    if parts is None:
+        raise LinkError(f"malformed at:space/ URI: {uri!r}")
+    return parts
+
+
 def web_url(uri: str, web_client: str = DEFAULT_WEB_CLIENT,
             record_viewer: str = DEFAULT_RECORD_VIEWER) -> str:
+    if is_space_uri(uri):
+        # This app has no web address for space records, so a valid link is
+        # refused rather than sent to a web client that may not show it.
+        parse_space_uri(uri)
+        raise LinkError(f"{uri.strip()!r} addresses a record in an AT Protocol Space, which has no web address")
     authority, collection, rkey = parse_at_uri(uri)
     q = urllib.parse.quote
     if collection is None:

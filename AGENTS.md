@@ -34,6 +34,9 @@ Guidance for AI coding agents working in **atmosphere-desktop**.
   (`xrpc.py`, `wolfram.py`), and the app's own code makes no network
   requests of its own; GLib and GIO networking is not used for protocol traffic. Protocol code stays in Wolfram: when it is
   missing or wrong there, fix Wolfram rather than working around it here.
+  `at://` links are checked by `wf_syntax_aturi_parse` and `at:space/` links by
+  `wf_space_uri_parse`; the first DID of a space link is the space authority,
+  so the two must not be mixed.
 - Desktop search must only send queries the user marked with `@`.
 - Run end-to-end tests only in throwaway VMs (see `tests/e2e/README.md`),
   never against real accounts or the host's trust store.
