@@ -8,12 +8,19 @@ on:
 permissions:
   contents: read
 
+env:
+  # libwolfram is required. Pinned to a commit; raise it on purpose, not by drift.
+  WOLFRAM_REF: 18dfabe21ad866fcf369d820f06fa82994f743fb
+
 jobs:
   system-python:
     # The distribution's Python with PyGObject and GdkPixbuf, as users run it.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - uses: ./.github/actions/libwolfram
+        with:
+          ref: ${{ env.WOLFRAM_REF }}
       - run: sudo apt-get update && sudo apt-get install -y python3-gi gir1.2-gdkpixbuf-2.0
       - run: make check PYTHON=/usr/bin/python3
 
@@ -22,6 +29,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - uses: ./.github/actions/libwolfram
+        with:
+          ref: ${{ env.WOLFRAM_REF }}
       - uses: actions/setup-python@v7
         with:
           python-version: "3.10"
