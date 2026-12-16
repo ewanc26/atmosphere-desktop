@@ -24,6 +24,13 @@ is in `atmosphere_desktop/__init__.py` and printed by
   127.0.0.1 and DPoP-bound XRPC calls through `wf_auth_client`. Its tests are in
   `tests/c/test_oauth.c`, against a local fake PDS. Nothing a user runs has
   changed.
+- The `session` module is ported to C (`src/session.c`): app-password sign-in
+  and XRPC calls on libwolfram's sessions, with renewal, and the choice
+  between the app-password and OAuth sessions. Its tests are in
+  `tests/c/test_session.c`. A two-factor prompt at sign-in is reported as a
+  sign-in refusal, and a rate limit or server error is reported as a network
+  problem without sending the password again. Nothing else a user runs has
+  changed.
 - The `keyring` and `accounts` modules are ported to C. `src/keyring.c` keeps
   the secret for each DID in the Secret Service through libsecret, in the same
   JSON form as before, so entries from the Python version still load.
