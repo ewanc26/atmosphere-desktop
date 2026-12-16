@@ -132,7 +132,9 @@ atmosphere-desktop logout                  sign out and remove it from the keyri
 atmosphere-desktop post "text" [-i IMG -a ALT]...   publish a post ("-" reads standard input)
 atmosphere-desktop compose [FILES...]      open the post window, optionally with files attached
 atmosphere-desktop open <at://...>         open an at:// link (--print to just show the address)
-atmosphere-desktop notifications on|off|check
+atmosphere-desktop notifications on|off|check|status
+atmosphere-desktop notifications enable|disable TYPE   replies, mentions, quotes, likes,
+                                           reposts, follows, posts or verification
 atmosphere-desktop daemon                  the background service (started for you)
 ```
 
@@ -165,6 +167,9 @@ Further settings live in `~/.config/atmosphere-desktop/config.json`:
 | `appview` | `did:web:api.bsky.app#bsky_appview` | AppView your PDS asks for notifications |
 | `search_url` | `https://public.api.bsky.app` | Public API used by desktop search |
 | `poll_seconds` | `120` | How often to check for notifications (at least 60) |
+| `notification_types` | all on | Turn types off, e.g. `{"likes": false, "reposts": false}` |
+| `quiet_hours` | off | Local-time schedule, e.g. `{"start": "22:00", "end": "07:00"}`; may cross midnight |
+| `held_notifications` | `summary` | What happens to notifications during quiet hours and Do Not Disturb: `summary` or `drop` |
 
 ## Behaviour
 
@@ -208,6 +213,22 @@ Further settings live in `~/.config/atmosphere-desktop/config.json`:
   even across restarts, whether or not you have already seen it in an app.
 - More than four at once become a single summary that opens your
   notifications page.
+- **Do Not Disturb and quiet hours.** While either is on, nothing pops up.
+  Afterwards, at the next check (within `poll_seconds`), one quiet summary
+  stands for everything that arrived (a single notification is shown as
+  itself). With `"held_notifications": "drop"` they are discarded instead,
+  including any that arrived between the last check of the hold and the next.
+  Mentions and replies are held too.
+- **Where Do Not Disturb is detected:** KDE Plasma and other notification
+  servers that report `Inhibited`, and GNOME. Elsewhere it cannot be told, and
+  notifications appear as usual; use `quiet_hours` there.
+- **Urgency:** mentions, replies and quotes are normal; the rest, and the
+  summary of held notifications, are low. GNOME shows no banner for low
+  urgency: those go straight to its notification list.
+- **No restart needed** after changing types, quiet hours or
+  `held_notifications`.
+- `notifications check` shows everything waiting, whatever the time, still
+  leaving out types you turned off.
 - Post text is shown as plain text: markup in a post cannot style or hide
   anything in the notification.
 - Offline or server trouble: the service waits longer between tries (up to 30
@@ -272,7 +293,11 @@ When several things go wrong at once, the most serious code wins.
   to publish. Your profile is never changed.
 - **Stored locally:** your DID, handle, display name, avatar CID and a hash of
   the picture in `~/.local/state/atmosphere-desktop/state.json`, and the time
-  of the newest notification shown in `notifications.json` beside it. The
+  of the newest notification dealt with in `notifications.json` beside it.
+  While notifications are held, that file (readable only by you) also has how
+  many of each type are waiting and the latest few of each, with names, links
+  and up to 300 characters of post text. `logout`, `unlink` and linking another
+  account erase them. The
   account picture set through AccountsService is readable by other local
   users, as account pictures always are.
 

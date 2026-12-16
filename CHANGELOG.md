@@ -28,6 +28,12 @@ is in `atmosphere_desktop/__init__.py` and printed by
 
 ### Added
 
+- Notifications respect Do Not Disturb (GNOME, and servers reporting
+  `Inhibited`, such as KDE Plasma) and optional `quiet_hours`: they are held and
+  summarised once afterwards, or dropped. `notifications enable|disable TYPE`
+  and `status` control each type, and urgency now tells mentions, replies and
+  quotes apart from the rest. GNOME shows no banner for low urgency, so likes,
+  reposts and follows now go straight to its notification list.
 - App-password sign-in, token renewal and all PDS requests go through
   libwolfram's XRPC transport when it is installed. Without it the app uses its
   own HTTP code, as before.

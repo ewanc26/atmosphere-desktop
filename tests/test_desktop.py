@@ -8,6 +8,7 @@ import time
 import unittest
 import unittest.mock
 import zlib
+from datetime import datetime
 from pathlib import Path
 
 from atmosphere_desktop import links, media, notify, post, search
@@ -415,6 +416,171 @@ class Notifications(unittest.TestCase):
         with self.assertRaises(NetworkError):
             notify.poll(self.session, self.cursor, self.shown.append)
         self.assertEqual(self.cursor.load(), "2026-12-15T10:00:01Z")
+
+    def hold(self, notes, **kw):
+        self.pds.notifications = notes
+        return notify.poll(self.session, self.cursor, self.shown.append, hold=True, **kw)
+
+    def test_muted_type_is_skipped_but_cursor_advances(self):
+        self.poll([note("like", 1)])
+        self.pds.notifications = [note("like", 3), note("mention", 2)]
+        muted = notify.muted_reasons({"notification_types": {"likes": False}})
+        self.assertEqual(notify.poll(self.session, self.cursor, self.shown.append, muted=muted), 1)
+        self.assertEqual([i.summary for i in self.shown], ["Bob mentioned you"])
+        self.assertEqual(self.cursor.load(), "2026-12-15T10:00:03Z")
+
+    def test_only_a_json_false_mutes(self):
+        self.assertEqual(notify.muted_reasons({"notification_types": {"likes": "false", "other": False}}), frozenset())
+        self.assertEqual(notify.muted_reasons({"notification_types": []}), frozenset())
+
+    def test_held_notifications_come_out_as_one_quiet_summary(self):
+        self.poll([note("like", 1)])
+        notes = [note("reply", 3), note("follow", 2), note("like", 1)]
+        self.assertEqual(self.hold(notes), 2)
+        self.assertEqual(self.hold(notes), 0)
+        self.assertEqual(self.shown, [])
+        self.assertEqual(self.poll(notes), 2)
+        self.assertEqual([i.summary for i in self.shown], ["2 new notifications"])
+        self.assertEqual(notify.urgency_for(self.shown[0].reason), 0)
+        self.shown.clear()
+        self.assertEqual(self.poll(notes), 0)
+        self.assertEqual(self.shown, [])
+
+    def test_one_held_notification_comes_out_as_itself(self):
+        self.poll([note("like", 1)])
+        self.hold([note("reply", 2)])
+        self.poll([note("reply", 2)])
+        self.assertEqual([i.summary for i in self.shown], ["Bob replied to you"])
+        self.assertEqual(self.shown[0].url, f"https://bsky.app/profile/{OTHER}/post/r2")
+
+    def test_long_hold_counts_everything_but_keeps_only_the_latest(self):
+        self.poll([note("like", 1)])
+        for i in range(2, 12):
+            self.hold([note("like", i)])
+        self.assertEqual(len(self.cursor.load_held()[1]), 3)
+        self.poll([note("follow", 12)])
+        self.assertEqual([i.summary for i in self.shown], ["11 new notifications"])
+
+    def test_failed_summary_keeps_what_was_held(self):
+        self.poll([note("like", 1)])
+        notes = [note("reply", 3), note("follow", 2)]
+        self.hold(notes)
+
+        def broken(_item):
+            raise RuntimeError("notification server went away")
+        with self.assertRaises(RuntimeError):
+            notify.poll(self.session, self.cursor, broken)
+        self.assertEqual(self.poll(notes), 2)
+        self.assertEqual(len(self.shown), 1)
+
+    def test_drop_discards_instead_of_holding(self):
+        self.poll([note("like", 1)])
+        self.hold([note("reply", 2)], drop=True)
+        self.assertEqual(self.poll([note("reply", 2)]), 0)
+        self.assertEqual(self.shown, [])
+
+    def test_arrivals_after_the_last_hold_check_belong_to_the_hold(self):
+        self.poll([note("like", 1)])
+        self.hold([note("like", 1)])
+        self.assertEqual(self.poll([note("like", i) for i in (2, 3, 4, 5)] + [note("mention", 6)]), 5)
+        self.assertEqual([i.summary for i in self.shown], ["5 new notifications"])
+        self.assertEqual(notify.urgency_for(self.shown[0].reason), 0)
+
+    def test_drop_covers_arrivals_after_the_last_hold_check(self):
+        self.poll([note("like", 1)])
+        self.hold([note("like", 1)], drop=True)
+        self.pds.notifications = [note("mention", 2)]
+        self.assertEqual(notify.poll(self.session, self.cursor, self.shown.append, drop=True), 0)
+        self.assertEqual(self.shown, [])
+        self.assertEqual(self.poll([note("reply", 3)]), 1)
+
+    def test_an_old_hold_does_not_drop_later_arrivals(self):
+        self.poll([note("like", 1)])
+        with unittest.mock.patch("time.time", return_value=1000.0):
+            self.hold([note("like", 1)], drop=True)
+        self.pds.notifications = [note("mention", 2)]
+        self.assertEqual(notify.poll(self.session, self.cursor, self.shown.append, drop=True), 1)
+
+    def test_hold_is_recorded_even_when_the_check_fails(self):
+        self.poll([note("like", 1)])
+        working = self.pds.json_request
+        self.pds.json_request = lambda *a, **k: (_ for _ in ()).throw(NetworkError("offline"))
+        with self.assertRaises(NetworkError):
+            notify.poll(self.session, self.cursor, self.shown.append, hold=True)
+        self.pds.json_request = working
+        self.poll([note("like", 2), note("like", 3)])
+        self.assertEqual([i.summary for i in self.shown], ["2 new notifications"])
+
+    def test_type_muted_after_being_held_is_left_out(self):
+        self.poll([note("like", 1)])
+        self.hold([note("mention", 2)] + [note("like", i) for i in range(3, 9)])
+        self.assertEqual(notify.poll(self.session, self.cursor, self.shown.append,
+                                     muted=frozenset({"like"})), 1)
+        self.assertEqual([i.summary for i in self.shown], ["Bob mentioned you"])
+
+    def test_do_not_disturb_reads_the_notification_server(self):
+        notifier = object.__new__(notify.DesktopNotifier)
+        notifier._GLib = unittest.mock.Mock(Error=RuntimeError)
+        notifier._bus = unittest.mock.Mock()
+        notifier._bus.call_sync.return_value.unpack.return_value = (True,)
+        self.assertTrue(notifier.do_not_disturb())
+
+        def gnome(_bus, _path, _iface, method, *rest):
+            if method == "Get":
+                raise RuntimeError("no such property")
+            reply = unittest.mock.Mock()
+            reply.unpack.return_value = ("gnome-shell", "GNOME", "46", "1.2")
+            return reply
+        notifier._bus.call_sync.side_effect = gnome
+        with unittest.mock.patch.object(notify, "_gsettings_bool", return_value=False):
+            self.assertTrue(notifier.do_not_disturb())
+
+    def test_urgency_hint_is_sent(self):
+        notifier = object.__new__(notify.DesktopNotifier)
+        notifier._GLib = unittest.mock.Mock()
+        notifier._GLib.Variant.side_effect = lambda _type, value: value
+        notifier._bus = unittest.mock.Mock()
+        notifier._bus.call_sync.return_value.unpack.return_value = (1,)
+        notifier._app, notifier._markup, notifier._urls = "AT Protocol", False, {}
+        for reason, urgency in (("mention", 1), ("like", 0)):
+            notifier(notify.Item("s", "", None, "2026-12-15T10:00:00Z", reason))
+            hints = notifier._bus.call_sync.call_args[0][4][6]
+            self.assertEqual(hints["urgency"], urgency)
+
+    def test_held_count_without_items_is_ignored(self):
+        self.poll([note("like", 1)])
+        self.cursor.path.write_text(json.dumps({"notified_until": "2026-12-15T10:00:01Z",
+                                                "held": {"since": 0, "counts": {"like": 3}, "items": []}}))
+        self.assertEqual(self.poll([note("reply", 2)]), 1)
+
+    def test_quiet_hours(self):
+        night = {"quiet_hours": {"start": "22:00", "end": "07:00"}}
+        day = {"quiet_hours": {"start": "09:00", "end": "17:00"}}
+        for cfg, hour, minute, quiet in ((night, 22, 0, True), (night, 0, 30, True), (night, 7, 0, False),
+                                         (day, 12, 0, True), (day, 17, 0, False)):
+            with self.subTest(hour=hour, minute=minute, cfg=cfg):
+                self.assertEqual(notify.in_quiet_hours(cfg, datetime(2026, 12, 15, hour, minute)), quiet)
+
+    def test_unusable_quiet_hours_are_off(self):
+        for qh in (None, {}, {"start": "22:00"}, {"start": "25:00", "end": "07:00"},
+                   {"start": "22:00", "end": "22:00"}, {"start": "22:00", "end": "07:00", "enabled": False}):
+            self.assertIsNone(notify.quiet_hours({"quiet_hours": qh}), qh)
+
+    def test_do_not_disturb_detection(self):
+        with unittest.mock.patch.object(notify, "_gsettings_bool", return_value=False) as gsettings:
+            self.assertTrue(notify.desktop_dnd(True, None))
+            self.assertFalse(notify.desktop_dnd(False, None))
+            self.assertFalse(notify.desktop_dnd(None, "Plasma"))
+            self.assertFalse(notify.desktop_dnd(None, None))
+            gsettings.assert_not_called()
+            self.assertTrue(notify.desktop_dnd(None, "gnome-shell"))
+            self.assertTrue(notify.desktop_dnd(None, "other", "GNOME"))
+        with unittest.mock.patch.object(notify, "_gsettings_bool", return_value=None):
+            self.assertFalse(notify.desktop_dnd(None, "gnome-shell"))
+
+    def test_urgency(self):
+        self.assertEqual([notify.urgency_for(r) for r in ("mention", "reply", "quote", "like", "follow", "new")],
+                         [1, 1, 1, 0, 0, 0])
 
 
 class Search(unittest.TestCase):
