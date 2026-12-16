@@ -268,6 +268,11 @@ _SIGNATURES = {
     "wf_xrpc_client_free": (None, [c_void_p]),
     "wf_xrpc_last_error": (c_char_p, [c_void_p]),
     "wf_xrpc_client_set_ca_bundle": (None, [c_void_p, c_char_p]),
+    "wf_syntax_did_is_valid": (c_int, [c_char_p]),
+    "wf_syntax_did_plc_is_valid": (c_int, [c_char_p]),
+    "wf_syntax_handle_is_valid": (c_int, [c_char_p]),
+    "wf_syntax_nsid_is_valid": (c_int, [c_char_p]),
+    "wf_syntax_record_key_is_valid": (c_int, [c_char_p]),
 }
 
 _lib = None
@@ -379,6 +384,40 @@ def did_document(transport, did: str) -> tuple[int, int, str | None]:
     http = ctypes.c_long(0)
     status = lib.wf_did_resolve_raw_status(transport, did.encode(), byref(out), byref(http))
     return status, http.value, (_take_string(out.value) if status == WF_OK else None)
+
+
+def _syntax(name: str, text) -> bool:
+    """Whether Wolfram's syntax check accepts `text`. Anything that is not a
+    string, or holds a NUL that C would cut short, is refused."""
+    if not isinstance(text, str) or "\x00" in text:
+        return False
+    try:
+        raw = text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return bool(getattr(_lib_or_raise(), name)(raw))
+
+
+def did_is_supported(did) -> bool:
+    """A DID the app accepts: did:plc (strict PLC form) or did:web. Other
+    methods are refused even though the generic DID grammar allows them."""
+    if isinstance(did, str) and did.startswith("did:plc:"):
+        return _syntax("wf_syntax_did_plc_is_valid", did)
+    if isinstance(did, str) and did.startswith("did:web:"):
+        return _syntax("wf_syntax_did_is_valid", did)
+    return False
+
+
+def handle_is_valid(handle) -> bool:
+    return _syntax("wf_syntax_handle_is_valid", handle)
+
+
+def nsid_is_valid(nsid) -> bool:
+    return _syntax("wf_syntax_nsid_is_valid", nsid)
+
+
+def record_key_is_valid(key) -> bool:
+    return _syntax("wf_syntax_record_key_is_valid", key)
 
 
 def raw_cid(data: bytes) -> str:
@@ -518,7 +557,7 @@ def session_free(session: SessionState) -> None:
 
 
 __all__ = [
-    "ENV_LIB", "WolframError", "resolve_handle", "did_document", "raw_cid", "available", "unavailable_reason", "pkce",
+    "ENV_LIB", "WolframError", "resolve_handle", "did_document", "raw_cid", "did_is_supported", "handle_is_valid", "nsid_is_valid", "record_key_is_valid", "available", "unavailable_reason", "pkce",
     "dpop_proof", "parse_server_metadata", "parse_client_metadata",
     "loopback_client_metadata", "session_from_json", "session_to_json", "session_free", "set_plc_directory", "revoke", "Metadata", "ServerMetadata", "ClientMetadata",
     "ClientAuth", "AuthorizationBeginOptions", "AuthorizationBeginResult",

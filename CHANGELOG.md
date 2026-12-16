@@ -22,6 +22,11 @@ is in `atmosphere_desktop/__init__.py` and printed by
 
 ### Changed
 
+- DIDs, handles, NSIDs and record keys are checked by libwolfram's syntax
+  functions, not by the app's own patterns. Two cases change as a result, both
+  as the AT Protocol specifies: a two-segment collection such as `a.b` and a
+  record key of `.` or `..` are now refused by `atmosphere-desktop open`.
+  DIDs are still limited to `plc` and `web`.
 - **libwolfram is now required.** Every HTTP request (PDS calls, the PLC
   directory, the handle well-known file, avatars), handle and DID resolution
   and the avatar CID check go through libwolfram, and the standard-library
