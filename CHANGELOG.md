@@ -19,6 +19,14 @@ is in `atmosphere_desktop/__init__.py` and printed by
 - The `links` module is ported to C (`src/links.c`): `at://` and `at:space/`
   parsing through libwolfram, web URLs, and opening https links with GAppInfo.
   Its tests are in `tests/c/test_links.c`. Nothing a user runs has changed.
+- The `keyring` and `accounts` modules are ported to C. `src/keyring.c` keeps
+  the secret for each DID in the Secret Service through libsecret, in the same
+  JSON form as before, so entries from the Python version still load.
+  `src/accounts.c` reads and sets the real name and picture through
+  AccountsService over GDBus. Their tests are in `tests/c/test_keyring.c` and
+  `tests/c/test_accounts.c`: the keyring cases use a throwaway keyring and the
+  D-Bus cases a private bus, never the login keyring, the host's bus or a real
+  account. Nothing a user runs has changed.
 
 ### Fixed
 

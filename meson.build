@@ -23,9 +23,9 @@ src_inc = include_directories('src')
 # One header and one stub source per Python module (src/<module>.h replaces
 # atmosphere_desktop/<module>.py). The stubs are replaced by the port, module
 # by module, and each module's test checks the header and the stub results.
-# links and keyring are ported and have their own tests below.
+# links, keyring and accounts are ported and have their own tests below.
 am_modules = [
-  'wolfram', 'xrpc', 'accounts', 'search', 'notify',
+  'wolfram', 'xrpc', 'search', 'notify',
   'daemon', 'sync', 'session', 'oauth', 'atproto', 'post', 'media',
   'composer', 'cli', 'main',
 ]
@@ -78,6 +78,17 @@ test_keyring = executable('test_keyring', 'tests/c/test_keyring.c',
 test('C keyring', find_program('tests/c/private-bus.sh'),
   args: ['--keyring', test_keyring],
   depends: [test_keyring],
+  timeout: 120)
+
+# AccountsService is served by a fake on the private bus (tests/c/private-bus.sh),
+# never the host's system bus or a real account.
+test_accounts = executable('test_accounts', 'tests/c/test_accounts.c',
+  link_with: am_core,
+  include_directories: src_inc,
+  dependencies: [glib_dep, gio_dep])
+test('C accounts', find_program('tests/c/private-bus.sh'),
+  args: [test_accounts],
+  depends: [test_accounts],
   timeout: 120)
 
 foreach m : am_modules
