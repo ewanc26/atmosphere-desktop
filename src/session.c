@@ -1,40 +1,509 @@
 #include "session.h"
 
-AmSession *
-am_session_login (gpointer client, gpointer ident, const gchar *password, gpointer store,
-                  const gchar *appview, GError **error)
+#include <string.h>
+#include <gio/gio.h>
+#include <json-glib/json-glib.h>
+
+#include <wolfram/session.h>
+#include <wolfram/xrpc.h>
+
+#include "atproto.h"
+
+#define RENEW_MARGIN 60  /* seconds: renew a token this close to its expiry */
+#define REQUEST_HTTP_DEADLINE_MS (AM_ATPROTO_DEADLINE * 1000L)
+
+struct _AmSession
 {
-  (void) client; (void) ident; (void) password; (void) store; (void) appview;
-  am_error_not_implemented (error, G_STRFUNC);
-  return NULL;
+  AmOAuthSession *oauth;     /* set for an OAuth session; the rest is then unused */
+  gchar *did;
+  gchar *handle;
+  gchar *pds;
+  AmKeyring *store;          /* not owned */
+  gchar *ca_file;
+  gchar *appview;
+  gchar *password;           /* the app password, kept in the keyring as before */
+  gchar *access;
+  gchar *refresh;
+  wf_session *wolfram;       /* the libwolfram session; owns its XRPC client */
+};
+
+static gboolean is_network (wf_status status);
+static gboolean is_temporary_http (long http_status);
+static gboolean renew (AmSession *session, GError **error);
+
+static AmSession *
+session_new (const AmAtprotoIdentity *ident, AmKeyring *store, const gchar *ca_file,
+             const gchar *appview)
+{
+  AmSession *session = g_new0 (AmSession, 1);
+
+  session->did = g_strdup (ident->did);
+  session->handle = g_strdup (ident->handle ? ident->handle : "");
+  session->pds = g_strdup (ident->pds);
+  session->store = store;
+  session->ca_file = g_strdup (ca_file);
+  session->appview = g_strdup (appview);
+  session->wolfram = wf_session_new (ident->pds);
+  if (session->ca_file != NULL)
+    wf_xrpc_client_set_ca_bundle (session->wolfram->client, session->ca_file);
+  /* As Python's Http: https only for an https base, at most five redirects,
+   * the JSON size limit and the deadline. */
+  if (g_str_has_prefix (ident->pds, "https://"))
+    wf_xrpc_client_set_https_only (session->wolfram->client, 1);
+  wf_xrpc_client_set_max_redirects (session->wolfram->client, 5);
+  wf_xrpc_client_set_max_response_bytes (session->wolfram->client, AM_ATPROTO_MAX_JSON_BYTES);
+  wf_xrpc_client_set_user_agent (session->wolfram->client, AM_ATPROTO_USER_AGENT);
+  wf_xrpc_client_set_total_timeout_ms (session->wolfram->client, REQUEST_HTTP_DEADLINE_MS);
+  return session;
+}
+
+static gboolean
+is_network (wf_status status)
+{
+  return status == WF_ERR_NETWORK || status == WF_ERR_TIMEOUT || status == WF_ERR_RATE_LIMIT;
+}
+
+/* A response that says try again later, rather than refusing the request. */
+static gboolean
+is_temporary_http (long http_status)
+{
+  return http_status == 408 || http_status == 425 || http_status == 429 ||
+         (http_status >= 500 && http_status <= 599);
+}
+
+/* Install the stored tokens on the libwolfram session without a network call
+ * (wf_session_resume would refresh at once). The strings are malloc'd, as
+ * wf_session_data expects. */
+static void
+install_tokens (AmSession *session)
+{
+  wf_session_data *data = &session->wolfram->data;
+
+  free (data->access_jwt);
+  free (data->refresh_jwt);
+  free (data->did);
+  free (data->handle);
+  data->access_jwt = g_strdup (session->access);
+  data->refresh_jwt = g_strdup (session->refresh);
+  data->did = g_strdup (session->did);
+  data->handle = g_strdup (session->handle);
+  session->wolfram->has_session = 1;
+  wf_xrpc_client_set_auth (session->wolfram->client, session->access);
+}
+
+/* Take the tokens libwolfram now holds (after a login or a refresh). */
+static void
+take_tokens (AmSession *session)
+{
+  wf_session_data *data = &session->wolfram->data;
+
+  g_free (session->access);
+  g_free (session->refresh);
+  session->access = g_strdup (data->access_jwt ? data->access_jwt : "");
+  session->refresh = g_strdup (data->refresh_jwt ? data->refresh_jwt : "");
+}
+
+static gboolean
+save_tokens (AmSession *session, GError **error)
+{
+  GVariantBuilder builder;
+  GVariant *secret;
+  gboolean ok;
+
+  g_variant_builder_init (&builder, G_VARIANT_TYPE ("a{sv}"));
+  g_variant_builder_add (&builder, "{sv}", "password", g_variant_new_string (session->password));
+  g_variant_builder_add (&builder, "{sv}", "accessJwt", g_variant_new_string (session->access));
+  g_variant_builder_add (&builder, "{sv}", "refreshJwt", g_variant_new_string (session->refresh));
+  secret = g_variant_ref_sink (g_variant_builder_end (&builder));
+  ok = am_keyring_save (session->store, session->did, secret, error);
+  g_variant_unref (secret);
+  return ok;
+}
+
+/* Create a session with the app password (createSession). The DID must be the
+ * one asked for, as in Python. */
+static gboolean
+create_session (AmSession *session, GError **error)
+{
+  wf_status status = wf_session_login (session->wolfram, session->did, session->password);
+  long http = wf_session_last_http_status (session->wolfram);
+  const gchar *why = wf_session_last_xrpc_error (session->wolfram);
+
+  if (status == WF_OK)
+    {
+      if (g_strcmp0 (session->wolfram->data.did, session->did) != 0)
+        {
+          g_set_error (error, AM_ERROR, AM_ERROR_AUTH, "the PDS signed in %s, not %s",
+                       session->wolfram->data.did ? session->wolfram->data.did : "nobody",
+                       session->did);
+          return FALSE;
+        }
+      if (session->wolfram->data.access_jwt == NULL || session->wolfram->data.refresh_jwt == NULL)
+        {
+          g_set_error (error, AM_ERROR, AM_ERROR_PROFILE, "createSession returned no tokens");
+          return FALSE;
+        }
+      take_tokens (session);
+      return TRUE;
+    }
+
+  /* libwolfram maps a 401, and a 400 or 403 credential error such as
+   * AuthFactorTokenRequired, to WF_ERR_AUTH; 429 to WF_ERR_RATE_LIMIT; and keeps
+   * the HTTP status and XRPC error name readable on the session. */
+  if (status == WF_ERR_AUTH)
+    g_set_error (error, AM_ERROR, AM_ERROR_AUTH, "the PDS refused the app password%s%s",
+                 why ? ": " : "", why ? why : "");
+  else if (status == WF_ERR_RATE_LIMIT || is_network (status) ||
+           (status == WF_ERR_HTTP && is_temporary_http (http)))
+    {
+      if (status == WF_ERR_HTTP)
+        g_set_error (error, AM_ERROR, AM_ERROR_NETWORK, "createSession: the PDS is busy (HTTP %ld): try again later", http);
+      else
+        g_set_error (error, AM_ERROR, AM_ERROR_NETWORK, "createSession: offline, or the PDS is limiting logins");
+    }
+  else
+    g_set_error (error, AM_ERROR, AM_ERROR_XRPC, "createSession failed (HTTP %ld%s%s)",
+                 http, why ? ": " : "", why ? why : "");
+  return FALSE;
 }
 
 AmSession *
-am_session_open (gpointer client, gpointer ident, gpointer store, const gchar *appview, GError **error)
+am_session_login (const AmAtprotoIdentity *ident, AmKeyring *store, const gchar *password,
+                  const gchar *ca_file, const gchar *appview, GError **error)
 {
-  (void) client; (void) ident; (void) store; (void) appview;
-  am_error_not_implemented (error, G_STRFUNC);
-  return NULL;
+  AmSession *session = session_new (ident, store, ca_file, appview);
+
+  session->password = g_strdup (password);
+  if (!create_session (session, error) || !save_tokens (session, error))
+    {
+      am_session_free (session);
+      return NULL;
+    }
+  return session;
+}
+
+/* The expiry of a JWT in seconds, or FALSE when it has none (or is not a JWT). */
+static gboolean
+jwt_expiry (const gchar *jwt, gdouble *expiry)
+{
+  gchar **parts;
+  gchar *b64;
+  gsize len = 0, i;
+  guchar *raw;
+  JsonParser *parser;
+  gboolean found = FALSE;
+
+  if (jwt == NULL)
+    return FALSE;
+  parts = g_strsplit (jwt, ".", -1);
+  if (parts[0] == NULL || parts[1] == NULL)
+    {
+      g_strfreev (parts);
+      return FALSE;
+    }
+  b64 = g_strdup (parts[1]);
+  for (i = 0; b64[i] != '\0'; i++)
+    {
+      if (b64[i] == '-') b64[i] = '+';
+      if (b64[i] == '_') b64[i] = '/';
+    }
+  while (strlen (b64) % 4 != 0)
+    {
+      gchar *padded = g_strconcat (b64, "=", NULL);
+
+      g_free (b64);
+      b64 = padded;
+    }
+  raw = g_base64_decode (b64, &len);
+  parser = json_parser_new ();
+  if (json_parser_load_from_data (parser, (const gchar *) raw, (gssize) len, NULL) &&
+      JSON_NODE_HOLDS_OBJECT (json_parser_get_root (parser)))
+    {
+      JsonObject *claims = json_node_get_object (json_parser_get_root (parser));
+      JsonNode *exp = json_object_has_member (claims, "exp") ? json_object_get_member (claims, "exp") : NULL;
+
+      if (exp != NULL && JSON_NODE_HOLDS_VALUE (exp) &&
+          (json_node_get_value_type (exp) == G_TYPE_INT64 || json_node_get_value_type (exp) == G_TYPE_DOUBLE))
+        {
+          *expiry = json_object_get_double_member (claims, "exp");
+          found = TRUE;
+        }
+    }
+  g_object_unref (parser);
+  g_free (raw);
+  g_free (b64);
+  g_strfreev (parts);
+  return found;
+}
+
+/* Renew when the access token is missing or about to expire (_access). */
+static gboolean
+ensure_access (AmSession *session, GError **error)
+{
+  gdouble expiry;
+
+  if (session->access == NULL || *session->access == '\0')
+    return renew (session, error);
+  if (jwt_expiry (session->access, &expiry) &&
+      expiry - (gdouble) (g_get_real_time () / G_USEC_PER_SEC) < RENEW_MARGIN)
+    return renew (session, error);
+  return TRUE;
+}
+
+/* Refresh the tokens, or create a new session with the password when the refresh
+ * token is dead (_renew). A network failure is not a reason to fall back. */
+static gboolean
+renew (AmSession *session, GError **error)
+{
+  if (session->refresh != NULL && *session->refresh != '\0')
+    {
+      wf_status status;
+
+      install_tokens (session);
+      status = wf_session_refresh (session->wolfram);
+      if (status == WF_OK)
+        {
+          take_tokens (session);
+          return save_tokens (session, error);
+        }
+      /* WF_ERR_AUTH means libwolfram has dropped the session: the refresh token
+       * is dead, so sign in again with the password. Any other failure keeps the
+       * session and must not send the password again. */
+      if (status != WF_ERR_AUTH)
+        {
+          long http = wf_session_last_http_status (session->wolfram);
+          const gchar *why = wf_session_last_xrpc_error (session->wolfram);
+
+          if (status == WF_ERR_RATE_LIMIT || is_network (status) ||
+              (status == WF_ERR_HTTP && is_temporary_http (http)))
+            g_set_error (error, AM_ERROR, AM_ERROR_NETWORK,
+                         "session refresh: offline, or the PDS is busy (HTTP %ld): try again later", http);
+          else
+            g_set_error (error, AM_ERROR, AM_ERROR_XRPC, "session refresh failed (HTTP %ld%s%s)",
+                         http, why ? ": " : "", why ? why : "");
+          return FALSE;
+        }
+    }
+  if (session->password == NULL || *session->password == '\0')
+    {
+      g_set_error (error, AM_ERROR, AM_ERROR_AUTH, "not signed in as %s; run 'atmosphere-desktop login'",
+                   session->did);
+      return FALSE;
+    }
+  return create_session (session, error) && save_tokens (session, error);
+}
+
+static const gchar *
+secret_string (GVariant *secret, const gchar *key)
+{
+  const gchar *value = NULL;
+
+  g_variant_lookup (secret, key, "&s", &value);
+  return value;
+}
+
+AmSession *
+am_session_open (const AmAtprotoIdentity *ident, AmKeyring *store, const gchar *plc_url,
+                 const gchar *ca_file, const gchar *appview, GError **error)
+{
+  GVariant *secret;
+  GVariant *material;
+  AmSession *session;
+  const gchar *password, *access, *refresh;
+
+  secret = am_keyring_load (store, ident->did, error);
+  if (secret == NULL)
+    {
+      if (error == NULL || *error == NULL)
+        g_set_error (error, AM_ERROR, AM_ERROR_AUTH, "not signed in as %s; run 'atmosphere-desktop login'",
+                     ident->did);
+      return NULL;
+    }
+
+  material = g_variant_lookup_value (secret, AM_OAUTH_SECRET_KEY, G_VARIANT_TYPE ("a{sv}"));
+  if (material != NULL)
+    {
+      AmOAuthSession *oauth = am_oauth_session_open (ident, store, plc_url, ca_file, appview, material);
+
+      g_variant_unref (material);
+      g_variant_unref (secret);
+      session = session_new (ident, store, ca_file, appview);
+      session->oauth = oauth;
+      return session;
+    }
+
+  password = secret_string (secret, "password");
+  if (password == NULL || *password == '\0')
+    {
+      g_variant_unref (secret);
+      g_set_error (error, AM_ERROR, AM_ERROR_AUTH, "not signed in as %s; run 'atmosphere-desktop login'",
+                   ident->did);
+      return NULL;
+    }
+
+  session = session_new (ident, store, ca_file, appview);
+  session->password = g_strdup (password);
+  access = secret_string (secret, "accessJwt");
+  refresh = secret_string (secret, "refreshJwt");
+  session->access = g_strdup (access ? access : "");
+  session->refresh = g_strdup (refresh ? refresh : "");
+  install_tokens (session);
+  g_variant_unref (secret);
+  return session;
+}
+
+gboolean
+am_session_is_oauth (const AmSession *session)
+{
+  return session->oauth != NULL;
+}
+
+/* One XRPC request on the libwolfram session. The AppView is reached by the
+ * atproto-proxy header on the client, set just before the call. */
+static wf_status
+perform (AmSession *session, const gchar *nsid, GVariant *params, GVariant *body,
+         const AmCallOptions *options, wf_response *res)
+{
+  wf_xrpc_client *client = session->wolfram->client;
+  gchar *json = NULL, *query = NULL;
+  wf_status status;
+
+  wf_xrpc_client_set_proxy (client, (options != NULL && options->appview) ? session->appview : NULL);
+  if (options != NULL && options->data != NULL)
+    {
+      gsize len;
+      gconstpointer data = g_bytes_get_data (options->data, &len);
+
+      wf_xrpc_client_set_proxy (client, NULL);
+      status = wf_xrpc_upload_blob (client, nsid, data, len,
+                                    options->content_type ? options->content_type : "application/octet-stream",
+                                    res);
+    }
+  else if (body != NULL || (options != NULL && options->procedure))
+    {
+      json = am_call_body_json (body);
+      status = wf_xrpc_procedure (client, nsid, json, res);
+    }
+  else
+    {
+      query = am_call_query_string (params);
+      status = wf_xrpc_query (client, nsid, query, res);
+    }
+  g_free (json);
+  g_free (query);
+  return status;
+}
+
+/* The code of an XRPC error reply, or NULL. Caller frees. */
+static gchar *
+error_code (wf_response *res)
+{
+  gchar *code = NULL, *message = NULL;
+
+  wf_xrpc_error (res, &code, &message);
+  g_free (message);
+  return code;
+}
+
+GVariant *
+am_session_call (AmSession *session, const gchar *nsid, GVariant *params, GVariant *body,
+                 const AmCallOptions *options, GError **error)
+{
+  gchar *url;
+  GVariant *result = NULL;
+  gint attempt;
+
+  if (session->oauth != NULL)
+    return am_oauth_session_call (session->oauth, nsid, params, body, options, error);
+
+  url = g_strconcat (session->pds, "/xrpc/", nsid, NULL);
+  for (attempt = 0; attempt < 2; attempt++)
+    {
+      wf_response res;
+      wf_status status;
+      gchar *code = NULL;
+
+      if (!ensure_access (session, error))
+        break;
+      install_tokens (session);
+
+      memset (&res, 0, sizeof res);
+      status = perform (session, nsid, params, body, options, &res);
+      if (status == WF_OK)
+        {
+          result = am_call_reply ((const guint8 *) res.body, res.body_len, error);
+          wf_response_free (&res);
+          break;
+        }
+
+      if (status == WF_ERR_HTTP)
+        code = error_code (&res);
+      /* A 401, or an expired or invalid token, renews once and retries (Session.call). */
+      if (attempt == 0 && (status == WF_ERR_AUTH ||
+                           (status == WF_ERR_HTTP && (res.status == 401 ||
+                                                      (code && (g_strcmp0 (code, "ExpiredToken") == 0 ||
+                                                                g_strcmp0 (code, "InvalidToken") == 0))))))
+        {
+          g_free (code);
+          wf_response_free (&res);
+          if (!renew (session, error))
+            break;
+          continue;
+        }
+
+      if (status == WF_ERR_HTTP)
+        {
+          if (res.status == 408 || res.status == 425 || res.status == 429 || res.status == 500 ||
+              res.status == 502 || res.status == 503 || res.status == 504)
+            g_set_error (error, AM_ERROR, AM_ERROR_NETWORK, "%s: HTTP %ld", url, res.status);
+          else
+            g_set_error (error, AM_ERROR, AM_ERROR_XRPC, "%s: HTTP %ld%s%s", url, res.status,
+                         code ? " " : "", code ? code : "");
+        }
+      else if (is_network (status))
+        g_set_error (error, AM_ERROR, AM_ERROR_NETWORK, "%s: offline or unreachable", url);
+      else
+        g_set_error (error, AM_ERROR, AM_ERROR_PROFILE, "%s failed (wolfram status %d)", url, status);
+
+      g_free (code);
+      wf_response_free (&res);
+      break;
+    }
+  g_free (url);
+  return result;
 }
 
 gboolean
 am_session_logout (AmSession *session, GError **error)
 {
-  (void) session;
-  am_error_not_implemented (error, G_STRFUNC);
-  return FALSE;
-}
+  if (session->oauth != NULL)
+    return am_oauth_session_logout (session->oauth, error);
 
-GVariant *
-am_session_call (AmSession *session, const gchar *nsid, GVariant *params, GVariant *body, GError **error)
-{
-  (void) session; (void) nsid; (void) params; (void) body;
-  am_error_not_implemented (error, G_STRFUNC);
-  return NULL;
+  /* deleteSession with the refresh token; the local entry goes either way. */
+  if (session->refresh != NULL && *session->refresh != '\0')
+    {
+      install_tokens (session);
+      wf_session_delete (session->wolfram);
+    }
+  return am_keyring_clear (session->store, session->did, error);
 }
 
 void
 am_session_free (AmSession *session)
 {
-  (void) session;
+  if (session == NULL)
+    return;
+
+  am_oauth_session_free (session->oauth);
+  if (session->wolfram != NULL)
+    wf_session_free (session->wolfram);
+  g_free (session->did);
+  g_free (session->handle);
+  g_free (session->pds);
+  g_free (session->ca_file);
+  g_free (session->appview);
+  g_free (session->password);
+  g_free (session->access);
+  g_free (session->refresh);
+  g_free (session);
 }

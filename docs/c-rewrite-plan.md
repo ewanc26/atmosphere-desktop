@@ -88,6 +88,19 @@ The `cli`, the launcher and the systemd units are ported last, in E.
   (`tests/c/private-bus.sh`). `keyring.py` and `accounts.py` stay until
   `cli.py`, `sync.py` and the Python tests that import them (`tests/fakes.py`,
   `tests/test_desktop.py`, `tests/test_oauth.py`) no longer do.
+- Group C, `oauth`: ported to `src/oauth.c`, tested by `tests/c/test_oauth.c`
+  (loopback listener, DPoP calls and logout against a local fake PDS). The
+  sign-in itself runs only in the VMs, as in Python. `oauth.py` stays until
+  `cli.py`, `session.py` and `tests/test_oauth.py` no longer import it.
+- Group D, `session`: ported to `src/session.c`, tested by
+  `tests/c/test_session.c` (app-password login, renewal and calls against a
+  local fake PDS, and the choice between app password and OAuth). It uses
+  libwolfram's `wf_session_last_http_status` and `wf_session_last_xrpc_error`
+  (Wolfram #371, pinned in `.github/workflows/ci.yml`): a two-factor prompt is
+  an authentication error, a 429 is a rate limit, and only a refresh that drops
+  the session falls back to the app password. `session.py`
+  stays until `cli.py`, `tests/test_desktop.py`, `tests/test_oauth.py` and
+  `tests/e2e/fake_appview.py` no longer import it.
 - Group A, `media`, and the libwolfram-direct part of `wolfram`: not started.
 - Group B, the response shaping of `xrpc`, and every other module: not started.
 
