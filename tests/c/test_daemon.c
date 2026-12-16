@@ -1,24 +1,439 @@
+/* Tests for the C daemon (src/daemon.c), ported from atmosphere_desktop/daemon.py and the
+ * daemon paths of tests/test_cli.py. The AppView is a local fake on 127.0.0.1 (am-fake-server),
+ * never the public one. Links are recorded by a fake opener, so no browser is launched.
+ * The bus cases need the private bus (tests/c/private-bus.sh) and skip without it. */
+#include <string.h>
 #include <glib.h>
+#include <gio/gio.h>
+
 #include "daemon.h"
+#include "search.h"
+#include "am-error.h"
+#include "am-fake-server.h"
 #include "am-test-util.h"
 
-static void
-test_stubs (void)
-{
-  GError *error = NULL;
+#define DID "did:plc:aaaaaaaaaaaaaaaaaaaaaaaa"
+#define WEB_CLIENT "https://bsky.app"
+#define PROFILE_URL WEB_CLIENT "/profile/" DID
 
-  g_assert_null (am_daemon_new ("https://bsky.app", 120, &error));
-  AM_ASSERT_NOT_IMPLEMENTED (error);
-  am_daemon_free (NULL);
-  g_assert_cmpint (am_daemon_run (NULL, &error), ==, 1);
-  AM_ASSERT_NOT_IMPLEMENTED (error);
-  am_daemon_log ("stub");
+/* A realistic AppView reply, with one entry that must be dropped (no handle). */
+#define TYPEAHEAD_JSON "{\"actors\":[" \
+  "{\"did\":\"" DID "\",\"handle\":\"alice.test\",\"displayName\":\" Alice \",\"avatar\":null}," \
+  "{\"did\":\"did:plc:bbbbbbbbbbbbbbbbbbbbbbbb\",\"displayName\":\"No handle\"}]}"
+
+typedef struct
+{
+  AmDaemon *daemon;
+  void (*body) (gpointer fixture);
+  AmFakeServer *appview;
+  gint searches;        /* requests the AppView received */
+  gint polls;           /* notification polls run */
+  GMutex lock;
+  GPtrArray *opened;    /* URLs the daemon asked to open, guarded by lock */
+} Fixture;
+
+static gboolean
+have_private_bus (void)
+{
+  return g_getenv ("AM_TEST_PRIVATE_BUS") != NULL;
+}
+
+static void
+fake_appview (const AmFakeRequest *request, AmFakeReply *reply, gpointer user_data)
+{
+  gint *searches = user_data;
+
+  if (g_str_has_prefix (request->target, "/xrpc/app.bsky.actor.searchActorsTypeahead"))
+    g_atomic_int_inc (searches);
+  reply->status = 200;
+  reply->headers = g_strdup ("Content-Type: application/json\r\n");
+  reply->body = g_strdup (TYPEAHEAD_JSON);
+}
+
+/* The opener the daemon uses in place of a browser: it records the URL only. */
+static gboolean
+record_open (const gchar *url, gpointer user_data, GError **error)
+{
+  (void) error;
+  Fixture *f = user_data;
+
+  g_mutex_lock (&f->lock);
+  g_ptr_array_add (f->opened, g_strdup (url));
+  g_mutex_unlock (&f->lock);
+  return TRUE;
+}
+
+static gpointer
+client_thread (gpointer user_data)
+{
+  Fixture *f = user_data;
+
+  f->body (f);
+  am_daemon_quit (f->daemon);
+  return NULL;
+}
+
+/* A bus call to the daemon. Any failure is a test failure. */
+static GVariant *
+call (GDBusConnection *conn, const gchar *path, const gchar *iface, const gchar *method,
+      GVariant *params, const gchar *reply_type)
+{
+  g_autoptr (GError) error = NULL;
+  GVariant *reply = g_dbus_connection_call_sync (conn, AM_DAEMON_BUS_NAME, path, iface, method, params,
+                                                 G_VARIANT_TYPE (reply_type), G_DBUS_CALL_FLAGS_NONE,
+                                                 10000, NULL, &error);
+
+  g_assert_no_error (error);
+  g_assert_nonnull (reply);
+  return reply;
+}
+
+#define GNOME_IFACE "org.gnome.Shell.SearchProvider2"
+#define KRUNNER_IFACE "org.kde.krunner1"
+
+static void
+wait_for_daemon (GDBusConnection *conn)
+{
+  for (gint i = 0; i < 500; i++)
+    {
+      g_autoptr (GError) error = NULL;
+      g_autoptr (GVariant) reply = g_dbus_connection_call_sync (conn, AM_DAEMON_BUS_NAME, AM_DAEMON_KRUNNER_PATH,
+                                                                KRUNNER_IFACE, "Actions", NULL,
+                                                                G_VARIANT_TYPE ("(a(sss))"),
+                                                                G_DBUS_CALL_FLAGS_NONE, 1000, NULL, &error);
+      if (reply != NULL)
+        return;
+      g_usleep (10 * 1000);
+    }
+  g_error ("the daemon did not take %s", AM_DAEMON_BUS_NAME);
+}
+
+/* GetInitialResultSet or GetSubsearchResultSet, which takes the terms last. */
+static GStrv
+gnome_ids (GDBusConnection *conn, const gchar *method, const gchar *terms)
+{
+  const gchar *none[] = { NULL };
+  const gchar *words[] = { terms, NULL };
+  g_autoptr (GVariant) reply = NULL;
+  GStrv ids = NULL;
+
+  if (g_strcmp0 (method, "GetSubsearchResultSet") == 0)
+    reply = call (conn, AM_DAEMON_GNOME_PATH, GNOME_IFACE, method,
+                  g_variant_new ("(^as^as)", none, words), "(as)");
+  else
+    reply = call (conn, AM_DAEMON_GNOME_PATH, GNOME_IFACE, method,
+                  g_variant_new ("(^as)", words), "(as)");
+  g_variant_get (reply, "(^as)", &ids);
+  return ids;
+}
+
+static void
+expect_ids (GStrv ids, const gchar *expected)
+{
+  g_assert_nonnull (ids);
+  if (expected == NULL)
+    g_assert_cmpuint (g_strv_length (ids), ==, 0);
+  else
+    {
+      g_assert_cmpuint (g_strv_length (ids), ==, 1);
+      g_assert_cmpstr (ids[0], ==, expected);
+    }
+}
+
+static void
+bus_body (gpointer user_data)
+{
+  Fixture *f = user_data;
+  g_autoptr (GDBusConnection) conn = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, NULL);
+  const gchar *none[] = { NULL };
+  const gchar *alice[] = { "@alice smith", NULL };
+  const gchar *holiday[] = { "holiday", NULL };
+  const gchar *did_list[] = { DID, NULL };
+
+  g_assert_nonnull (conn);
+  wait_for_daemon (conn);
+
+  /* An unmarked query and a too-short one send nothing to the AppView (the search gate). */
+  g_auto (GStrv) ids = gnome_ids (conn, "GetInitialResultSet", "alice");
+  expect_ids (ids, NULL);
+  g_clear_pointer (&ids, g_strfreev);
+  ids = gnome_ids (conn, "GetInitialResultSet", "@a");
+  expect_ids (ids, NULL);
+  g_clear_pointer (&ids, g_strfreev);
+  g_assert_cmpint (g_atomic_int_get (&f->searches), ==, 0);
+
+  /* A marked query is searched once, and the match is cached for the metas. */
+  ids = gnome_ids (conn, "GetInitialResultSet", "@alice");
+  expect_ids (ids, DID);
+  g_clear_pointer (&ids, g_strfreev);
+  g_assert_cmpint (g_atomic_int_get (&f->searches), ==, 1);
+
+  {
+    g_autoptr (GVariant) reply = call (conn, AM_DAEMON_GNOME_PATH, GNOME_IFACE, "GetResultMetas",
+                                       g_variant_new ("(^as)", did_list), "(aa{sv})");
+    g_autoptr (GVariant) metas = g_variant_get_child_value (reply, 0);
+    const gchar *name = NULL, *description = NULL, *id = NULL;
+
+    g_assert_cmpuint (g_variant_n_children (metas), ==, 1);
+    g_autoptr (GVariant) meta = g_variant_get_child_value (metas, 0);
+    g_assert_true (g_variant_lookup (meta, "id", "&s", &id));
+    g_assert_true (g_variant_lookup (meta, "name", "&s", &name));
+    g_assert_true (g_variant_lookup (meta, "description", "&s", &description));
+    g_assert_cmpstr (id, ==, DID);
+    g_assert_cmpstr (name, ==, "Alice");
+    g_assert_cmpstr (description, ==, "@alice.test");
+  }
+
+  /* The subsearch takes its terms from the second argument. */
+  ids = gnome_ids (conn, "GetSubsearchResultSet", "@alice");
+  expect_ids (ids, DID);
+  g_clear_pointer (&ids, g_strfreev);
+  g_assert_cmpint (g_atomic_int_get (&f->searches), ==, 2);
+
+  /* KRunner: an unmarked query gives no rows and sends nothing; a marked one gives a row. */
+  {
+    g_autoptr (GVariant) reply = call (conn, AM_DAEMON_KRUNNER_PATH, KRUNNER_IFACE, "Match",
+                                       g_variant_new ("(s)", "alice"), "(a(sssida{sv}))");
+    g_autoptr (GVariant) rows = g_variant_get_child_value (reply, 0);
+
+    g_assert_cmpuint (g_variant_n_children (rows), ==, 0);
+    g_assert_cmpint (g_atomic_int_get (&f->searches), ==, 2);
+  }
+  {
+    g_autoptr (GVariant) reply = call (conn, AM_DAEMON_KRUNNER_PATH, KRUNNER_IFACE, "Match",
+                                       g_variant_new ("(s)", "@alice"), "(a(sssida{sv}))");
+    g_autoptr (GVariant) rows = g_variant_get_child_value (reply, 0);
+    g_autoptr (GVariant) row = NULL;
+    g_autoptr (GVariant) extra = NULL;
+    const gchar *did = NULL, *title = NULL, *subtext = NULL;
+
+    g_assert_cmpuint (g_variant_n_children (rows), ==, 1);
+    row = g_variant_get_child_value (rows, 0);
+    g_variant_get_child (row, 0, "&s", &did);
+    g_variant_get_child (row, 1, "&s", &title);
+    extra = g_variant_get_child_value (row, 5);
+    g_assert_true (g_variant_lookup (extra, "subtext", "&s", &subtext));
+    g_assert_cmpstr (did, ==, DID);
+    g_assert_cmpstr (title, ==, "Alice");
+    g_assert_cmpstr (subtext, ==, "@alice.test");
+    g_assert_cmpint (g_atomic_int_get (&f->searches), ==, 3);
+  }
+  g_variant_unref (call (conn, AM_DAEMON_KRUNNER_PATH, KRUNNER_IFACE, "Actions", NULL, "(a(sss))"));
+
+  /* Opening: a profile from KRunner and from the search provider, and a search page. */
+  g_variant_unref (call (conn, AM_DAEMON_KRUNNER_PATH, KRUNNER_IFACE, "Run",
+                         g_variant_new ("(ss)", DID, ""), "()"));
+  g_variant_unref (call (conn, AM_DAEMON_GNOME_PATH, GNOME_IFACE, "ActivateResult",
+                         g_variant_new ("(s^asu)", DID, none, 0u), "()"));
+  g_variant_unref (call (conn, AM_DAEMON_GNOME_PATH, GNOME_IFACE, "LaunchSearch",
+                         g_variant_new ("(^asu)", alice, 0u), "()"));
+  g_variant_unref (call (conn, AM_DAEMON_GNOME_PATH, GNOME_IFACE, "LaunchSearch",
+                         g_variant_new ("(^asu)", holiday, 0u), "()"));
+
+  g_mutex_lock (&f->lock);
+  g_assert_cmpuint (f->opened->len, ==, 3);
+  g_assert_cmpstr (g_ptr_array_index (f->opened, 0), ==, PROFILE_URL);
+  g_assert_cmpstr (g_ptr_array_index (f->opened, 1), ==, PROFILE_URL);
+  g_assert_cmpstr (g_ptr_array_index (f->opened, 2), ==, WEB_CLIENT "/search?q=alice%20smith");
+  g_mutex_unlock (&f->lock);
+}
+
+static void
+poll_body (gpointer user_data)
+{
+  Fixture *f = user_data;
+
+  for (gint i = 0; i < 500 && g_atomic_int_get (&f->polls) == 0; i++)
+    g_usleep (10 * 1000);
+  g_assert_cmpint (g_atomic_int_get (&f->polls), >, 0);
+}
+
+/* The first poll fails as a temporary error, the rest succeed. */
+static gint
+poll_once (gpointer user_data, GError **error)
+{
+  Fixture *f = user_data;
+
+  if (g_atomic_int_add (&f->polls, 1) == 0)
+    {
+      g_set_error (error, AM_ERROR, AM_ERROR_TEMPORARY, "offline");
+      return -1;
+    }
+  return 0;
+}
+
+/* The daemon gives the name back asynchronously, so wait until the bus no longer owns it
+ * before the next daemon asks for it. */
+static void
+wait_name_free (void)
+{
+  g_autoptr (GDBusConnection) conn = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, NULL);
+
+  for (gint i = 0; i < 500; i++)
+    {
+      g_autoptr (GError) error = NULL;
+      g_autoptr (GVariant) reply = g_dbus_connection_call_sync (conn, "org.freedesktop.DBus", "/org/freedesktop/DBus",
+                                                                "org.freedesktop.DBus", "NameHasOwner",
+                                                                g_variant_new ("(s)", AM_DAEMON_BUS_NAME),
+                                                                G_VARIANT_TYPE ("(b)"), G_DBUS_CALL_FLAGS_NONE,
+                                                                1000, NULL, &error);
+      gboolean owned = TRUE;
+
+      g_assert_no_error (error);
+      g_variant_get (reply, "(b)", &owned);
+      if (!owned)
+        return;
+      g_usleep (10 * 1000);
+    }
+  g_error ("the bus still owns %s", AM_DAEMON_BUS_NAME);
+}
+
+/* Build a daemon with the fake AppView, run it with body on a client thread, and check it quit. */
+static void
+run_fixture (Fixture *f, AmDaemonPollFunc poll, guint idle_exit_seconds, void (*body) (gpointer))
+{
+  g_autoptr (GError) error = NULL;
+  gchar *url;
+  AmDaemonConfig config = { 0 };
+  GThread *client;
+  gint rc;
+
+  g_mutex_init (&f->lock);
+  f->opened = g_ptr_array_new_with_free_func (g_free);
+  f->appview = am_fake_server_new (fake_appview, &f->searches);
+  url = am_fake_server_url (f->appview);
+  config.searcher = am_searcher_new (url, NULL);
+  config.web_client = WEB_CLIENT;
+  config.poll_seconds = 60;
+  config.poll = poll;
+  config.poll_data = f;
+  config.open = record_open;
+  config.open_data = f;
+  config.idle_exit_seconds = idle_exit_seconds;
+  f->daemon = am_daemon_new (&config, &error);
+  g_assert_no_error (error);
+  g_assert_nonnull (f->daemon);
+  f->body = body;
+
+  client = g_thread_new ("daemon-client", client_thread, f);
+  rc = am_daemon_run (f->daemon, &error);
+  g_assert_no_error (error);
+  g_assert_cmpint (rc, ==, 0);
+  g_thread_join (client);
+  wait_name_free ();
+
+  am_daemon_free (f->daemon);
+  am_fake_server_free (f->appview);
+  g_free (url);
+  g_ptr_array_unref (f->opened);
+  g_mutex_clear (&f->lock);
+}
+
+static void
+test_bus_search_and_open (void)
+{
+  Fixture f = { 0 };
+
+  if (!have_private_bus ())
+    g_test_skip ("needs the private session bus (tests/c/private-bus.sh)");
+  run_fixture (&f, NULL, 600, bus_body);
+}
+
+static void
+test_notifications_poll (void)
+{
+  Fixture f = { 0 };
+
+  if (!have_private_bus ())
+    g_test_skip ("needs the private session bus (tests/c/private-bus.sh)");
+  run_fixture (&f, poll_once, 0, poll_body);
+  g_assert_cmpint (g_atomic_int_get (&f.polls), >, 0);
+}
+
+static void
+test_idle_quit_without_notifications (void)
+{
+  g_autoptr (GError) error = NULL;
+  AmDaemonConfig config = { 0 };
+  AmDaemon *daemon;
+  gint64 start;
+
+  if (!have_private_bus ())
+    g_test_skip ("needs the private session bus (tests/c/private-bus.sh)");
+  config.searcher = am_searcher_new (NULL, NULL);
+  config.idle_exit_seconds = 1;
+  daemon = am_daemon_new (&config, &error);
+  g_assert_no_error (error);
+  start = g_get_monotonic_time ();
+  /* Nothing calls the daemon, so it quits by itself after the idle timeout. */
+  g_assert_cmpint (am_daemon_run (daemon, &error), ==, 0);
+  g_assert_no_error (error);
+  g_assert_cmpint (g_get_monotonic_time () - start, <, 60 * G_USEC_PER_SEC);
+  wait_name_free ();
+  am_daemon_free (daemon);
+}
+
+static void
+on_name_acquired (GDBusConnection *connection, const gchar *name, gpointer user_data)
+{
+  (void) connection;
+  (void) name;
+  *(gboolean *) user_data = TRUE;
+}
+
+static void
+test_name_taken_exits (void)
+{
+  g_autoptr (GError) error = NULL;
+  AmDaemonConfig config = { 0 };
+  AmDaemon *daemon;
+  gboolean owned = FALSE;
+  guint owner;
+
+  if (!have_private_bus ())
+    g_test_skip ("needs the private session bus (tests/c/private-bus.sh)");
+  /* Another process owns the name first. */
+  owner = g_bus_own_name (G_BUS_TYPE_SESSION, AM_DAEMON_BUS_NAME, G_BUS_NAME_OWNER_FLAGS_NONE,
+                          NULL, on_name_acquired, NULL, &owned, NULL);
+  for (gint i = 0; i < 500 && !owned; i++)
+    g_main_context_iteration (NULL, FALSE), g_usleep (10 * 1000);
+  g_assert_true (owned);
+
+  config.searcher = am_searcher_new (NULL, NULL);
+  config.idle_exit_seconds = 600;
+  daemon = am_daemon_new (&config, &error);
+  g_assert_no_error (error);
+  /* The daemon is refused the name, logs, and returns without an error. */
+  g_assert_cmpint (am_daemon_run (daemon, &error), ==, 0);
+  g_assert_no_error (error);
+  am_daemon_free (daemon);
+  g_bus_unown_name (owner);
+}
+
+static void
+test_config_and_retry (void)
+{
+  g_autoptr (GError) error = NULL;
+
+  g_assert_null (am_daemon_new (NULL, &error));
+  g_assert_error (error, AM_ERROR, AM_ERROR_INVALID_INPUT);
+  g_clear_error (&error);
+
+  /* Python: min(MAX_POLL, backoff * 2) after each temporary error. */
+  g_assert_cmpuint (am_daemon_retry_delay (60), ==, 120);
+  g_assert_cmpuint (am_daemon_retry_delay (120), ==, 240);
+  g_assert_cmpuint (am_daemon_retry_delay (1000), ==, AM_DAEMON_MAX_POLL);
+  g_assert_cmpuint (am_daemon_retry_delay (AM_DAEMON_MAX_POLL), ==, AM_DAEMON_MAX_POLL);
 }
 
 int
 main (int argc, char **argv)
 {
   g_test_init (&argc, &argv, NULL);
-  g_test_add_func ("/daemon/stubs-not-implemented", test_stubs);
+  g_test_add_func ("/daemon/config-and-retry", test_config_and_retry);
+  g_test_add_func ("/daemon/bus-search-and-open", test_bus_search_and_open);
+  g_test_add_func ("/daemon/notifications-poll", test_notifications_poll);
+  g_test_add_func ("/daemon/idle-quit", test_idle_quit_without_notifications);
+  g_test_add_func ("/daemon/name-taken-exits", test_name_taken_exits);
   return g_test_run ();
 }

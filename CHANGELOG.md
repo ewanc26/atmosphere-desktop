@@ -8,6 +8,13 @@ is in `atmosphere_desktop/__init__.py` and printed by
 
 ### Added
 
+- The background service is ported to C (`src/daemon.c`): the GNOME search
+  provider and KRunner on the session bus, run on a GMainLoop. Searches send
+  only queries marked with `@`, and they run one at a time on a worker thread.
+  Notification polls keep the Python retry delays (doubling to 30 minutes after
+  a temporary error). The daemon reads and notifies only. The Python daemon
+  still runs until the C CLI replaces it, so nothing a user runs has changed.
+
 - Notifications from muted and blocked accounts are dropped before they are
   shown or held, in the C `notify` module (`src/notify.c`, issue #51). Likes,
   reposts, replies, mentions, quotes and follows are covered, and the cursor

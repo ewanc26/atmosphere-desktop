@@ -125,6 +125,14 @@ The `cli`, the launcher and the systemd units are ported last, in E.
   queries marked with `@` are sent. The interfaces are not exported by
   `search.c`: the dispatch belongs to the daemon (Group D). `search.py` stays
   until `daemon.py`, `cli.py` and `tests/test_desktop.py` no longer import it.
+- Group D, `daemon`: ported to `src/daemon.c`, tested by `tests/c/test_daemon.c`
+  (the search gate, the GNOME and KRunner calls, opening links through a recording
+  opener, the notification poll, the idle exit and a name already taken, on the
+  private bus against a local fake AppView). The C daemon takes a poll callback
+  and an open seam, because the notifier comes from `cli.py`, which is not ported.
+  `daemon.py` stays until `cli.py` and `tests/test_cli.py` no longer import it.
+  The GNOME and KRunner on-screen check needs the C entry point (Group E) and a
+  session on each desktop.
 - Group A, `media`, and the libwolfram-direct part of `wolfram`: not started.
 - Group B, the response shaping of `xrpc`, and every other module: not started.
 

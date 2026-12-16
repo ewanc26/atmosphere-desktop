@@ -23,10 +23,10 @@ src_inc = include_directories('src')
 # One header and one stub source per Python module (src/<module>.h replaces
 # atmosphere_desktop/<module>.py). The stubs are replaced by the port, module
 # by module, and each module's test checks the header and the stub results.
-# links, keyring, accounts, oauth, session, atproto, notify and search are ported and have their own tests below.
+# links, keyring, accounts, oauth, session, atproto, notify, search and daemon are ported and have their own tests below.
 am_modules = [
   'wolfram', 'xrpc',
-  'daemon', 'sync', 'post', 'media',
+  'sync', 'post', 'media',
   'composer', 'cli', 'main',
 ]
 
@@ -136,6 +136,17 @@ test('C search', find_program('tests/c/private-bus.sh'),
   args: [test_search],
   depends: [test_search],
   timeout: 120)
+
+# The daemon cases run on the private bus, with the search provider and KRunner
+# interfaces, a local fake AppView and a recording opener in place of a browser.
+test_daemon = executable('test_daemon', 'tests/c/test_daemon.c',
+  link_with: [am_core, am_fake_server],
+  include_directories: src_inc,
+  dependencies: [glib_dep, gio_dep, wolfram_dep, libsecret_dep, json_glib_dep])
+test('C daemon', find_program('tests/c/private-bus.sh'),
+  args: [test_daemon],
+  depends: [test_daemon],
+  timeout: 180)
 
 foreach m : am_modules
   t = executable('test_' + m, 'tests/c/test_' + m + '.c',
