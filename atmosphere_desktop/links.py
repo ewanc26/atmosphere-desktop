@@ -7,16 +7,13 @@ configured web client; anything else opens in a generic record browser.
 
 from __future__ import annotations
 
-import re
 import urllib.parse
 
-from .atproto import DID_RE, HANDLE_RE
+from . import wolfram
 
 DEFAULT_WEB_CLIENT = "https://bsky.app"
 DEFAULT_RECORD_VIEWER = "https://pdsls.dev/"
 
-NSID_RE = re.compile(r"^[a-zA-Z]([a-zA-Z0-9-]{0,62})(\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,62}))+$")
-RKEY_RE = re.compile(r"^[A-Za-z0-9._:~-]{1,512}$")
 
 # collection -> path under the web client; {a} is the authority, {r} the record key
 WEB_PATHS = {
@@ -44,13 +41,13 @@ def parse_at_uri(uri: str) -> tuple[str, str | None, str | None]:
     if not parts or len(parts) > 3:
         raise LinkError(f"malformed at:// URI: {uri!r}")
     authority = parts[0].lstrip("@")
-    if not (DID_RE.match(authority) or HANDLE_RE.match(authority)):
+    if not (wolfram.did_is_supported(authority) or wolfram.handle_is_valid(authority)):
         raise LinkError(f"at:// URI has no valid DID or handle: {uri!r}")
     collection = parts[1] if len(parts) > 1 else None
     rkey = parts[2] if len(parts) > 2 else None
-    if collection is not None and not NSID_RE.match(collection):
+    if collection is not None and not wolfram.nsid_is_valid(collection):
         raise LinkError(f"at:// URI has an invalid collection: {collection!r}")
-    if rkey is not None and not RKEY_RE.match(rkey):
+    if rkey is not None and not wolfram.record_key_is_valid(rkey):
         raise LinkError(f"at:// URI has an invalid record key: {rkey!r}")
     return authority, collection, rkey
 

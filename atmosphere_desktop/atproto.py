@@ -34,10 +34,6 @@ MAX_JSON_BYTES = 1 << 20
 MAX_BLOB_BYTES = 10 << 20
 TEMPORARY_HTTP = {408, 425, 429, 500, 502, 503, 504}
 
-DID_RE = re.compile(r"^did:(plc:[a-z2-7]{24}|web:[A-Za-z0-9.\-%]+)$")
-HANDLE_RE = re.compile(
-    r"^([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$"
-)
 CID_RE = re.compile(r"^b[a-z2-7]{8,}$")
 
 
@@ -238,11 +234,11 @@ class Client:
         claims the handle.
         """
         handle = handle.lower().lstrip("@")
-        if not HANDLE_RE.match(handle):
+        if not wolfram.handle_is_valid(handle):
             raise ProfileError(f"not a valid handle: {handle!r}")
         try:
             did = self._wire_handle(handle)
-            if not DID_RE.match(did):
+            if not wolfram.did_is_supported(did):
                 raise ProfileError(f"{handle}: lookup did not return a DID")
         except ProfileError:
             if not self.resolver_url:
@@ -250,12 +246,12 @@ class Client:
             q = urllib.parse.urlencode({"handle": handle})
             res = self.get_json(f"{self.resolver_url}/xrpc/com.atproto.identity.resolveHandle?{q}")
             did = res.get("did") if isinstance(res.get("did"), str) else ""
-        if not DID_RE.match(did):
+        if not wolfram.did_is_supported(did):
             raise ProfileError(f"{handle} did not resolve to a DID")
         return did
 
     def resolve_did(self, did: str) -> Identity:
-        if not DID_RE.match(did):
+        if not wolfram.did_is_supported(did):
             raise ProfileError(f"not a supported DID: {did!r}")
         doc = self._wire_did_document(did)
         if doc.get("id") != did:
@@ -364,7 +360,7 @@ def _doc_handle(doc: dict) -> str | None:
     for aka in doc.get("alsoKnownAs") or []:
         if isinstance(aka, str) and aka.startswith("at://"):
             h = aka[len("at://"):].lower()
-            if HANDLE_RE.match(h):
+            if wolfram.handle_is_valid(h):
                 return h
     return None
 

@@ -76,6 +76,36 @@ class WolframBindingTests(unittest.TestCase):
         wolfram._lib, wolfram._load_error = None, None
 
 
+@unittest.skipUnless(wolfram.available(), "needs libwolfram")
+class IdentifierSyntax(unittest.TestCase):
+    """The app's DID, handle, NSID and record-key checks are Wolfram's."""
+
+    def test_only_plc_and_web_dids_are_supported(self):
+        self.assertTrue(wolfram.did_is_supported("did:plc:abcdefghijklmnopqrstuvwx"))
+        self.assertTrue(wolfram.did_is_supported("did:web:example.com"))
+        for bad in ("did:key:z6Mkabc", "did:ion:abc", "did:plc:short", "did:plc:ABCDEFGHIJKLMNOPQRSTUVWX",
+                    "did:web:a b", "did:web:", "did:plc:abcdefghijklmnopqrstuvw1", None, 42, "did:plc:x\x00y"):
+            self.assertFalse(wolfram.did_is_supported(bad), bad)
+
+    def test_handles(self):
+        for good in ("alice.test", "Alice.test", "bob.example.com", "xn--nxasmq6b.com"):
+            self.assertTrue(wolfram.handle_is_valid(good), good)
+        for bad in ("localhost", "-x.test", "user.test.", "a_b.test", None):
+            self.assertFalse(wolfram.handle_is_valid(bad), bad)
+
+    def test_nsids_need_three_segments(self):
+        self.assertTrue(wolfram.nsid_is_valid("app.bsky.feed.post"))
+        self.assertFalse(wolfram.nsid_is_valid("a.b"))
+        self.assertFalse(wolfram.nsid_is_valid("app..x"))
+
+    def test_record_keys_refuse_dot_and_dot_dot(self):
+        self.assertTrue(wolfram.record_key_is_valid("3kabc"))
+        self.assertTrue(wolfram.record_key_is_valid("a:b~c"))
+        self.assertFalse(wolfram.record_key_is_valid("."))
+        self.assertFalse(wolfram.record_key_is_valid(".."))
+        self.assertFalse(wolfram.record_key_is_valid("a/b"))
+
+
 class WolframAbsenceTests(unittest.TestCase):
 
     def test_missing_library_is_reported_not_raised(self):

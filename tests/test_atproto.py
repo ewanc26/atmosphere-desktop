@@ -60,7 +60,7 @@ class FakeHTTPClient(Client):
         except NetworkError:
             return wolfram.WF_NETWORK, None
         did = text.decode().strip()
-        return (wolfram.WF_OK, did) if atproto.DID_RE.match(did) else (wolfram.WF_PARSE, None)
+        return (wolfram.WF_OK, did) if wolfram.did_is_supported(did) else (wolfram.WF_PARSE, None)
 
     def _lookup_did(self, did):
         """Stands in for Wolfram's DID document fetch."""

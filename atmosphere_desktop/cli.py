@@ -11,7 +11,7 @@ from pathlib import Path
 
 from . import __version__, wolfram
 from .accounts import AccountsError, AccountsService, AccountsUnavailable
-from .atproto import DEFAULT_PLC_URL, DEFAULT_RESOLVER_URL, DID_RE, Client, ProfileError, TemporaryError
+from .atproto import DEFAULT_PLC_URL, DEFAULT_RESOLVER_URL, Client, ProfileError, TemporaryError
 from .post import PostError
 from .keyring import KeyringError, SecretServiceStore
 from .links import DEFAULT_RECORD_VIEWER, DEFAULT_WEB_CLIENT, LinkError, open_url, web_url
@@ -86,7 +86,7 @@ def cmd_set(args, cfg: dict) -> int:
                   "your profile record.",
                   file=sys.stderr)
             return EX_TEMPFAIL if isinstance(e, TemporaryError) else EX_USAGE
-    elif not DID_RE.match(actor):
+    elif not wolfram.did_is_supported(actor):
         print(f"atmosphere-desktop: {actor!r} is not a supported DID (did:plc:... or did:web:...)",
               file=sys.stderr)
         return EX_USAGE
