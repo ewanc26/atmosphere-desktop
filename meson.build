@@ -23,10 +23,10 @@ src_inc = include_directories('src')
 # One header and one stub source per Python module (src/<module>.h replaces
 # atmosphere_desktop/<module>.py). The stubs are replaced by the port, module
 # by module, and each module's test checks the header and the stub results.
-# links, keyring, accounts, oauth and session are ported and have their own tests below.
+# links, keyring, accounts, oauth, session and atproto are ported and have their own tests below.
 am_modules = [
   'wolfram', 'xrpc', 'search', 'notify',
-  'daemon', 'sync', 'atproto', 'post', 'media',
+  'daemon', 'sync', 'post', 'media',
   'composer', 'cli', 'main',
 ]
 
@@ -107,6 +107,14 @@ test_session = executable('test_session', 'tests/c/test_session.c',
   include_directories: src_inc,
   dependencies: [glib_dep, gio_dep, wolfram_dep, libsecret_dep, json_glib_dep])
 test('C session', test_session, timeout: 120)
+
+# The atproto cases run against a local fake PLC and PDS (never a real one). Handle
+# lookups are not covered: libwolfram's handle resolution goes to DNS.
+test_atproto = executable('test_atproto', 'tests/c/test_atproto.c',
+  link_with: [am_core, am_fake_server],
+  include_directories: src_inc,
+  dependencies: [glib_dep, gio_dep, wolfram_dep, json_glib_dep])
+test('C atproto', test_atproto, timeout: 120)
 
 foreach m : am_modules
   t = executable('test_' + m, 'tests/c/test_' + m + '.c',

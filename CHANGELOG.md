@@ -31,6 +31,11 @@ is in `atmosphere_desktop/__init__.py` and printed by
   sign-in refusal, and a rate limit or server error is reported as a network
   problem without sending the password again. Nothing else a user runs has
   changed.
+- The `atproto` module is ported to C (`src/atproto.c`): DID and handle
+  resolution, and the profile and avatar reads, through libwolfram. A lasting
+  failure and a temporary one are reported as before. Its tests are in
+  `tests/c/test_atproto.c`, against a local fake PLC and PDS. Nothing a user
+  runs has changed.
 - The `keyring` and `accounts` modules are ported to C. `src/keyring.c` keeps
   the secret for each DID in the Secret Service through libsecret, in the same
   JSON form as before, so entries from the Python version still load.
