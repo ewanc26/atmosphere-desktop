@@ -82,6 +82,13 @@ The `cli`, the launcher and the systemd units are ported last, in E.
 - Group B, `links`: ported to `src/links.c`, tested by `tests/c/test_links.c`.
   `links.py` stays until `notify.py`, `daemon.py`, `cli.py` and
   `tests/test_desktop.py` no longer import it.
+- Group A, `keyring` and `accounts`: ported to `src/keyring.c` and
+  `src/accounts.c`, tested by `tests/c/test_keyring.c` and
+  `tests/c/test_accounts.c` on a throwaway keyring and a private bus
+  (`tests/c/private-bus.sh`). `keyring.py` and `accounts.py` stay until
+  `cli.py`, `sync.py` and the Python tests that import them (`tests/fakes.py`,
+  `tests/test_desktop.py`, `tests/test_oauth.py`) no longer do.
+- Group A, `media`, and the libwolfram-direct part of `wolfram`: not started.
 - Group B, the response shaping of `xrpc`, and every other module: not started.
 
 ## Landing and testing
