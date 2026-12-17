@@ -3,6 +3,8 @@
  * are shell scripts (the test's own, never installed) and the example word filter
  * built by meson. Nothing here reaches the network, the session bus or the user's
  * plugins directory. */
+#define _GNU_SOURCE
+
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
