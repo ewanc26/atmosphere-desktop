@@ -27,6 +27,7 @@
 #include "session.h"
 #include "sync.h"
 #include "version.h"
+#include "cli-internal.h"
 
 /* sysexits.h codes, as the Python cli module's EX_* constants. */
 enum
@@ -44,14 +45,6 @@ enum
 static const gchar *const NOTIFICATION_TYPES[] = {
   "replies", "mentions", "quotes", "likes", "reposts", "follows", "posts", "verification", NULL
 };
-
-/* Global options, NULL when not given on the command line. */
-typedef struct
-{
-  gchar *plc_url;
-  gchar *resolver_url;
-  gchar *ca_file;
-} CliGlobal;
 
 /* The three URLs and the CA bundle a client is built from. */
 typedef struct
@@ -1420,23 +1413,7 @@ cmd_notifications (const CliGlobal *g, GVariant **cfg, const gchar *action, cons
 
 /* ---- the daemon ----------------------------------------------------------- */
 
-/* What the daemon's notification poll keeps between polls (the Python cli module's notification_poller).
- * The config is read again on every poll, and the last good one is kept if the file is
- * half-written. */
-typedef struct
-{
-  CliGlobal g;               /* copies of the command-line URLs */
-  gchar *state_dir;
-  AmNotifyCursor *cursor;
-  AmNotifier *notifier;
-  AmNotifyAccounts *accounts;
-  AmKeyring *store;
-  AmSession *session;
-  gchar *session_did;
-  GVariant *cfg;
-} Poller;
-
-static void
+void
 poller_drop_session (Poller *p)
 {
   g_clear_pointer (&p->session, am_session_free);
@@ -1464,7 +1441,7 @@ daemon_refresh (gpointer user_data, GError **error)
   return am_notify_accounts_refresh (p->accounts, p->session, g_get_monotonic_time (), error);
 }
 
-static gint
+gint
 daemon_poll (gpointer user_data, GError **error)
 {
   Poller *p = user_data;
@@ -1531,7 +1508,8 @@ daemon_poll (gpointer user_data, GError **error)
 
   links_urls (cfg, &web_client);
   /* Quiet hours or Do Not Disturb hold what is new, and the notifier is always there here. */
-  hold = am_notify_in_quiet_hours (cfg, NULL) || am_notifier_do_not_disturb (p->notifier);
+  hold = am_notify_in_quiet_hours (cfg, NULL)
+    || (p->dnd != NULL ? p->dnd (p->notifier, p->dnd_data) : am_notifier_do_not_disturb (p->notifier));
   {
     GVariant *held = g_variant_lookup_value (cfg, "held_notifications", G_VARIANT_TYPE_STRING);
 

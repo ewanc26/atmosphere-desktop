@@ -1,8 +1,14 @@
 #include <stdarg.h>
+#include <string.h>
 #include <glib.h>
 #include <glib/gstdio.h>
 #include <wolfram/identity.h>
 #include "cli.h"
+#include "cli-internal.h"
+#include "atproto.h"
+#include "session.h"
+#include "keyring.h"
+#include "am-test-util.h"
 #include "am-error.h"
 #include "notify.h"
 #include "am-fake-server.h"
@@ -621,6 +627,544 @@ test_status_reports_no_account (void)
                              "last synced avatar cid: -\n");
 }
 
+/* ----- the notification poller (daemon_poll, cli-internal.h) -------------- */
+
+/* The poller is driven against two local fakes: a PLC directory (plain HTTP) whose DID
+ * documents point at a PDS, and the PDS itself, a TLS fake with a throwaway certificate
+ * (account document must name an https PDS). The keyring is the in-memory store. The
+ * desktop's Do Not Disturb answer is a stand-in function, so no notification server is
+ * needed. Nothing here reaches a real PLC, PDS or account. */
+#define DID_NOTE "did:plc:cccccccccccccccccccccccc"
+#define POLL_PASSWORD "app-pass"
+
+typedef struct
+{
+  gchar *notes;      /* listNotifications members, without brackets */
+  gchar *login_did;  /* createSession and refreshSession answer with this account */
+} PollPds;
+
+typedef struct
+{
+  gchar *pds_url;    /* the PDS named by every account document */
+} PollPlc;
+
+typedef struct
+{
+  gchar *root;
+  gchar *did_a;     /* the account under test, unique to this test */
+  gchar *did_b;     /* the account it switches to */
+  gchar *state_dir;
+  gchar *cert;
+  gchar *key;
+  gchar *config;     /* the config file the poller reads on every poll */
+  gchar *plc_live;   /* the PLC fake's address */
+  gchar *plc_dead;   /* a port with nothing listening */
+  PollPds pds_state;
+  PollPlc plc_state;
+  AmFakeServer *pds;
+  AmFakeServer *plc;
+  AmKeyring *store;  /* holds the app passwords of the account and the second account */
+  Poller *p;
+  guint dnd_calls;
+  gboolean dnd_answer;
+  gboolean hold_fails;
+} PollFixture;
+
+static void
+handle_poll_pds (const AmFakeRequest *request, AmFakeReply *reply, gpointer user_data)
+{
+  PollPds *fake = user_data;
+
+  if (g_str_has_prefix (request->target, "/xrpc/com.atproto.server.createSession")
+      || g_str_has_prefix (request->target, "/xrpc/com.atproto.server.refreshSession"))
+    reply->body = g_strdup_printf ("{\"did\":\"%s\",\"handle\":\"alice.test\","
+                                   "\"accessJwt\":\"access1\",\"refreshJwt\":\"refresh1\"}", fake->login_did);
+  else if (g_str_has_prefix (request->target, "/xrpc/app.bsky.notification.listNotifications"))
+    reply->body = g_strdup_printf ("{\"notifications\":[%s]}", fake->notes != NULL ? fake->notes : "");
+  else if (g_str_has_prefix (request->target, "/xrpc/app.bsky.graph.getMutes"))
+    reply->body = g_strdup ("{\"mutes\":[]}");
+  else if (g_str_has_prefix (request->target, "/xrpc/app.bsky.graph.getBlocks"))
+    reply->body = g_strdup ("{\"blocks\":[]}");
+  else if (g_str_has_prefix (request->target, "/xrpc/app.bsky.actor.getPreferences"))
+    reply->body = g_strdup ("{\"preferences\":[]}");
+  else
+    {
+      reply->status = 404;
+      reply->body = g_strdup ("{\"error\":\"NotFound\"}");
+      return;
+    }
+  reply->status = 200;
+}
+
+static void
+handle_poll_plc (const AmFakeRequest *request, AmFakeReply *reply, gpointer user_data)
+{
+  PollPlc *fake = user_data;
+  const gchar *did = request->target + 1;
+
+  if (request->target[0] != '/' || !g_str_has_prefix (did, "did:plc:"))
+    {
+      reply->status = 404;
+      reply->body = g_strdup ("{}");
+      return;
+    }
+  /* The document names the account it was asked for (the resolver refuses a mismatch). */
+  reply->status = 200;
+  reply->body = g_strdup_printf ("{\"id\":\"%s\",\"alsoKnownAs\":[\"at://alice.test\"],\"service\":[{"
+                                 "\"id\":\"#atproto_pds\",\"type\":\"AtprotoPersonalDataServer\","
+                                 "\"serviceEndpoint\":\"%s\"}]}", did, fake->pds_url);
+}
+
+/* One notification from DID_NOTE. The minute makes each one distinct. */
+static gchar *
+poll_note (const gchar *reason, guint minute)
+{
+  return g_strdup_printf ("{\"uri\":\"at://%s/app.bsky.feed.post/r%u\",\"reason\":\"%s\","
+                          "\"indexedAt\":\"2026-12-15T10:%02u:00.000Z\",\"author\":{\"did\":\"%s\","
+                          "\"handle\":\"bob.test\",\"displayName\":\"Bob\"},\"record\":{\"text\":\"hi\"}}",
+                          DID_NOTE, minute, reason, minute, DID_NOTE);
+}
+
+/* Set the notifications the PDS answers with (one note, or a join of two). */
+static void
+poll_set_notes (PollFixture *f, gchar *notes)
+{
+  g_free (f->pds_state.notes);
+  f->pds_state.notes = notes;
+}
+
+static gchar *
+poll_two (gchar *first, gchar *second)
+{
+  gchar *joined = g_strdup_printf ("%s,%s", first, second);
+
+  g_free (first);
+  g_free (second);
+  return joined;
+}
+
+static gchar *
+poll_did (gchar letter)
+{
+  gchar *fill = g_strnfill (24, letter);
+  gchar *did = g_strconcat ("did:plc:", fill, NULL);
+
+  g_free (fill);
+  return did;
+}
+
+static gboolean
+poll_fake_dnd (AmNotifier *notifier, gpointer user_data)
+{
+  PollFixture *f = user_data;
+
+  (void) notifier;
+  f->dnd_calls++;
+  return f->dnd_answer;
+}
+
+/* Write the config the poller reads: the account, the PLC, the CA and the notification types. */
+static void
+poll_write_config (PollFixture *f, const gchar *did, const gchar *plc, gboolean likes, gboolean reposts)
+{
+  gchar *text = g_strdup_printf ("{\"did\":\"%s\",\"plc_url\":\"%s\",\"ca_file\":\"%s\","
+                                 "\"notification_types\":{\"likes\":%s,\"reposts\":%s}}",
+                                 did, plc, f->cert, likes ? "true" : "false", reposts ? "true" : "false");
+
+  g_assert_true (g_file_set_contents (f->config, text, -1, NULL));
+  g_free (text);
+}
+
+/* Seed the keyring with an app-password session for did (am_session_login stores it). */
+static void
+poll_seed_account (PollFixture *f, const gchar *did)
+{
+  AmAtprotoIdentity ident = { 0 };
+  AmSession *session;
+  GError *error = NULL;
+
+  f->pds_state.login_did = (gchar *) did;
+  ident.did = g_strdup (did);
+  ident.handle = g_strdup ("alice.test");
+  ident.pds = am_fake_server_url (f->pds);
+  session = am_session_login (&ident, f->store, POLL_PASSWORD, f->cert, AM_SESSION_DEFAULT_APPVIEW, &error);
+  g_assert_no_error (error);
+  g_assert_nonnull (session);
+  am_session_free (session);
+  am_atproto_identity_clear (&ident);
+}
+
+static gboolean
+poll_setup (PollFixture *f, gchar letter_a, gchar letter_b)
+{
+  gchar *tls = NULL;
+  GError *error = NULL;
+
+  memset (f, 0, sizeof *f);
+  f->did_a = poll_did (letter_a);
+  f->did_b = poll_did (letter_b);
+  f->root = fresh_home ();
+  f->state_dir = g_build_filename (f->root, "state", "atmosphere-desktop", NULL);
+  g_mkdir_with_parents (f->state_dir, 0755);
+  tls = g_build_filename (f->root, "tls", NULL);
+  g_mkdir_with_parents (tls, 0755);
+  f->cert = g_build_filename (tls, "cert.pem", NULL);
+  f->key = g_build_filename (tls, "key.pem", NULL);
+  g_free (tls);
+  if (!am_test_make_certificate (f->cert, f->key, "IP:127.0.0.1"))
+    return FALSE;
+
+  f->config = am_cli_config_path ();
+  g_mkdir_with_parents (g_path_get_dirname (f->config), 0755);
+  f->pds = am_fake_server_new_tls (handle_poll_pds, &f->pds_state, f->cert, f->key);
+  f->plc = am_fake_server_new (handle_poll_plc, &f->plc_state);
+  f->plc_state.pds_url = am_fake_server_url (f->pds);
+  f->plc_live = am_fake_server_url (f->plc);
+  f->plc_dead = g_strdup ("http://127.0.0.1:1");
+
+  f->store = am_keyring_new_memory ();
+  poll_seed_account (f, f->did_a);
+  poll_seed_account (f, f->did_b);
+
+  /* The daemon starts with a config in hand; each poll then rereads the file. */
+  poll_write_config (f, f->did_a, f->plc_live, TRUE, TRUE);
+  f->p = g_new0 (Poller, 1);
+  f->p->state_dir = g_strdup (f->state_dir);
+  f->p->cursor = am_notify_cursor_new (f->state_dir, &error);
+  g_assert_no_error (error);
+  f->p->accounts = am_notify_accounts_new ();
+  f->p->cfg = am_cli_load_config (&error);
+  g_assert_no_error (error);
+  g_assert_nonnull (f->p->cfg);
+  f->p->store = f->store;
+  f->p->dnd = poll_fake_dnd;
+  f->p->dnd_data = f;
+  f->dnd_answer = TRUE;
+  /* The first poll only sets the cursor (poll_with_notes), so each test starts from a
+   * baseline poll with nothing new. What the test then polls is new. */
+  /* The error is checked first, so a failure names the cause (a PDS or PLC the fakes did not reach,
+   * a keyring the store did not hold) instead of only the return value. */
+  {
+    gint rc = daemon_poll (f->p, &error);
+
+    g_assert_no_error (error);
+    g_assert_cmpint (rc, ==, 0);
+  }
+  f->dnd_calls = 0;
+  return TRUE;
+}
+
+static void
+poll_teardown (PollFixture *f)
+{
+  Poller *p = f->p;
+
+  if (p != NULL)
+    {
+      poller_drop_session (p);
+      p->store = NULL; /* borrowed: freed below with the fixture's store */
+      am_notify_cursor_free (p->cursor);
+      am_notify_accounts_free (p->accounts);
+      if (p->cfg != NULL)
+        g_variant_unref (p->cfg);
+      g_free (p->state_dir);
+      g_free (p);
+    }
+  am_fake_server_free (f->pds);
+  am_fake_server_free (f->plc);
+  am_keyring_free (f->store);
+  g_free (f->pds_state.notes);
+  g_free (f->plc_state.pds_url);
+  g_free (f->plc_live);
+  g_free (f->plc_dead);
+  g_free (f->config);
+  g_free (f->state_dir);
+  g_free (f->cert);
+  g_free (f->key);
+  g_free (f->did_a);
+  g_free (f->did_b);
+  g_free (f->root);
+}
+
+/* One poll of the daemon, with the config as it is on disk. */
+static gint
+poll_daemon (PollFixture *f, GError **error)
+{
+  return daemon_poll (f->p, error);
+}
+
+/* How many notifications of reason are held (the state the daemon writes while holding). */
+static guint
+poll_held (PollFixture *f, const gchar *reason)
+{
+  AmNotifyCursor *cursor;
+  GHashTable *counts = NULL;
+  GPtrArray *items = NULL;
+  gdouble since = -1;
+  GError *error = NULL;
+  guint count = 0;
+  gpointer value;
+
+  cursor = am_notify_cursor_new (f->state_dir, &error);
+  g_assert_no_error (error);
+  g_assert_true (am_notify_cursor_load_held (cursor, &counts, &items, &since, &error));
+  g_assert_no_error (error);
+  am_notify_cursor_free (cursor);
+  if (g_hash_table_lookup_extended (counts, reason, NULL, &value))
+    count = GPOINTER_TO_UINT (value);
+  g_hash_table_unref (counts);
+  g_ptr_array_unref (items);
+  return count;
+}
+
+/* The check command's poll (cmd_notifications_check) passes hold FALSE and shows what
+ * is new. Its shown items are recorded by indexedAt. */
+static gboolean
+poll_check_collect (const AmNotifyItem *item, gpointer user_data, GError **error)
+{
+  (void) error;
+  g_ptr_array_add ((GPtrArray *) user_data, g_strdup (item->indexed_at));
+  return TRUE;
+}
+
+static gboolean
+poll_shown_contains (GPtrArray *shown, const gchar *indexed_at)
+{
+  guint i;
+
+  for (i = 0; i < shown->len; i++)
+    if (g_strcmp0 (g_ptr_array_index (shown, i), indexed_at) == 0)
+      return TRUE;
+  return FALSE;
+}
+
+/* The daemon holds what is new when Do Not Disturb is on, and the check does not. */
+static void
+test_poller_holds_for_the_daemon_but_not_for_check (void)
+{
+  PollFixture f;
+  GError *error = NULL;
+  GPtrArray *shown = g_ptr_array_new_with_free_func (g_free);
+  gint n;
+
+  if (!poll_setup (&f, 'c', '2'))
+    {
+      g_test_skip ("needs openssl to make the test certificate");
+      return;
+    }
+  poll_write_config (&f, f.did_a, f.plc_live, TRUE, TRUE);
+  poll_set_notes (&f, poll_note ("like", 1));
+  f.dnd_answer = TRUE;
+
+  n = poll_daemon (&f, &error);
+  g_assert_no_error (error);
+  g_assert_cmpint (n, ==, 1);
+  g_assert_cmpuint (poll_held (&f, "like"), ==, 1);
+
+  /* The check's arguments (am_notify_poll with hold FALSE, cmd_notifications_check) show
+   * what is new, and release what was held. The note that is new now must be among them. */
+  poll_set_notes (&f, poll_two (poll_note ("like", 1), poll_note ("like", 2)));
+  n = am_notify_poll (f.p->session, f.p->cursor, "https://bsky.app", poll_check_collect, shown, NULL,
+                      f.p->accounts, FALSE, FALSE, f.did_a, &error);
+  g_assert_no_error (error);
+  g_assert_cmpint (n, >=, 1);
+  g_assert_true (poll_shown_contains (shown, "2026-12-15T10:02:00.000Z"));
+  g_ptr_array_unref (shown);
+  poll_teardown (&f);
+}
+
+/* The config is read again on every poll: a change saved after the daemon started is used. */
+static void
+test_poller_passes_on_the_settings_saved_since_it_started (void)
+{
+  PollFixture f;
+  GError *error = NULL;
+
+  if (!poll_setup (&f, 'd', '3'))
+    {
+      g_test_skip ("needs openssl to make the test certificate");
+      return;
+    }
+  /* Likes are muted at first, reposts are not. */
+  poll_write_config (&f, f.did_a, f.plc_live, FALSE, TRUE);
+  poll_set_notes (&f, poll_note ("repost", 1));
+  g_assert_cmpint (poll_daemon (&f, &error), ==, 1);
+  g_assert_no_error (error);
+  g_assert_cmpuint (poll_held (&f, "repost"), ==, 1);
+
+  /* Saved while the daemon runs: now reposts are muted and likes are not. */
+  poll_write_config (&f, f.did_a, f.plc_live, TRUE, FALSE);
+  poll_set_notes (&f, poll_two (poll_note ("repost", 2), poll_note ("like", 3)));
+  g_assert_cmpint (poll_daemon (&f, &error), ==, 1);
+  g_assert_no_error (error);
+  /* Reposts are muted now: the repost held before is dropped with them, and the like is held. */
+  g_assert_cmpuint (poll_held (&f, "repost"), ==, 0);
+  g_assert_cmpuint (poll_held (&f, "like"), ==, 1);
+  poll_teardown (&f);
+}
+
+/* The daemon asks the desktop about Do Not Disturb on every poll, and holds what is new
+ * when the answer is yes. */
+static void
+test_daemon_asks_the_notifier_about_do_not_disturb (void)
+{
+  PollFixture f;
+  GError *error = NULL;
+
+  if (!poll_setup (&f, 'e', '4'))
+    {
+      g_test_skip ("needs openssl to make the test certificate");
+      return;
+    }
+  poll_write_config (&f, f.did_a, f.plc_live, TRUE, TRUE);
+  poll_set_notes (&f, poll_note ("like", 1));
+  f.dnd_answer = TRUE;
+  g_assert_cmpint (poll_daemon (&f, &error), ==, 1);
+  g_assert_no_error (error);
+  g_assert_cmpuint (f.dnd_calls, ==, 1);
+
+  poll_set_notes (&f, poll_two (poll_note ("like", 1), poll_note ("like", 2)));
+  g_assert_cmpint (poll_daemon (&f, &error), ==, 1);
+  g_assert_no_error (error);
+  g_assert_cmpuint (f.dnd_calls, ==, 2);
+  g_assert_cmpuint (poll_held (&f, "like"), ==, 2);
+  poll_teardown (&f);
+}
+
+/* A valid change is seen; a half-written file keeps the last good config. */
+static void
+test_daemon_sees_changes_and_keeps_the_last_good_config (void)
+{
+  PollFixture f;
+  GError *error = NULL;
+
+  if (!poll_setup (&f, 'f', '5'))
+    {
+      g_test_skip ("needs openssl to make the test certificate");
+      return;
+    }
+  /* Reposts are muted: likes are held. */
+  poll_write_config (&f, f.did_a, f.plc_live, TRUE, FALSE);
+  poll_set_notes (&f, poll_two (poll_note ("like", 1), poll_note ("repost", 2)));
+  g_assert_cmpint (poll_daemon (&f, &error), ==, 1);
+  g_assert_no_error (error);
+  g_assert_cmpuint (poll_held (&f, "like"), ==, 1);
+  g_assert_cmpuint (poll_held (&f, "repost"), ==, 0);
+
+  /* A valid change: likes are muted now, so reposts are held. */
+  poll_write_config (&f, f.did_a, f.plc_live, FALSE, TRUE);
+  poll_set_notes (&f, poll_two (poll_note ("like", 3), poll_note ("repost", 4)));
+  g_assert_cmpint (poll_daemon (&f, &error), ==, 1);
+  g_assert_no_error (error);
+  g_assert_cmpuint (poll_held (&f, "repost"), ==, 1);
+
+  /* A half-written file: the last good config (likes muted, reposts held) is kept. The like held
+   * before went with its type; a new like is muted. With no config at all, it would be held. */
+  g_assert_true (g_file_set_contents (f.config, "{\"did\": \"", -1, NULL));
+  poll_set_notes (&f, poll_two (poll_note ("like", 5), poll_note ("repost", 6)));
+  g_assert_cmpint (poll_daemon (&f, &error), ==, 1);
+  g_assert_no_error (error);
+  g_assert_cmpuint (poll_held (&f, "like"), ==, 0);
+  g_assert_cmpuint (poll_held (&f, "repost"), ==, 2);
+  poll_teardown (&f);
+}
+
+/* A locked keyring and an unreachable PLC are temporary errors, and the poll recovers
+ * once they are back. */
+static void
+test_locked_keyring_and_offline_are_temporary_then_recover (void)
+{
+  PollFixture f;
+  GError *error = NULL;
+  const gchar *old_bus = g_getenv ("DBUS_SESSION_BUS_ADDRESS");
+  gchar *old_bus_copy = old_bus != NULL ? g_strdup (old_bus) : NULL;
+  gchar *no_bus;
+  gint n;
+
+  if (!poll_setup (&f, 'g', '6'))
+    {
+      g_test_skip ("needs openssl to make the test certificate");
+      return;
+    }
+  poll_write_config (&f, f.did_a, f.plc_live, TRUE, TRUE);
+  poll_set_notes (&f, poll_note ("like", 1));
+
+  /* Locked: the poller has no store and the session bus points at nothing, so the
+   * Secret Service cannot be reached. The real keyring is never opened here. */
+  poller_drop_session (f.p); /* a fresh start: the session from the baseline poll is not used */
+  no_bus = g_build_filename (f.root, "no-bus", NULL);
+  g_setenv ("DBUS_SESSION_BUS_ADDRESS", g_strconcat ("unix:path=", no_bus, NULL), TRUE);
+  f.p->store = NULL;
+  n = poll_daemon (&f, &error);
+  g_assert_cmpint (n, ==, -1);
+  g_assert_true (am_atproto_error_is_temporary (error));
+  g_clear_error (&error);
+  g_assert_null (f.p->session);
+
+  /* The keyring is back, but the PLC cannot be reached. The second account is used: libwolfram
+   * caches a DID document for the process, and the first account's was resolved by the baseline. */
+  if (old_bus_copy != NULL)
+    g_setenv ("DBUS_SESSION_BUS_ADDRESS", old_bus_copy, TRUE);
+  else
+    g_unsetenv ("DBUS_SESSION_BUS_ADDRESS");
+  f.p->store = f.store;
+  poll_write_config (&f, f.did_b, f.plc_dead, TRUE, TRUE);
+  n = poll_daemon (&f, &error);
+  g_assert_cmpint (n, ==, -1);
+  g_assert_true (am_atproto_error_is_temporary (error));
+  g_clear_error (&error);
+
+  /* Both are back: the second account's first poll only sets its cursor, then a note is held. */
+  poll_write_config (&f, f.did_b, f.plc_live, TRUE, TRUE);
+  poll_set_notes (&f, NULL);
+  n = poll_daemon (&f, &error);
+  g_assert_no_error (error);
+  g_assert_cmpint (n, ==, 0);
+  poll_set_notes (&f, poll_note ("like", 1));
+  n = poll_daemon (&f, &error);
+  g_assert_no_error (error);
+  g_assert_cmpint (n, ==, 1);
+  g_assert_cmpuint (poll_held (&f, "like"), ==, 1);
+
+  g_free (no_bus);
+  g_free (old_bus_copy);
+  poll_teardown (&f);
+}
+
+/* A poll for another linked account drops the session and opens the new one. */
+static void
+test_poller_switches_to_a_newly_linked_account (void)
+{
+  PollFixture f;
+  GError *error = NULL;
+
+  if (!poll_setup (&f, 'h', '7'))
+    {
+      g_test_skip ("needs openssl to make the test certificate");
+      return;
+    }
+  poll_write_config (&f, f.did_a, f.plc_live, TRUE, TRUE);
+  poll_set_notes (&f, poll_note ("like", 1));
+  g_assert_cmpint (poll_daemon (&f, &error), ==, 1);
+  g_assert_no_error (error);
+  g_assert_cmpstr (f.p->session_did, ==, f.did_a);
+
+  /* Another account: its state is dropped on bind, so its first poll only sets its cursor.
+   * The note that comes after is the one held, and the first account's hold is gone. */
+  poll_write_config (&f, f.did_b, f.plc_live, TRUE, TRUE);
+  poll_set_notes (&f, NULL);
+  g_assert_cmpint (poll_daemon (&f, &error), ==, 0);
+  g_assert_no_error (error);
+  g_assert_cmpstr (f.p->session_did, ==, f.did_b);
+  g_assert_cmpstr (am_session_did (f.p->session), ==, f.did_b);
+  poll_set_notes (&f, poll_note ("like", 2));
+  g_assert_cmpint (poll_daemon (&f, &error), ==, 1);
+  g_assert_no_error (error);
+  g_assert_cmpuint (poll_held (&f, "like"), ==, 1);
+  poll_teardown (&f);
+}
+
+
 int
 main (int argc, char **argv)
 {
@@ -656,5 +1200,11 @@ main (int argc, char **argv)
   g_test_add_func ("/cli/compose/needs-a-linked-account/child", test_compose_child);
   g_test_add_func ("/cli/compose/needs-a-linked-account", test_compose_needs_a_linked_account);
   g_test_add_func ("/cli/compose/bad-arguments", test_compose_bad_arguments);
+  g_test_add_func ("/cli/poller/holds-for-the-daemon-not-for-check", test_poller_holds_for_the_daemon_but_not_for_check);
+  g_test_add_func ("/cli/poller/passes-on-settings-saved-since-start", test_poller_passes_on_the_settings_saved_since_it_started);
+  g_test_add_func ("/cli/poller/asks-the-notifier-about-do-not-disturb", test_daemon_asks_the_notifier_about_do_not_disturb);
+  g_test_add_func ("/cli/poller/sees-changes-keeps-last-good-config", test_daemon_sees_changes_and_keeps_the_last_good_config);
+  g_test_add_func ("/cli/poller/locked-keyring-and-offline-are-temporary", test_locked_keyring_and_offline_are_temporary_then_recover);
+  g_test_add_func ("/cli/poller/switches-to-a-newly-linked-account", test_poller_switches_to_a_newly_linked_account);
   return g_test_run ();
 }

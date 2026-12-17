@@ -3,8 +3,9 @@
 Every Python behaviour test in `tests/test_*.py` mapped to the C test that asserts
 the same behaviour. The Python tests were deleted with the Python code in the
 C-only PR, so this map is the record of what they covered and what is left.
-The 19 rows with no C test are accepted as deferred and tracked: 13 handle
-cases in #85 (blocked on ewanc26/wolfram#373) and 6 poller cases in #86.
+The 13 rows with no C test are accepted as deferred and tracked: 13 handle
+cases in #85 (blocked on ewanc26/wolfram#373). The 6 poller cases in #86 are
+now `added` rows (the poller seam is `src/cli-internal.h`).
 Each row was made by reading the Python test body and the C test body (for the
 C side, the assertions were read in full for the atproto, cli, oauth, wolfram,
 links, post, sync and notify poll, hold and state tests, and checked by grepping
@@ -29,21 +30,21 @@ the Meson test names in `meson.build` (`C oauth`, `C atproto`, and so on).
 | Python file | Tests | Covered (existing or added) | Goes with the Python deletion | Deferred |
 |---|---:|---:|---:|---:|
 | `tests/test_atproto.py` | 40 | 30 | 1 | 9 |
-| `tests/test_cli.py` | 14 | 6 | 1 | 7 |
-| `tests/test_desktop.py` | 70 | 68 | 0 | 2 |
+| `tests/test_cli.py` | 14 | 10 | 1 | 3 |
+| `tests/test_desktop.py` | 70 | 70 | 0 | 0 |
 | `tests/test_oauth.py` | 13 | 13 | 0 | 0 |
 | `tests/test_sync.py` | 35 | 33 | 1 | 1 |
 | `tests/test_wolfram.py` | 14 | 12 | 2 | 0 |
-| **Total** | **186** | **162** | **5** | **19** |
+| **Total** | **186** | **168** | **5** | **13** |
 
-Of the 162 covered rows, 22 are `added:`: 11 from the previous change and 11
+Of the 168 covered rows, 28 are `added:`: 11 from the previous change, 11
 from the change that closed the raw-socket, TLS, directory, nonce, Bearer,
-status text and logout cases. Two more covered rows
+status text and logout cases, and 6 from the poller seam change (#86). Two more covered rows
 (`/cli/config/legacy-file-is-read` and `/sync/prepare-image/converts-and-scales`)
 extend an existing C test with a new one, and are marked `covered` with the new
 test named.
 
-The 19 deferred rows are: 13 handle (DNS seam, tracked in #85) and 6 poller and daemon (`cli.c`, tracked in #86).
+The 13 deferred rows are all handle cases (DNS seam, tracked in #85).
 
 Deferred, by blocker:
 
@@ -60,12 +61,13 @@ Deferred, by blocker:
   with a 1 s deadline, the same client setup otherwise.
 - **TLS (done):** `did:web` with a port and TLS failure use the TLS fake with
   throwaway certificates (`am_test_make_certificate` in `tests/c/am-test-util.h`).
-- **`cli.c` poller and daemon wiring (blocked, not done):** the notification poller
-  (`daemon_poll`, `Poller`, `open_session`) and the daemon's Do Not Disturb wiring are
-  static in `cli.c`. Reaching them needs the poller state exported, a keyring and a
-  local PDS session, a Do Not Disturb source and `am_notify_poll` together. That is a
-  refactor larger than the small seam the task allowed, so the six rows stay blocked
-  until #86 makes the poller testable.
+- **`cli.c` poller and daemon wiring (done, #86):** the poller state and
+  `daemon_poll` are in `src/cli-internal.h` (not installed). The Do Not Disturb
+  query is a function pointer on the poller, so a test answers it without a
+  notification server. The keyring is the poller's store, so a test passes an
+  in-memory one. The six `added:` poller rows use a PLC and a TLS PDS fake. The
+  `notifications check` command itself opens the Secret Service and is not reached:
+  its poll arguments are mirrored in `/cli/poller/holds-for-the-daemon-not-for-check`.
 
 ---
 
@@ -127,11 +129,11 @@ Deferred, by blocker:
 | `SetCommand.test_malformed_did` | covered: `/cli/set/refuses-unsupported-did` (`did:key:`, `did:plc:` and `did:plc:short`, with no request) |
 | `NotificationSettings.test_types_are_saved_and_reported` | added: `/cli/notifications/status-text` (the status text, captured from a trapped child). The saved value and exit codes are `/cli/notifications/types` |
 | `NotificationSettings.test_bad_type_arguments_are_refused` | covered: `/cli/notifications/bad-arguments` (exit codes, and no config is written) |
-| `NotificationSettings.test_poller_holds_for_the_daemon_but_not_for_check` | blocked: the poller and daemon wiring are static in `cli.c`. A test needs `daemon_poll`, the `Poller` state and `open_session` exported, a session (keyring plus a local PDS), the Do Not Disturb state and `am_notify_poll` together. That is more than a small seam, so it is not done here (see the cli.c blocker) |
-| `NotificationSettings.test_poller_passes_on_the_settings_saved_since_it_started` | blocked: the poller and daemon wiring are static in `cli.c`. A test needs `daemon_poll`, the `Poller` state and `open_session` exported, a session (keyring plus a local PDS), the Do Not Disturb state and `am_notify_poll` together. That is more than a small seam, so it is not done here (see the cli.c blocker) |
-| `NotificationSettings.test_daemon_asks_the_notifier_about_do_not_disturb` | blocked: the poller and daemon wiring are static in `cli.c`. A test needs `daemon_poll`, the `Poller` state and `open_session` exported, a session (keyring plus a local PDS), the Do Not Disturb state and `am_notify_poll` together. That is more than a small seam, so it is not done here (see the cli.c blocker) |
+| `NotificationSettings.test_poller_holds_for_the_daemon_but_not_for_check` | added: `/cli/poller/holds-for-the-daemon-not-for-check` (the daemon half is `daemon_poll` with Do Not Disturb on; the check half mirrors the arguments of `cmd_notifications_check`, see the cli.c note) |
+| `NotificationSettings.test_poller_passes_on_the_settings_saved_since_it_started` | added: `/cli/poller/passes-on-settings-saved-since-start` |
+| `NotificationSettings.test_daemon_asks_the_notifier_about_do_not_disturb` | added: `/cli/poller/asks-the-notifier-about-do-not-disturb` |
 | `NotificationSettings.test_logout_and_unlink_erase_held_notifications` | covered: `unlink` is `/cli/unlink/clears-notification-state`. `logout` is added: `/cli/keyring/logout-erases-held-notifications`, which runs in the `C cli keyring` Meson test on a private bus with a throwaway gnome-keyring (`tests/c/private-bus.sh --keyring`). Without the keyring it skips |
-| `NotificationSettings.test_daemon_sees_changes_and_keeps_the_last_good_config` | blocked: the poller and daemon wiring are static in `cli.c`. A test needs `daemon_poll`, the `Poller` state and `open_session` exported, a session (keyring plus a local PDS), the Do Not Disturb state and `am_notify_poll` together. That is more than a small seam, so it is not done here (see the cli.c blocker) |
+| `NotificationSettings.test_daemon_sees_changes_and_keeps_the_last_good_config` | added: `/cli/poller/sees-changes-keeps-last-good-config` |
 
 ## `tests/test_desktop.py`
 
@@ -201,12 +203,12 @@ Deferred, by blocker:
 | `Search.test_search_caches_and_filters` | covered: `/search/search/request-and-filter` (the cache is checked with `am_searcher_lookup`), `/search/title-and-subtitle` |
 | `Search.test_search_offline_is_empty` | covered: `/search/search/failures-are-empty` |
 | `Composer.test_split_files` | covered: `/composer/split-files` |
-| `DaemonPoller.test_locked_keyring_and_offline_are_temporary_then_recover` | blocked: the poller and daemon wiring are static in `cli.c`. A test needs `daemon_poll`, the `Poller` state and `open_session` exported, a session (keyring plus a local PDS), the Do Not Disturb state and `am_notify_poll` together. That is more than a small seam, so it is not done here (see the cli.c blocker) |
+| `DaemonPoller.test_locked_keyring_and_offline_are_temporary_then_recover` | added: `/cli/poller/locked-keyring-and-offline-are-temporary` |
 | `NotificationState.test_a_different_account_starts_afresh` | covered: `/notify/state/other-account-starts-afresh` |
 | `NotificationState.test_state_from_before_accounts_were_recorded_is_adopted` | covered: `/notify/state/pre-account-state-adopted` |
 | `NotificationState.test_the_lock_is_free_while_fetching` | covered: `/notify/state/lock-free-during-fetch` |
 | `NotificationState.test_a_fetch_in_flight_when_state_is_reset_is_discarded` | covered: `/notify/state/reset-in-flight-discarded` |
-| `NotificationState.test_poller_switches_to_a_newly_linked_account` | blocked: the poller and daemon wiring are static in `cli.c`. A test needs `daemon_poll`, the `Poller` state and `open_session` exported, a session (keyring plus a local PDS), the Do Not Disturb state and `am_notify_poll` together. That is more than a small seam, so it is not done here (see the cli.c blocker) |
+| `NotificationState.test_poller_switches_to_a_newly_linked_account` | added: `/cli/poller/switches-to-a-newly-linked-account` |
 
 ## `tests/test_oauth.py`
 
