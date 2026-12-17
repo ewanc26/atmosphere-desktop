@@ -298,28 +298,6 @@ test_open_prints_web_address (void)
   g_test_trap_assert_stdout ("https://bsky.app/*");
 }
 
-static void
-test_delegate_child (void)
-{
-  if (!g_test_subprocess ())
-    return;
-  gchar *echo = g_find_program_in_path ("echo");
-
-  g_assert_nonnull (echo);
-  /* Stands in for the Python launcher: echo prints its arguments, which must be
-   * the original command. */
-  g_setenv ("ATMOSPHERE_DESKTOP_PYTHON", echo, TRUE);
-  g_assert_cmpint (cli ("post", "hello", NULL), ==, 0);
-}
-
-static void
-test_delegates_to_python (void)
-{
-  g_test_trap_subprocess ("/cli/delegates-to-python/child", 0, 0);
-  g_test_trap_assert_passed ();
-  g_test_trap_assert_stdout ("post hello\n");
-}
-
 /* compose is in C: with the Python launcher pointed at echo, nothing is printed and no window
  * opens. Without a linked account it stops before the window, with the auth exit code. */
 static void
@@ -355,6 +333,50 @@ test_compose_bad_arguments (void)
 
   g_assert_cmpint (cli ("compose", "--bogus", NULL), ==, 2);
   g_assert_cmpint (cli ("compose", "--text", NULL), ==, 2);
+  g_free (root);
+}
+
+/* post is in C. With no linked account it is refused (77) before the keyring is touched. false
+ * stands in for the Python launcher: if post were still delegated it would exit 1, not 77. */
+static void
+test_post_child (void)
+{
+  gchar *false_prog;
+
+  if (!g_test_subprocess ())
+    return;
+  gchar *root = fresh_home ();
+
+  false_prog = g_find_program_in_path ("false");
+  g_assert_nonnull (false_prog);
+  g_setenv ("ATMOSPHERE_DESKTOP_PYTHON", false_prog, TRUE);
+  g_assert_cmpint (cli ("post", "hello", NULL), ==, 77);
+  g_assert_cmpint (cli ("post", "--lang", "en-GB", "hello", NULL), ==, 77);
+  g_free (false_prog);
+  g_free (root);
+}
+
+static void
+test_post_routes_to_c (void)
+{
+  g_test_trap_subprocess ("/cli/post/child", 0, 0);
+  g_test_trap_assert_passed ();
+  g_test_trap_assert_stdout ("");
+  g_test_trap_assert_stderr ("*no account linked*");
+}
+
+/* Bad arguments are refused before any account or keyring is used: extra positionals (2),
+ * an unknown option such as a password flag (2), more --alt than --image (64), and an image
+ * that cannot be read (66). */
+static void
+test_post_bad_arguments (void)
+{
+  gchar *root = fresh_home ();
+
+  g_assert_cmpint (cli ("post", "a", "b", NULL), ==, 2);
+  g_assert_cmpint (cli ("post", "--password", "secret", "hi", NULL), ==, 2);
+  g_assert_cmpint (cli ("post", "--alt", "x", "hi", NULL), ==, 64);
+  g_assert_cmpint (cli ("post", "-i", "/nonexistent/atmosphere-test.png", "hi", NULL), ==, 66);
   g_free (root);
 }
 
@@ -414,8 +436,9 @@ main (int argc, char **argv)
   g_test_add_func ("/cli/usage", test_usage);
   g_test_add_func ("/cli/open-prints-web-address/child", test_open_child);
   g_test_add_func ("/cli/open-prints-web-address", test_open_prints_web_address);
-  g_test_add_func ("/cli/delegates-to-python/child", test_delegate_child);
-  g_test_add_func ("/cli/delegates-to-python", test_delegates_to_python);
+  g_test_add_func ("/cli/post/child", test_post_child);
+  g_test_add_func ("/cli/post/routes-to-c", test_post_routes_to_c);
+  g_test_add_func ("/cli/post/bad-arguments", test_post_bad_arguments);
   g_test_add_func ("/cli/compose/needs-a-linked-account/child", test_compose_child);
   g_test_add_func ("/cli/compose/needs-a-linked-account", test_compose_needs_a_linked_account);
   g_test_add_func ("/cli/compose/bad-arguments", test_compose_bad_arguments);

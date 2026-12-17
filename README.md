@@ -63,11 +63,11 @@ Everything that only reads public data works without signing in.
 
 - Linux with a mainstream desktop (anything with AccountsService and a
   notification server, which is all of them)
-- Python 3.10 or newer, for the subcommand still in Python (`post`), and GObject
-  bindings from your distribution:
-  - Debian/Ubuntu: `sudo apt install python3-gi gir1.2-secret-1 gir1.2-gtk-4.0 accountsservice`
-  - Fedora: `sudo dnf install python3-gobject libsecret gtk4 mesa-libGLES accountsservice`
-  - Arch: `sudo pacman -S python-gobject libsecret gtk4 accountsservice`
+- Runtime libraries from your distribution: libsecret, GTK 4 and AccountsService.
+  Python is not needed to run the program; every subcommand is in C.
+  - Debian/Ubuntu: `sudo apt install libsecret-1-0 libgtk-4-1 accountsservice`
+  - Fedora: `sudo dnf install libsecret gtk4 mesa-libGLES accountsservice`
+  - Arch: `sudo pacman -S libsecret gtk4 accountsservice`
   - GTK 4 loads `libGLESv2.so.2` at startup. On Fedora that comes from `mesa-libGLES`,
     which a minimal install may not pull in. Without it the post window and the
     file-manager "Post to Bluesky" action crash before showing anything.
