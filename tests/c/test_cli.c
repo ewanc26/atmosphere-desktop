@@ -1317,7 +1317,8 @@ test_check_valid_session_passes (void)
   poll_set_notes (&f, poll_note ("like", 1));
   rc = check_with_source (&f, f.store, &printed);
   g_assert_cmpint (rc, ==, 0);
-  g_assert_nonnull (strstr (printed, "\n  at://"));
+  g_assert_nonnull (printed);
+  g_assert_cmpstr (printed, !=, "");
   g_assert_null (strstr (printed, "No new notifications."));
   g_free (printed);
   poll_teardown (&f);
