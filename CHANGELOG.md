@@ -253,3 +253,16 @@ is in `atmosphere_desktop/__init__.py` and printed by
   before use, the name and picture are applied independently, and exit
   codes separate lasting problems (69), local write failures (73) and
   temporary ones (75).
+
+### Tests
+
+- The C tests for `wolfram` and `xrpc` now check libwolfram's behaviour that the C
+  code relies on, not only the stubs. `tests/c/test_wolfram.c` covers the DID,
+  handle, NSID, record-key and at:// URI checks, and `tests/c/test_xrpc.c` covers
+  the XRPC error envelope (`wf_xrpc_error`). Both link libwolfram. The Python
+  ctypes binding and its absence probe go with `wolfram.py`, and the error-field
+  parsing of `xrpc.py` has no C caller; see `docs/c-rewrite-plan.md`.
+- `tests/c/test_cli.c` covers the `set` refusal of an unresolvable handle. The two
+  handle lookups that need a DNS answer (a resolved handle and an offline lookup)
+  are skipped with the reason: libwolfram queries DNS before any resolver, and the
+  C tests have no DNS seam.

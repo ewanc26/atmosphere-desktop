@@ -226,6 +226,51 @@ test_set_refuses_unsupported_did (void)
   g_free (root);
 }
 
+/* Handle resolution (Python's test_handle_is_resolved_when_possible,
+ * test_unresolvable_handle_asks_for_did, test_handle_lookup_offline_is_temporary). A real handle
+ * is looked up by libwolfram's DNS TXT query first (wf_handle_resolve), and that query has no
+ * seam a local fake can stand in for, so the two cases that need a lookup answer are skipped
+ * with the reason. The refusal path runs without a lookup: a handle libwolfram rejects as
+ * syntax never reaches DNS, and it takes the same "not resolved" branch as a failed lookup. */
+static void
+test_handle_is_resolved_when_possible (void)
+{
+  g_test_skip ("libwolfram resolves a handle by DNS TXT first (wf_handle_resolve); no DNS seam in the C tests, "
+               "so a local fake cannot answer it and no real DNS is queried");
+}
+
+static void
+test_handle_lookup_offline_is_temporary (void)
+{
+  g_test_skip ("the offline result needs a DNS lookup to fail with a network status (wf_handle_resolve); "
+               "no DNS seam in the C tests, and no real DNS is queried");
+}
+
+static void
+test_unresolvable_handle_asks_for_did_child (void)
+{
+  gchar *root;
+  gchar *path;
+
+  if (!g_test_subprocess ())
+    return;
+  root = fresh_home ();
+  path = am_cli_config_path ();
+  /* "localhost" is not a valid handle, so the lookup is refused before any request. */
+  g_assert_cmpint (cli ("set", "localhost", NULL), ==, 64);
+  g_assert_false (g_file_test (path, G_FILE_TEST_EXISTS));
+  g_free (path);
+  g_free (root);
+}
+
+static void
+test_unresolvable_handle_asks_for_did (void)
+{
+  g_test_trap_subprocess ("/cli/handle/unresolvable-asks-for-did/child", 0, 0);
+  g_test_trap_assert_passed ();
+  g_test_trap_assert_stderr ("*Give your account's DID instead*");
+}
+
 static void
 test_accounts_need_a_linked_account (void)
 {
@@ -429,6 +474,10 @@ main (int argc, char **argv)
   g_test_add_func ("/cli/unlink/removes-config", test_unlink_removes_config);
   g_test_add_func ("/cli/unlink/clears-notification-state", test_unlink_clears_notification_state);
   g_test_add_func ("/cli/set/refuses-unsupported-did", test_set_refuses_unsupported_did);
+  g_test_add_func ("/cli/handle/is-resolved-when-possible", test_handle_is_resolved_when_possible);
+  g_test_add_func ("/cli/handle/unresolvable-asks-for-did/child", test_unresolvable_handle_asks_for_did_child);
+  g_test_add_func ("/cli/handle/unresolvable-asks-for-did", test_unresolvable_handle_asks_for_did);
+  g_test_add_func ("/cli/handle/lookup-offline-is-temporary", test_handle_lookup_offline_is_temporary);
   g_test_add_func ("/cli/accounts/need-a-linked-account", test_accounts_need_a_linked_account);
   g_test_add_func ("/cli/sync/needs-a-linked-account", test_sync_needs_a_linked_account);
   g_test_add_func ("/cli/status/reports-no-account", test_status_reports_no_account);

@@ -32,12 +32,9 @@ src_inc = include_directories('src')
 
 # One header and one stub source per Python module (src/<module>.h replaces
 # atmosphere_desktop/<module>.py). The stubs are replaced by the port, module
-# by module, and each module's test checks the header and the stub results.
+# by module.
 # links, keyring, accounts, oauth, session, atproto, notify, search, daemon, post, media, composer,
 # cli and main are ported and have their own tests below.
-am_modules = [
-  'wolfram', 'xrpc',
-]
 
 am_core = static_library('am_core',
   files(
@@ -199,13 +196,19 @@ test_composer = executable('test_composer', 'tests/c/test_composer.c',
   dependencies: composer_deps)
 test('C composer', test_composer, timeout: 120)
 
-foreach m : am_modules
-  t = executable('test_' + m, 'tests/c/test_' + m + '.c',
-    link_with: am_core,
-    include_directories: src_inc,
-    dependencies: [glib_dep])
-  test('C ' + m + ' stubs', t)
-endforeach
+# wolfram and xrpc: the identifier checks and the XRPC error envelope are libwolfram's, so these
+# link it (test_wolfram.c and test_xrpc.c). The stubs in src/wolfram.c and src/xrpc.c have no caller.
+test_wolfram = executable('test_wolfram', 'tests/c/test_wolfram.c',
+  link_with: am_core,
+  include_directories: src_inc,
+  dependencies: [glib_dep, wolfram_dep])
+test('C wolfram', test_wolfram)
+
+test_xrpc = executable('test_xrpc', 'tests/c/test_xrpc.c',
+  link_with: am_core,
+  include_directories: src_inc,
+  dependencies: [glib_dep, wolfram_dep])
+test('C xrpc', test_xrpc)
 
 # cli and main: the subcommands run against the local config and the libwolfram
 # syntax checks only. They link composer_deps because cli.c calls the post window (compose). No test signs in, sends a post or reaches the network: the
