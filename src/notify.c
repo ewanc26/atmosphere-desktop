@@ -15,6 +15,7 @@
 #include <wolfram/muted_words.h>
 
 #include "links.h"
+#include "plugin.h"
 
 #define GS_TIMEOUT_MS 5000        /* gsettings: 5 seconds, as Python's timeout=5 */
 #define DBUS_TIMEOUT_MS 5000
@@ -66,6 +67,7 @@ struct _AmNotifyCursor
   gchar *dir;        /* the state directory */
   gchar *path;       /* dir/notifications.json */
   gchar *lock_path;  /* path.lock */
+  AmPlugins *plugins; /* not owned: the caller frees them after the cursor */
 };
 
 struct _AmNotifier
@@ -380,6 +382,13 @@ am_notify_cursor_new (const gchar *state_dir, GError **error)
   cursor->path = g_build_filename (state_dir, AM_NOTIFY_STATE_FILE, NULL);
   cursor->lock_path = g_strconcat (cursor->path, ".lock", NULL);
   return cursor;
+}
+
+void
+am_notify_cursor_set_plugins (AmNotifyCursor *cursor, AmPlugins *plugins)
+{
+  if (cursor != NULL)
+    cursor->plugins = plugins;
 }
 
 void
@@ -1427,12 +1436,43 @@ muted_word_hidden (GVariant *notification, const AmNotifyAccounts *accounts)
   return hidden;
 }
 
+/* Whether the enabled plugins keep the notification (plugin.h). Asked last, after the
+ * mute, block, word and type checks, so a plugin only ever sees what would be shown,
+ * and it can only drop. */
+static gboolean
+plugins_keep (AmPlugins *plugins, GVariant *notification, const AmNotifyItem *item)
+{
+  GVariant *record, *author;
+  gchar *text, *handle;
+  AmPluginNotification event;
+  gboolean keep;
+
+  if (plugins == NULL)
+    return TRUE;
+  record = dget (notification, "record", G_VARIANT_TYPE_VARDICT);
+  author = dget (notification, "author", G_VARIANT_TYPE_VARDICT);
+  text = dstr (record, "text");
+  handle = dstr (author, "handle");
+  event.kind = item->reason;
+  event.author = handle;
+  event.text = text;
+  keep = am_plugins_notification_keep (plugins, &event);
+
+  g_free (handle);
+  g_free (text);
+  if (author != NULL)
+    g_variant_unref (author);
+  if (record != NULL)
+    g_variant_unref (record);
+  return keep;
+}
+
 /* Notifications newer than the cursor, oldest first (new_items). Those of muted or
  * blocked accounts, and those matching a muted word, are left out here, before they
- * can be shown or held. */
+ * can be shown or held. Enabled plugins may drop more (plugins_keep). */
 static GPtrArray *
 new_items (GPtrArray *notes, const gchar *cursor, const gchar *web_client, const gchar * const *muted,
-           const AmNotifyAccounts *accounts)
+           const AmNotifyAccounts *accounts, AmPlugins *plugins)
 {
   GPtrArray *items = g_ptr_array_new_with_free_func (item_free);
   guint i;
@@ -1449,7 +1489,8 @@ new_items (GPtrArray *notes, const gchar *cursor, const gchar *web_client, const
         }
       if (am_notify_describe (notes->pdata[i], web_client, item, NULL) &&
           (muted == NULL || !g_strv_contains (muted, item->reason)) &&
-          (cursor == NULL || strcmp (item->indexed_at, cursor) > 0))
+          (cursor == NULL || strcmp (item->indexed_at, cursor) > 0) &&
+          plugins_keep (plugins, notes->pdata[i], item))
         g_ptr_array_add (items, item);
       else
         item_free (item);
@@ -1556,7 +1597,7 @@ poll_with_notes (GPtrArray *notes, AmNotifyCursor *cursor, const gchar *web_clie
       goto out;
     }
 
-  items = new_items (notes, last, web_client, muted, accounts);
+  items = new_items (notes, last, web_client, muted, accounts, cursor->plugins);
   newest_seen = (top != NULL && strcmp (top, last) > 0) ? g_strdup (top) : g_strdup (last);
   am_notify_cursor_load_held (cursor, &counts, &waiting, &since, NULL);
   /* A type may have been turned off since it was held. */

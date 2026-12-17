@@ -24,6 +24,7 @@
 #include "links.h"
 #include "notify.h"
 #include "oauth.h"
+#include "plugin.h"
 #include "session.h"
 #include "sync.h"
 #include "version.h"
@@ -282,6 +283,20 @@ cfg_string (GVariant *cfg, const gchar *key)
       g_variant_unref (v);
     }
   return value;
+}
+
+/* The plugins the config enables, loaded from the plugins directory (plugin.h). Loaded
+ * once per process: a plugin disabled after a failure stays off until the next start. */
+static AmPlugins *
+load_plugins (GVariant *cfg)
+{
+  gchar *dir = am_plugins_default_dir ();
+  GStrv enabled = am_plugins_enabled (cfg);
+  AmPlugins *plugins = am_plugins_load (dir, (const gchar * const *) enabled, AM_PLUGIN_TIMEOUT_MS);
+
+  g_strfreev (enabled);
+  g_free (dir);
+  return plugins;
 }
 
 /* the Python cli module's pick(): the command line beats the config beats the default. An explicit
@@ -1189,6 +1204,7 @@ cmd_notifications_check (const CliGlobal *g, GVariant *cfg)
   AmSession *session;
   AmNotifyCursor *cursor;
   AmNotifyAccounts *accounts;
+  AmPlugins *plugins;
   GError *error = NULL;
   gchar *dir = state_dir_default ();
   gchar *did = cfg_string (cfg, "did");
@@ -1233,8 +1249,12 @@ cmd_notifications_check (const CliGlobal *g, GVariant *cfg)
   muted = am_notify_muted_reasons (cfg);
   /* A one-shot process: its own lists, fetched by this poll (the sign-in point here). */
   accounts = am_notify_accounts_new ();
+  plugins = load_plugins (cfg);
+  am_notify_cursor_set_plugins (cursor, plugins);
   n = am_notify_poll (session, cursor, web_client, collect_item, &shown, (const gchar *const *) muted,
                       accounts, FALSE, FALSE, did, &error);
+  am_notify_cursor_set_plugins (cursor, NULL);
+  am_plugins_free (plugins);
   am_notify_accounts_free (accounts);
   g_strfreev (muted);
   g_free (web_client);
@@ -1605,6 +1625,8 @@ cmd_daemon (const CliGlobal *g, GVariant *cfg)
           else
             {
               p->accounts = am_notify_accounts_new ();
+              p->plugins = load_plugins (cfg);
+              am_notify_cursor_set_plugins (p->cursor, p->plugins);
               p->cfg = g_variant_ref (cfg);
               dc.poll = daemon_poll;
               dc.poll_data = p;
@@ -1635,6 +1657,9 @@ cleanup:
   poller_drop_session (p);
   g_clear_pointer (&p->store, am_keyring_free);
   g_clear_pointer (&p->notifier, am_notifier_free);
+  if (p->cursor != NULL)
+    am_notify_cursor_set_plugins (p->cursor, NULL);
+  g_clear_pointer (&p->plugins, am_plugins_free);
   g_clear_pointer (&p->cursor, am_notify_cursor_free);
   g_clear_pointer (&p->accounts, am_notify_accounts_free);
   if (p->cfg != NULL)

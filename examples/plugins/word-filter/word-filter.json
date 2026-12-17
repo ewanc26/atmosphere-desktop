@@ -1,0 +1,5 @@
+{
+  "name": "word-filter",
+  "protocol": 1,
+  "hooks": ["notification"]
+}

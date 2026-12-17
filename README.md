@@ -212,6 +212,7 @@ Further settings live in `~/.config/atmosphere-desktop/config.json`:
 | `notification_types` | all on | Turn types off, e.g. `{"likes": false, "reposts": false}` |
 | `quiet_hours` | off | Local-time schedule, e.g. `{"start": "22:00", "end": "07:00"}`; may cross midnight |
 | `held_notifications` | `summary` | What happens to notifications during quiet hours and Do Not Disturb: `summary` or `drop` |
+| `plugins` | none | Names of enabled plugins, e.g. `["word-filter"]`; see [docs/plugins.md](docs/plugins.md) |
 
 ## Behaviour
 
@@ -290,6 +291,12 @@ Further settings live in `~/.config/atmosphere-desktop/config.json`:
   people you do not follow only (`exclude-following`) is not applied to
   accounts you follow. Hashtag words are not matched on notifications yet. The
   words are loaded with the mute and block lists, from your preferences.
+- **Plugins (optional).** An executable you install in
+  `~/.local/share/atmosphere-desktop/plugins` and enable by name in the config
+  can drop a notification, and only that. It runs as a separate program with
+  no credentials and an empty environment. A plugin that times out, crashes or
+  replies badly is turned off for the session, and its notification is kept.
+  See [docs/plugins.md](docs/plugins.md) for the protocol and the security model.
 - Offline or server trouble: the service waits longer between tries (up to 30
   minutes) and catches up when it can.
 

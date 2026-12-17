@@ -18,6 +18,7 @@
 #include <json-glib/json-glib.h>
 
 #include "notify.h"
+#include "plugin.h"
 #include "session.h"
 #include "keyring.h"
 #include "am-fake-server.h"
@@ -497,6 +498,54 @@ test_muted_type_is_skipped_but_cursor_advances (Fixture *f, gconstpointer data)
   g_free (cur);
   g_strfreev (muted);
   g_variant_unref (cfg);
+}
+
+static gchar *note_text (const gchar *reason, guint at, const gchar *author, const gchar *viewer,
+                        const gchar *text);
+
+/* A plugin that drops a notification keeps it from being shown, and the cursor still
+ * moves past it (the same as a muted type). The plugin is a throwaway shell script in
+ * the fixture's directory, enabled by name as the config would list it. */
+static void
+test_plugin_drop_is_not_shown_but_cursor_advances (Fixture *f, gconstpointer data)
+{
+  const gchar *enabled[] = { "spoiler-drop", NULL };
+  gchar *script_path = g_build_filename (f->dir, "spoiler-drop", NULL);
+  gchar *manifest_path = g_build_filename (f->dir, "spoiler-drop.json", NULL);
+  const gchar *script = "#!/bin/sh\nread line\n"
+                        "case \"$line\" in *spoiler*) echo '{\"protocol\":1,\"decision\":\"drop\"}' ;;\n"
+                        "*) echo '{\"protocol\":1,\"decision\":\"keep\"}' ;; esac\n";
+  AmPlugins *plugins;
+  gchar *cur;
+
+  (void) data;
+  g_assert_true (g_file_set_contents (script_path, script, -1, NULL));
+  g_assert_cmpint (g_chmod (script_path, 0755), ==, 0);
+  g_assert_true (g_file_set_contents (manifest_path,
+                                      "{\"name\":\"spoiler-drop\",\"protocol\":1,\"hooks\":[\"notification\"]}",
+                                      -1, NULL));
+  plugins = am_plugins_load (f->dir, enabled, 0);
+  am_notify_cursor_set_plugins (f->cursor, plugins);
+
+  poll_notes (f, note ("like", 1), FALSE, FALSE, NULL, NULL);
+  g_assert_cmpint (poll_notes (f, JOIN (note_text ("reply", 2, DID, NULL, "a big spoiler"),
+                                        note_text ("reply", 3, DID, NULL, "hello there")),
+                               FALSE, FALSE, NULL, NULL), ==, 1);
+  g_assert_cmpuint (f->shown->len, ==, 1);
+  cur = cursor_value (f);
+  g_assert_cmpstr (cur, ==, "2026-12-15T10:00:03Z");
+  g_free (cur);
+
+  /* Nothing more to show: the dropped one is not held or shown on a later poll. */
+  g_assert_cmpint (poll_current (f, FALSE, FALSE, NULL, NULL), ==, 0);
+  g_assert_cmpuint (f->shown->len, ==, 1);
+
+  am_notify_cursor_set_plugins (f->cursor, NULL);
+  am_plugins_free (plugins);
+  g_unlink (script_path);
+  g_unlink (manifest_path);
+  g_free (script_path);
+  g_free (manifest_path);
 }
 
 static void
@@ -1756,6 +1805,8 @@ main (int argc, char **argv)
               test_offline_keeps_cursor, fixture_teardown);
   g_test_add ("/notify/poll/muted-type-skipped", Fixture, NULL, fixture_setup,
               test_muted_type_is_skipped_but_cursor_advances, fixture_teardown);
+  g_test_add ("/notify/poll/plugin-drop-not-shown", Fixture, NULL, fixture_setup,
+              test_plugin_drop_is_not_shown_but_cursor_advances, fixture_teardown);
   g_test_add_func ("/notify/muted/only-json-false-mutes", test_only_a_json_false_mutes);
   g_test_add ("/notify/hold/one-quiet-summary", Fixture, NULL, fixture_setup,
               test_held_notifications_come_out_as_one_quiet_summary, fixture_teardown);

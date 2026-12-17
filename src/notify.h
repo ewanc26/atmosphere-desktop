@@ -7,6 +7,7 @@
 #include <glib.h>
 #include <gio/gio.h>
 #include "am-error.h"
+#include "plugin.h"
 #include "session.h"
 
 G_BEGIN_DECLS
@@ -37,6 +38,10 @@ typedef struct _AmNotifyCursor AmNotifyCursor;
 
 AmNotifyCursor *am_notify_cursor_new (const gchar *state_dir, GError **error);
 void am_notify_cursor_free (AmNotifyCursor *cursor);
+
+/* The plugins that may drop notifications polled through this cursor (plugin.h). Not
+ * owned: the caller keeps plugins alive while the cursor polls. NULL: none. */
+void am_notify_cursor_set_plugins (AmNotifyCursor *cursor, AmPlugins *plugins);
 
 /* Last seen indexedAt, or NULL (Cursor.load). New string. */
 gchar *am_notify_cursor_load (AmNotifyCursor *cursor, GError **error);
