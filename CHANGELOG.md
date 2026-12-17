@@ -302,6 +302,11 @@ is in `meson.build` and printed by
 
 ### Fixed
 
+- The C tests no longer see a copy of this program installed under `/usr/local`.
+  `private-bus.sh` points `XDG_DATA_DIRS` at a throwaway directory followed by
+  `/usr/share`, and `XDG_CONFIG_DIRS` at a throwaway directory. The daemon's bus
+  test had counted entries from such an install (8 where it expects 2). A package
+  installed under `/usr/share` can still be seen.
 - The CLI and the daemon no longer break each other's app-password session (#40).
   Before refreshing, a session reads the newest tokens from the keyring, so a
   process with a stale copy uses the tokens another process rotated. A refused
