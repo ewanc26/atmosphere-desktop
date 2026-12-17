@@ -685,6 +685,8 @@ handle_poll_pds (const AmFakeRequest *request, AmFakeReply *reply, gpointer user
     reply->body = g_strdup ("{\"mutes\":[]}");
   else if (g_str_has_prefix (request->target, "/xrpc/app.bsky.graph.getBlocks"))
     reply->body = g_strdup ("{\"blocks\":[]}");
+  else if (g_str_has_prefix (request->target, "/xrpc/app.bsky.actor.getPreferences"))
+    reply->body = g_strdup ("{\"preferences\":[]}");
   else
     {
       reply->status = 404;
@@ -840,8 +842,14 @@ poll_setup (PollFixture *f, gchar letter_a, gchar letter_b)
   f->dnd_answer = TRUE;
   /* The first poll only sets the cursor (poll_with_notes), so each test starts from a
    * baseline poll with nothing new. What the test then polls is new. */
-  g_assert_cmpint (daemon_poll (f->p, &error), ==, 0);
-  g_assert_no_error (error);
+  /* The error is checked first, so a failure names the cause (a PDS or PLC the fakes did not reach,
+   * a keyring the store did not hold) instead of only the return value. */
+  {
+    gint rc = daemon_poll (f->p, &error);
+
+    g_assert_no_error (error);
+    g_assert_cmpint (rc, ==, 0);
+  }
   f->dnd_calls = 0;
   return TRUE;
 }
