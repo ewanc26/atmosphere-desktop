@@ -64,7 +64,7 @@ AmPlugins *am_plugins_load (const gchar *dir, const gchar * const *enabled, guin
 void am_plugins_free (AmPlugins *plugins);
 
 /* A plugin name is a plain file name (letters, digits, '-', '_' and '.', not starting with
- * '.'): no path, so no '/' and no '..'. */
+ * '.', and no ".." anywhere): no path, so no '/' and no '..'. */
 gboolean am_plugin_name_valid (const gchar *name);
 
 /* TRUE if dir holds both NAME and NAME.json (a name that is not valid is never found). This
@@ -73,6 +73,7 @@ gboolean am_plugins_has (const gchar *dir, const gchar *name);
 
 /* One plugin in the plugins directory, read without running it (am_plugins_inspect). */
 typedef struct {
+  gchar *file;      /* the file name, NAME: what enable and disable take */
   gchar *name;      /* the manifest's "name", or the file name when it cannot be read */
   gint protocol;    /* the manifest's "protocol", or -1 when missing or not an integer */
   gchar *hooks;     /* the known hooks it lists, comma-separated; "" for none */

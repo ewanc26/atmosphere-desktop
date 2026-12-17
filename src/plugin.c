@@ -106,7 +106,7 @@ valid_name (const gchar *name)
 {
   const gchar *p;
 
-  if (name == NULL || *name == '\0' || *name == '.')
+  if (name == NULL || *name == '\0' || *name == '.' || strstr (name, "..") != NULL)
     return FALSE;
   for (p = name; *p != '\0'; p++)
     if (!g_ascii_isalnum (*p) && *p != '-' && *p != '_' && *p != '.')
@@ -299,6 +299,7 @@ am_plugin_info_free (gpointer data)
 
   if (info == NULL)
     return;
+  g_free (info->file);
   g_free (info->name);
   g_free (info->hooks);
   g_free (info->refusal);
@@ -367,6 +368,7 @@ inspect_one (const gchar *dir, const gchar *stem)
   GError *error = NULL;
   guint hooks = 0;
 
+  info->file = g_strdup (stem);
   info->name = g_strdup (stem);
   info->protocol = -1;
   info->hooks = g_strdup ("");

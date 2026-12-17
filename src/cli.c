@@ -1712,8 +1712,8 @@ plugin_list (const gchar *dir, const gchar * const *enabled)
       gchar *protocol = info->protocol >= 0 ? g_strdup_printf ("%d", info->protocol) : g_strdup ("-");
 
       g_print ("%s  manifest: %s  protocol: %s  hooks: %s  enabled: %s",
-               info->name, info->name, protocol, info->hooks[0] != '\0' ? info->hooks : "-",
-               g_strv_contains (enabled, info->name) ? "yes" : "no");
+               info->file, info->name, protocol, info->hooks[0] != '\0' ? info->hooks : "-",
+               g_strv_contains (enabled, info->file) ? "yes" : "no");
       if (info->refusal != NULL)
         g_print ("  refused: %s", info->refusal);
       g_print ("\n");

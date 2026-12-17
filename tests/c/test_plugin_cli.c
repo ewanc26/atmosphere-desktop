@@ -110,6 +110,18 @@ test_list_does_not_run_plugins (void)
   /* enable and disable do not run it either */
   g_assert_cmpint (cli ("plugin", "disable", "marker-plugin", NULL), ==, 0);
   g_assert_false (g_file_test (marker, G_FILE_TEST_EXISTS));
+
+  /* Control: run directly, the same script does write the marker, so the absence above
+   * shows that list did not run it and not that the script could not write. */
+  {
+    g_autofree gchar *plugin = g_build_filename (plugins_dir, "marker-plugin", NULL);
+    gchar *argv[] = { plugin, NULL };
+    g_autoptr (GError) error = NULL;
+
+    g_assert_true (g_spawn_sync (NULL, argv, NULL, G_SPAWN_DEFAULT, NULL, NULL, NULL, NULL, NULL, &error));
+    g_assert_no_error (error);
+    g_assert_true (g_file_test (marker, G_FILE_TEST_EXISTS));
+  }
 }
 
 /* list is safe with no plugins directory and with a refused plugin in it. */
@@ -128,7 +140,7 @@ test_list_empty_and_refused (void)
 static void
 test_enable_rejects_paths (void)
 {
-  static const gchar *const bad[] = { "../marker-plugin", "sub/marker-plugin", "..", ".", ".hidden", "", NULL };
+  static const gchar *const bad[] = { "../marker-plugin", "sub/marker-plugin", "..", ".", ".hidden", "", "a..b", NULL };
   g_autofree gchar *root = fresh ();
   guint i;
 
