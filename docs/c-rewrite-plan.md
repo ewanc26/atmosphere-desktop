@@ -150,6 +150,13 @@ The `cli`, the launcher and the systemd units are ported last, in E.
   rewrite removes them. The systemd units point at the C binary. The GNOME and KDE
   on-screen checks (notifications, search providers) are not done yet: they need
   the C daemon running in a desktop session, which the `daemon` cut-over provides.
+- Test coverage before the Python tests go (`docs/c-port-test-map.md`): the
+  uncovered transport, TLS, directory, nonce, Bearer, status text and logout cases
+  are now C tests (`tests/c/test_atproto.c`, `test_session.c`, `test_oauth.c`,
+  `test_cli.c` and the `C cli keyring` test). The six notification poller and
+  daemon cases stay deferred: `cli.c` has no test seam for them, and a seam
+  larger than a small change is a follow-up. The 13 handle-resolution cases stay
+  blocked on the libwolfram DNS seam (Wolfram issue #373).
 - Group A, `media`: ported to `src/media.c`, tested by `tests/c/test_media.c`
   (JPEG and PNG metadata removal, dimensions, EXIF orientation, and the
   GdkPixbuf re-encode and shrink, which uses `gdk-pixbuf-2.0`). `media.py` stays

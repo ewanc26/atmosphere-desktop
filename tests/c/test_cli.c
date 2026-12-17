@@ -1,6 +1,7 @@
 #include <stdarg.h>
 #include <glib.h>
 #include <glib/gstdio.h>
+#include <wolfram/identity.h>
 #include "cli.h"
 #include "am-error.h"
 #include "notify.h"
@@ -188,6 +189,81 @@ test_notification_types (void)
 
   g_assert_cmpint (cli ("notifications", "enable", "replies", NULL), ==, 0);
   g_assert_cmpint (cli ("notifications", "status", NULL), ==, 0);
+  g_free (root);
+}
+
+/* Python test_types_are_saved_and_reported, the status text: a disabled type reads "off",
+ * the others "on", and quiet hours "off" by default. Run in a child so its stdout is
+ * captured by the trap. */
+static void
+test_notification_status_text_child (void)
+{
+  gchar *root = fresh_home ();
+
+  g_assert_cmpint (cli ("notifications", "disable", "likes", NULL), ==, 0);
+  g_assert_cmpint (cli ("notifications", "status", NULL), ==, 0);
+  g_free (root);
+}
+
+static void
+test_notification_status_text (void)
+{
+  g_test_trap_subprocess ("/cli/notifications/status-text/child", 0, 0);
+  g_test_trap_assert_passed ();
+  g_test_trap_assert_stdout ("*  mentions: on*  likes: off*quiet hours: off*");
+}
+
+/* Python test_logout_and_unlink_erase_held_notifications, for logout. It needs the
+ * private keyring (tests/c/private-bus.sh --keyring). The DID is resolved through a local
+ * PLC fake, the keyring holds no session, so logout forgets the account's keyring entry
+ * and the held state, and nothing reaches a PDS. */
+static void
+test_logout_erases_held_notifications (void)
+{
+  gchar *root;
+  gchar *state;
+  gchar *path;
+  gchar *text = NULL;
+  AmFakeServer *plc;
+  gchar *base;
+  GVariant *config;
+  GError *error = NULL;
+
+  if (g_getenv ("AM_TEST_PRIVATE_KEYRING") == NULL)
+    {
+      g_test_skip ("needs the private keyring (tests/c/private-bus.sh --keyring)");
+      return;
+    }
+  root = fresh_home ();
+  state = g_build_filename (root, "state", "atmosphere-desktop", NULL);
+  path = g_build_filename (state, AM_NOTIFY_STATE_FILE, NULL);
+  g_mkdir_with_parents (state, 0755);
+  g_file_set_contents (path,
+                       "{\"notified_until\":\"2026-12-15T09:00:00Z\",\"held\":{\"since\":1.0,"
+                       "\"counts\":{\"mention\":1},\"items\":[{\"summary\":\"Bob mentioned you\","
+                       "\"body\":\"secret\",\"url\":null,\"indexed_at\":\"2026-12-15T10:00:00Z\","
+                       "\"reason\":\"mention\",\"icon_url\":null}]}}", -1, &error);
+  g_assert_no_error (error);
+
+  plc = am_fake_server_new (NULL, NULL);
+  base = am_fake_server_url (plc);
+  am_fake_server_queue (plc, 200, NULL, DID_DOC);
+  config = g_variant_new_parsed ("@a{sv} {'did': <%s>, 'plc_url': <%s>}", DID, base);
+  g_assert_true (am_cli_save_config (config, &error));
+  g_assert_no_error (error);
+  g_variant_unref (config);
+  wf_did_cache_clear ();
+
+  g_assert_cmpint (cli ("logout", NULL), ==, 0);
+  g_assert_cmpuint (am_fake_server_count (plc), ==, 1);
+  if (g_file_get_contents (path, &text, NULL, NULL))
+    g_assert_null (strstr (text, "secret"));
+  g_free (text);
+
+  am_fake_server_free (plc);
+  g_free (base);
+  g_free (path);
+  g_free (state);
   g_free (root);
 }
 
@@ -541,6 +617,9 @@ main (int argc, char **argv)
   g_test_add_func ("/cli/config/invalid-json", test_config_invalid_json);
   g_test_add_func ("/cli/notifications/types", test_notification_types);
   g_test_add_func ("/cli/notifications/bad-arguments", test_notification_bad_arguments);
+  g_test_add_func ("/cli/notifications/status-text/child", test_notification_status_text_child);
+  g_test_add_func ("/cli/notifications/status-text", test_notification_status_text);
+  g_test_add_func ("/cli/keyring/logout-erases-held-notifications", test_logout_erases_held_notifications);
   g_test_add_func ("/cli/config/legacy-file-is-read", test_legacy_config_is_read);
   g_test_add_func ("/cli/unlink/removes-config", test_unlink_removes_config);
   g_test_add_func ("/cli/unlink/clears-notification-state", test_unlink_clears_notification_state);

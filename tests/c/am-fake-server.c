@@ -22,6 +22,7 @@ struct _AmFakeServer
   GThread *thread;
   GSocketService *service;
   GTlsCertificate *tls;  /* NULL: plain HTTP */
+  AmFakeRaw raw;         /* AM_FAKE_RAW_NONE: whole responses from the handler or queue */
   guint16 port;
   GMutex mutex;
   GPtrArray *requests;   /* AmFakeRequest * */
@@ -137,6 +138,49 @@ send_reply (GIOStream *connection, const AmFakeReply *reply)
   g_string_free (out, TRUE);
 }
 
+#define RAW_HEAD "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 100\r\nConnection: close\r\n\r\n"
+
+/* Misbehaving transfers (see am_fake_server_new_raw): the request is read, then the
+ * reply is cut short, dripped out one byte at a time, or never sent. Every mode is
+ * bounded, so the server thread always returns when the client has gone. */
+static void
+serve_raw (GIOStream *connection, AmFakeRaw mode)
+{
+  GOutputStream *out = g_io_stream_get_output_stream (connection);
+  GString *message = read_message (connection);
+  gint i;
+
+  g_string_free (message, TRUE);
+  if (mode == AM_FAKE_RAW_TRUNCATED)
+    {
+      /* Promises 100 bytes, sends 10, then closes. */
+      g_output_stream_write_all (out, RAW_HEAD "{\"partial\"", strlen (RAW_HEAD "{\"partial\""), NULL, NULL, NULL);
+    }
+  else if (mode == AM_FAKE_RAW_DRIP)
+    {
+      /* One byte every 100 ms, for at most 3 s, until the client gives up. */
+      g_output_stream_write_all (out, RAW_HEAD, strlen (RAW_HEAD), NULL, NULL, NULL);
+      for (i = 0; i < 30; i++)
+        {
+          g_usleep (100 * 1000);
+          if (!g_output_stream_write_all (out, "x", 1, NULL, NULL, NULL))
+            break;
+        }
+    }
+  else if (mode == AM_FAKE_RAW_HANG)
+    {
+      /* Nothing is sent. Reads until the client closes, or 3 s pass. */
+      gchar chunk[256];
+      gint64 until = g_get_monotonic_time () + 3 * G_TIME_SPAN_SECOND;
+
+      if (G_IS_SOCKET_CONNECTION (connection))
+        g_socket_set_timeout (g_socket_connection_get_socket (G_SOCKET_CONNECTION (connection)), 1);
+      while (g_get_monotonic_time () < until &&
+             g_input_stream_read (g_io_stream_get_input_stream (connection), chunk, sizeof chunk, NULL, NULL) > 0)
+        ;
+    }
+}
+
 static gboolean
 on_incoming (GSocketService *service, GSocketConnection *connection, GObject *source, gpointer user_data)
 {
@@ -151,6 +195,12 @@ on_incoming (GSocketService *service, GSocketConnection *connection, GObject *so
 
   (void) service;
   (void) source;
+  if (server->raw != AM_FAKE_RAW_NONE)
+    {
+      serve_raw (stream, server->raw);
+      g_free (request);
+      return TRUE;
+    }
   if (server->tls != NULL)
     {
       GError *tls_error = NULL;
@@ -169,7 +219,9 @@ on_incoming (GSocketService *service, GSocketConnection *connection, GObject *so
   line_end = strstr (message->str, "\r\n");
   if (blank == NULL || line_end == NULL)
     {
-      free_request (request);
+      /* No request came in (the client went away during the handshake): nothing is in
+       * the request record yet, so only its memory is freed. */
+      g_free (request);
       g_string_free (message, TRUE);
       return TRUE;
     }
@@ -294,6 +346,15 @@ am_fake_server_free (AmFakeServer *server)
   g_ptr_array_unref (server->requests);
   g_mutex_clear (&server->mutex);
   g_free (server);
+}
+
+AmFakeServer *
+am_fake_server_new_raw (AmFakeRaw mode)
+{
+  AmFakeServer *server = fake_server_new (NULL, NULL, NULL);
+
+  server->raw = mode;
+  return server;
 }
 
 AmFakeServer *

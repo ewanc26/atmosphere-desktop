@@ -5,12 +5,15 @@
  * in for (see the PR). */
 #include <string.h>
 #include <glib.h>
+#include <glib/gstdio.h>
 #include <gio/gio.h>
 
 #include <wolfram/identity.h>
+#include <wolfram/xrpc.h>
 
 #include "atproto.h"
 #include "am-fake-server.h"
+#include "am-test-util.h"
 
 #define DID "did:plc:aaaaaaaaaaaaaaaaaaaaaaaa"
 #define PLC_PATH "/" DID
@@ -753,6 +756,219 @@ test_connection_refused_is_temporary (Fixture *f, gconstpointer unused)
   am_atproto_profile_clear (&profile);
 }
 
+/* -- transport over misbehaving sockets (Python: Transport.test_truncated_body...,
+ * test_drip_feed_hits_deadline, test_unresponsive_server_times_out) -- */
+
+/* A body short of its Content-Length is a network failure, so it is temporary. */
+static void
+test_truncated_body_is_temporary (void)
+{
+  AmFakeServer *server = am_fake_server_new_raw (AM_FAKE_RAW_TRUNCATED);
+  gchar *base = am_fake_server_url (server);
+  AmAtprotoClient *client = am_atproto_client_new (base, NULL, NULL);
+  AmAtprotoIdentity ident = { g_strdup (DID), g_strdup ("alice.test"), g_strdup (base) };
+  AmAtprotoProfile profile = { { NULL, NULL, NULL }, NULL, NULL, NULL };
+  GError *error = NULL;
+
+  g_assert_false (am_atproto_profile (client, &ident, &profile, &error));
+  g_assert_nonnull (error);
+  g_assert_true (am_atproto_error_is_temporary (error));
+  g_clear_error (&error);
+  am_atproto_profile_clear (&profile);
+  am_atproto_identity_clear (&ident);
+  am_atproto_client_free (client);
+  g_free (base);
+  am_fake_server_free (server);
+}
+
+/* The app's request deadline is AM_ATPROTO_DEADLINE (60 s), a constant, so these call
+ * libwolfram with the same client setup and a 1 s deadline. The failure must be
+ * WF_ERR_NETWORK, which is_offline() treats as temporary, and the deadline must be
+ * what ended it (the elapsed time is checked), not a stall abort. */
+static void
+raw_deadline_fails_as_network (AmFakeRaw mode)
+{
+  AmFakeServer *server = am_fake_server_new_raw (mode);
+  gchar *base = am_fake_server_url (server);
+  gchar *url = g_strconcat (base, GETREC_PATH, NULL);
+  wf_xrpc_client *client = wf_xrpc_client_new (base);
+  wf_response res;
+  gint64 start;
+  wf_status status;
+
+  memset (&res, 0, sizeof res);
+  wf_xrpc_client_set_total_timeout_ms (client, 1000);
+  wf_xrpc_client_set_user_agent (client, AM_ATPROTO_USER_AGENT);
+  start = g_get_monotonic_time ();
+  status = wf_http_get (client, url, &res);
+  {
+    gint64 elapsed = g_get_monotonic_time () - start;
+
+    g_assert_cmpint (elapsed, >=, 900 * G_TIME_SPAN_MILLISECOND);
+    g_assert_cmpint (elapsed, <, 30 * G_TIME_SPAN_SECOND);
+  }
+  g_assert_cmpint (status, ==, WF_ERR_NETWORK);
+  wf_response_free (&res);
+  wf_xrpc_client_free (client);
+  g_free (url);
+  g_free (base);
+  am_fake_server_free (server);
+}
+
+static void
+test_drip_feed_hits_deadline (void)
+{
+  raw_deadline_fails_as_network (AM_FAKE_RAW_DRIP);
+}
+
+static void
+test_unresponsive_server_times_out (void)
+{
+  raw_deadline_fails_as_network (AM_FAKE_RAW_HANG);
+}
+
+/* -- TLS (Python: Parsing.test_did_web_with_port, ErrorClasses.test_tls_failure_is_lasting) -- */
+
+typedef struct
+{
+  gchar *dir;
+  gchar *cert;
+  gchar *key;
+} TlsPair;
+
+static gboolean
+tls_pair_new (TlsPair *pair, const gchar *san)
+{
+  pair->dir = g_dir_make_tmp ("am-atproto-tls-XXXXXX", NULL);
+  pair->cert = g_build_filename (pair->dir, "cert.pem", NULL);
+  pair->key = g_build_filename (pair->dir, "key.pem", NULL);
+  return am_test_make_certificate (pair->cert, pair->key, san);
+}
+
+static void
+tls_pair_clear (TlsPair *pair)
+{
+  g_unlink (pair->cert);
+  g_unlink (pair->key);
+  g_rmdir (pair->dir);
+  g_free (pair->dir);
+  g_free (pair->cert);
+  g_free (pair->key);
+}
+
+/* The DID document is set after the server is up, because its id carries the port. */
+static void
+handle_did_document (const AmFakeRequest *request, AmFakeReply *reply, gpointer user_data)
+{
+  (void) request;
+  reply->status = 200;
+  reply->body = g_strdup (*(gchar **) user_data);
+}
+
+static void
+test_did_web_with_port (void)
+{
+  TlsPair pair;
+  gchar *document = NULL;
+  AmFakeServer *server;
+  AmAtprotoClient *client;
+  AmAtprotoIdentity got = { NULL, NULL, NULL };
+  GError *error = NULL;
+  gchar *base;
+  gchar *did;
+
+  if (!tls_pair_new (&pair, "IP:127.0.0.1"))
+    {
+    g_test_skip ("needs openssl to make the test certificate");
+    return;
+  }
+  server = am_fake_server_new_tls (handle_did_document, &document, pair.cert, pair.key);
+  base = am_fake_server_url (server);
+  /* did:web:HOST%3APORT, as Python's test: the port is part of the identifier. */
+  did = g_strdup_printf ("did:web:127.0.0.1%%3A%u", am_fake_server_port (server));
+  document = g_strdup_printf ("{\"id\":\"%s\",\"alsoKnownAs\":[\"at://alice.test\"],\"service\":[" \
+    "{\"id\":\"#atproto_pds\",\"type\":\"AtprotoPersonalDataServer\",\"serviceEndpoint\":\"https://pds.test/\"}]}", did);
+  wf_did_cache_clear ();
+  client = am_atproto_client_new (base, NULL, pair.cert);
+
+  g_assert_true (am_atproto_resolve_did (client, did, &got, &error));
+  g_assert_no_error (error);
+  g_assert_cmpstr (got.did, ==, did);
+  am_atproto_identity_clear (&got);
+  am_atproto_client_free (client);
+  g_free (document);
+  g_free (did);
+  g_free (base);
+  am_fake_server_free (server);
+  tls_pair_clear (&pair);
+}
+
+/* The server's certificate is not the one the client trusts, so the handshake fails.
+ * That is a lasting problem (ProfileError), and nothing reaches the server. Two
+ * throwaway certificates keep the host's trust store out of it. */
+static void
+test_tls_failure_is_lasting (void)
+{
+  TlsPair served;
+  TlsPair trusted;
+  AmFakeServer *server;
+  AmAtprotoClient *client;
+  AmAtprotoIdentity got = { NULL, NULL, NULL };
+  GError *error = NULL;
+  gchar *base;
+
+  if (!tls_pair_new (&served, "IP:127.0.0.1") || !tls_pair_new (&trusted, "IP:127.0.0.1"))
+    {
+      g_test_skip ("needs openssl to make the test certificate");
+      return;
+    }
+  server = am_fake_server_new_tls (NULL, NULL, served.cert, served.key);
+  base = am_fake_server_url (server);
+  wf_did_cache_clear ();
+  client = am_atproto_client_new (base, NULL, trusted.cert);
+
+  g_assert_false (am_atproto_resolve_did (client, DID, &got, &error));
+  g_assert_error (error, AM_ERROR, AM_ERROR_PROFILE);
+  g_assert_false (am_atproto_error_is_temporary (error));
+  g_clear_error (&error);
+  g_assert_cmpuint (am_fake_server_count (server), ==, 0);
+  am_atproto_client_free (client);
+  g_free (base);
+  am_fake_server_free (server);
+  tls_pair_clear (&served);
+  tls_pair_clear (&trusted);
+}
+
+/* The directory's own refusals (Python: Transport.test_lasting_statuses_carry_xrpc_error
+ * for 400 and 404, and ErrorClasses.test_status_errors for 404). The DID lookup is the
+ * one entry point where a 400 or 404 reaches the caller as a transport refusal; a
+ * profile reads a 400 or 404 as "no record". The XRPC error name is not kept for a DID
+ * lookup, only the status. */
+static void
+test_lasting_statuses_from_the_directory_are_xrpc_errors (Fixture *f, gconstpointer unused)
+{
+  static const guint codes[] = { 400, 404 };
+  guint i;
+
+  (void) unused;
+  for (i = 0; i < G_N_ELEMENTS (codes); i++)
+    {
+      AmAtprotoIdentity got = { NULL, NULL, NULL };
+      GError *error = NULL;
+      gchar *expected = g_strdup_printf ("HTTP %u", codes[i]);
+
+      route_set (f, PLC_PATH, codes[i], "{\"error\":\"SomeError\",\"message\":\"m\"}");
+      wf_did_cache_clear ();
+      g_assert_false (am_atproto_resolve_did (f->client, DID, &got, &error));
+      g_assert_error (error, AM_ERROR, AM_ERROR_XRPC);
+      g_assert_nonnull (strstr (error->message, expected));
+      g_assert_false (am_atproto_error_is_temporary (error));
+      g_clear_error (&error);
+      am_atproto_identity_clear (&got);
+      g_free (expected);
+    }
+}
+
 int
 main (int argc, char **argv)
 {
@@ -790,7 +1006,13 @@ main (int argc, char **argv)
   ADD ("transport/lasting-statuses-keep-xrpc-error", test_lasting_statuses_keep_their_xrpc_error);
   ADD ("transport/oversized-response-temporary", test_oversized_response_is_temporary);
   ADD ("transport/connection-refused-temporary", test_connection_refused_is_temporary);
+  ADD ("transport/lasting-400-and-404-xrpc-error", test_lasting_statuses_from_the_directory_are_xrpc_errors);
 #undef ADD
   g_test_add_func ("/atproto/cid/check", test_cid_check);
+  g_test_add_func ("/atproto/transport/truncated-body-temporary", test_truncated_body_is_temporary);
+  g_test_add_func ("/atproto/transport/drip-feed-hits-deadline", test_drip_feed_hits_deadline);
+  g_test_add_func ("/atproto/transport/unresponsive-server-times-out", test_unresponsive_server_times_out);
+  g_test_add_func ("/atproto/tls/did-web-with-port", test_did_web_with_port);
+  g_test_add_func ("/atproto/tls/failure-is-lasting", test_tls_failure_is_lasting);
   return g_test_run ();
 }
