@@ -10,7 +10,7 @@ permissions:
 
 env:
   # libwolfram is required. Pinned to a commit; raise it on purpose, not by drift.
-  WOLFRAM_REF: 495d534aaeaa6baee2e532383d36a4da4eed3e46  # wolfram main after #372 (grapheme clusters); 0.59.0 or later
+  WOLFRAM_REF: 049d5032d053e39ce4e305890cf27332bffa33c9  # wolfram main after #374 (muted-word punctuation); 0.59.0 or later
 
 jobs:
   c:

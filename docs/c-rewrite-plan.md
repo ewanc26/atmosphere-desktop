@@ -177,7 +177,7 @@ The `cli`, the launcher and the systemd units are ported last, in E.
   `cli.py` and `tests/test_desktop.py` no longer import it. The post window
   (`composer.py`) is ported to `src/composer.c` (Group E); see there.
   The 300-grapheme limit uses libwolfram's `wf_richtext_grapheme_clusters`,
-  which needs the pin at `495d534` (Wolfram main after #372).
+  which needs the pin at `049d503` (Wolfram main after #374).
 - Group E, `composer`: ported to `src/composer.c` (the GTK 4 post window),
   tested by `tests/c/test_composer.c`. The tests cover the text state (typed
   text and text from shared files), the split of shared files, the grapheme
