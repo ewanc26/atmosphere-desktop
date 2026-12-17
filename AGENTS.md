@@ -18,7 +18,8 @@ Guidance for AI coding agents working in **atmosphere-desktop**.
 - Inspect the README, Makefile, CI workflow, and nearby code before editing.
 - Preserve existing architecture, naming, formatting, and error-handling conventions.
 - Run `make check` before committing; never claim checks you did not run.
-  `make check` runs the Meson C tests.
+  `make check` runs the Meson C tests, then the same tests in an ASan and UBSan
+  build (`builddir-asan`). Both must pass.
 - Keep changes scoped and update tests or documentation when behaviour changes.
 - Dependencies come from pkg-config only. No bundled or vendored code: anything
   new must be a distribution package, not from pip, a language package manager

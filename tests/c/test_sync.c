@@ -1261,7 +1261,10 @@ test_read_only_home (gconstpointer unused)
 
   (void) unused;
   if (geteuid () == 0)
-    g_test_skip ("root ignores permissions");
+    {
+      g_test_skip ("root ignores permissions");
+      return;
+    }
   fixture_setup (&f, NULL);
   g_chmod (f.paths.home, 0555);
   am_sync_result_init (&r);
@@ -1405,7 +1408,10 @@ test_read_only_state_dir (gconstpointer unused)
 
   (void) unused;
   if (geteuid () == 0)
-    g_test_skip ("root ignores permissions");
+    {
+      g_test_skip ("root ignores permissions");
+      return;
+    }
   fixture_setup (&f, NULL);
   g_mkdir_with_parents (f.paths.state_dir, 0755);
   g_chmod (f.paths.state_dir, 0555);
@@ -1430,7 +1436,10 @@ test_unreadable_icon_is_not_rewritten (gconstpointer unused)
 
   (void) unused;
   if (geteuid () == 0)
-    g_test_skip ("root reads unreadable files");
+    {
+      g_test_skip ("root reads unreadable files");
+      return;
+    }
   fixture_setup (&f, NULL);
   sync_ok (&f, &r, FALSE);
   am_sync_result_clear (&r);

@@ -455,7 +455,8 @@ Settings and KDE Plasma 6.8.
 ## Development
 
 ```sh
-make check            # the C unit tests (no network; D-Bus cases run on a private bus)
+make check            # the C unit tests, then the same tests under AddressSanitizer and UBSan
+                      # (no network; D-Bus cases run on a private bus)
 ```
 
 `tests/e2e/` holds the end-to-end setup: `seed_profile.py` creates a throwaway

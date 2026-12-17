@@ -524,6 +524,8 @@ test_plugin_drop_is_not_shown_but_cursor_advances (Fixture *f, gconstpointer dat
   g_assert_true (g_file_set_contents (manifest_path,
                                       "{\"name\":\"spoiler-drop\",\"protocol\":1,\"hooks\":[\"notification\"]}",
                                       -1, NULL));
+  /* Pin the mode: the loader refuses group-writable manifests, and the umask varies by host. */
+  g_assert_cmpint (g_chmod (manifest_path, 0644), ==, 0);
   plugins = am_plugins_load (f->dir, enabled, 0);
   am_notify_cursor_set_plugins (f->cursor, plugins);
 
