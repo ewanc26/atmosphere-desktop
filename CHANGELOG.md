@@ -266,3 +266,19 @@ is in `atmosphere_desktop/__init__.py` and printed by
   handle lookups that need a DNS answer (a resolved handle and an offline lookup)
   are skipped with the reason: libwolfram queries DNS before any resolver, and the
   C tests have no DNS seam.
+- The C tests now cover the behaviour the Python tests pin, so that `tests/*.py`
+  can be deleted without losing a test. `docs/c-port-test-map.md` maps each of the
+  186 Python tests to a C test, to a deferred item with its blocker, or to the
+  Python deletion. The new tests are in `tests/c/test_oauth.c` (the PKCE lengths,
+  the DPoP proof's type, issued-at and claims, the authorisation server metadata
+  fixture with a wrong issuer, and the loopback client metadata), in
+  `tests/c/test_atproto.c` (the temporary and lasting HTTP statuses, an oversized
+  response and a refused connection), in `tests/c/test_wolfram.c` (`Alice.test`,
+  and the `at:space/` reference and record forms), in `tests/c/test_cli.c` (`set`
+  with a DID and no handle lookup, and the legacy config file's value) and in
+  `tests/c/test_sync.c` (a BMP is converted to a 512 px PNG). The fixture
+  `tests/c/fixtures/oauth-authorization-server.json` is a copy of
+  `tests/fixtures/`. Still uncovered: the handle path, which needs a libwolfram DNS
+  seam; the `cli.c` notification poller and daemon wiring, which have no test
+  seam; and a few transport cases that need a raw-socket or TLS fake. These block
+  deleting the matching Python tests, as the map lists.

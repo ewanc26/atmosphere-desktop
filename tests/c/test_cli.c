@@ -4,6 +4,11 @@
 #include "cli.h"
 #include "am-error.h"
 #include "notify.h"
+#include "am-fake-server.h"
+
+#define DID "did:plc:aaaaaaaaaaaaaaaaaaaaaaaa"
+#define DID_DOC "{\"id\":\"" DID "\",\"alsoKnownAs\":[\"at://alice.test\"],\"service\":[" \
+  "{\"id\":\"#atproto_pds\",\"type\":\"AtprotoPersonalDataServer\",\"serviceEndpoint\":\"https://pds.test\"}]}"
 
 /* Every test gets its own HOME and XDG directories, so the user's config, state and
  * keyring are never read or written. */
@@ -195,6 +200,33 @@ test_notification_bad_arguments (void)
   g_assert_cmpint (cli ("notifications", "enable", NULL), ==, 64);
   g_assert_cmpint (cli ("notifications", "status", "replies", NULL), ==, 64);
   g_assert_cmpint (cli ("notifications", "sideways", NULL), ==, 2);
+  /* Refused before anything is written (Python: load_config() == {}). */
+  gchar *path = am_cli_config_path ();
+
+  g_assert_false (g_file_test (path, G_FILE_TEST_EXISTS));
+  g_free (path);
+  g_free (root);
+}
+
+/* Python test_legacy_config_is_still_used: the value is read from the legacy file, not only its path. */
+static void
+test_legacy_config_is_read (void)
+{
+  gchar *root = fresh_home ();
+  gchar *legacy_dir = g_build_filename (root, "config", "atproto-user-sync", NULL);
+  gchar *legacy = g_build_filename (legacy_dir, "config.json", NULL);
+  GVariant *cfg;
+  const gchar *did = NULL;
+
+  g_mkdir_with_parents (legacy_dir, 0755);
+  g_file_set_contents (legacy, "{\"did\": \"" DID "\"}", -1, NULL);
+  cfg = config_now ();
+  g_assert_true (g_variant_lookup (cfg, "did", "&s", &did));
+  g_assert_cmpstr (did, ==, DID);
+  g_variant_unref (cfg);
+
+  g_free (legacy_dir);
+  g_free (legacy);
   g_free (root);
 }
 
@@ -212,6 +244,43 @@ test_unlink_removes_config (void)
   g_free (root);
 }
 
+/* Python test_did_needs_no_handle_lookup: a DID is resolved from the PLC directory
+ * (here a local fake, through the plc_url config key) and stored, with no handle lookup. */
+static void
+test_set_did_needs_no_handle_lookup (void)
+{
+  gchar *root = fresh_home ();
+  gchar *path = am_cli_config_path ();
+  AmFakeServer *plc = am_fake_server_new (NULL, NULL);
+  gchar *url = am_fake_server_url (plc);
+  gchar *config = g_strdup_printf ("{\"plc_url\": \"%s\"}", url);
+  gchar *doc_path = g_strconcat ("/", DID, NULL);
+  const AmFakeRequest *req;
+  GVariant *cfg;
+  const gchar *did = NULL;
+
+  am_fake_server_queue (plc, 200, NULL, DID_DOC);
+  g_mkdir_with_parents (g_path_get_dirname (path), 0755);
+  g_file_set_contents (path, config, -1, NULL);
+
+  g_assert_cmpint (cli ("set", DID, NULL), ==, 0);
+  g_assert_cmpuint (am_fake_server_count (plc), ==, 1);
+  req = am_fake_server_request (plc, 0);
+  g_assert_cmpstr (req->target, ==, doc_path);
+
+  cfg = config_now ();
+  g_assert_true (g_variant_lookup (cfg, "did", "&s", &did));
+  g_assert_cmpstr (did, ==, DID);
+  g_variant_unref (cfg);
+
+  g_free (doc_path);
+  g_free (config);
+  g_free (url);
+  am_fake_server_free (plc);
+  g_free (path);
+  g_free (root);
+}
+
 static void
 test_set_refuses_unsupported_did (void)
 {
@@ -221,6 +290,7 @@ test_set_refuses_unsupported_did (void)
   /* Refused before any lookup: no network, and nothing is saved. */
   g_assert_cmpint (cli ("set", "did:key:zQ3shExample", NULL), ==, 64);
   g_assert_cmpint (cli ("set", "did:plc:", NULL), ==, 64);
+  g_assert_cmpint (cli ("set", "did:plc:short", NULL), ==, 64);
   g_assert_false (g_file_test (path, G_FILE_TEST_EXISTS));
   g_free (path);
   g_free (root);
@@ -471,9 +541,11 @@ main (int argc, char **argv)
   g_test_add_func ("/cli/config/invalid-json", test_config_invalid_json);
   g_test_add_func ("/cli/notifications/types", test_notification_types);
   g_test_add_func ("/cli/notifications/bad-arguments", test_notification_bad_arguments);
+  g_test_add_func ("/cli/config/legacy-file-is-read", test_legacy_config_is_read);
   g_test_add_func ("/cli/unlink/removes-config", test_unlink_removes_config);
   g_test_add_func ("/cli/unlink/clears-notification-state", test_unlink_clears_notification_state);
   g_test_add_func ("/cli/set/refuses-unsupported-did", test_set_refuses_unsupported_did);
+  g_test_add_func ("/cli/set/did-needs-no-handle-lookup", test_set_did_needs_no_handle_lookup);
   g_test_add_func ("/cli/handle/is-resolved-when-possible", test_handle_is_resolved_when_possible);
   g_test_add_func ("/cli/handle/unresolvable-asks-for-did/child", test_unresolvable_handle_asks_for_did_child);
   g_test_add_func ("/cli/handle/unresolvable-asks-for-did", test_unresolvable_handle_asks_for_did);

@@ -512,6 +512,43 @@ test_prepare_image (void)
   g_bytes_unref (png);
 }
 
+/* Python test_pixbuf_converts_and_rejects: a format Bluesky never serves (BMP) is converted to a
+ * PNG no larger than 512 px on its longest side (2000x1000 becomes 512x256). */
+static void
+test_prepare_image_converts_and_scales (void)
+{
+  GdkPixbuf *pix = gdk_pixbuf_new (GDK_COLORSPACE_RGB, FALSE, 8, 2000, 1000);
+  GError *error = NULL;
+  gchar *bmp = NULL;
+  gsize bmp_len = 0;
+  GBytes *out;
+  GdkPixbufLoader *loader;
+  GdkPixbuf *decoded;
+  const guint8 *data;
+  gsize len = 0;
+
+  gdk_pixbuf_fill (pix, 0x336699ff);
+  g_assert_true (gdk_pixbuf_save_to_bufferv (pix, &bmp, &bmp_len, "bmp", NULL, NULL, &error));
+  g_assert_no_error (error);
+  g_object_unref (pix);
+
+  out = am_sync_prepare_image ((const guint8 *) bmp, bmp_len, &error);
+  g_assert_no_error (error);
+  g_assert_nonnull (out);
+  data = g_bytes_get_data (out, &len);
+  g_assert_cmpmem (data, MIN (len, 4), "\x89PNG", 4);
+
+  loader = gdk_pixbuf_loader_new ();
+  g_assert_true (gdk_pixbuf_loader_write (loader, data, len, &error));
+  g_assert_true (gdk_pixbuf_loader_close (loader, &error));
+  decoded = gdk_pixbuf_loader_get_pixbuf (loader);
+  g_assert_cmpint (gdk_pixbuf_get_width (decoded), ==, 512);
+  g_assert_cmpint (gdk_pixbuf_get_height (decoded), ==, 256);
+  g_object_unref (loader);
+  g_bytes_unref (out);
+  g_free (bmp);
+}
+
 /* ---- the sync ------------------------------------------------------------ */
 
 static void
@@ -1469,6 +1506,7 @@ main (int argc, char **argv)
   g_test_add_func ("/sync/normalise-name", test_normalise_name);
   g_test_add_func ("/sync/sha256-and-missing", test_sha256_and_missing);
   g_test_add_func ("/sync/prepare-image", test_prepare_image);
+  g_test_add_func ("/sync/prepare-image/converts-and-scales", test_prepare_image_converts_and_scales);
   g_test_add_data_func ("/sync/first-sync", NULL, test_first_sync_sets_name_picture_and_face);
   g_test_add_data_func ("/sync/second-sync-is-a-no-op", NULL, test_second_sync_is_a_no_op);
   g_test_add_data_func ("/sync/new-avatar-replaces-picture", NULL, test_new_avatar_cid_replaces_picture);

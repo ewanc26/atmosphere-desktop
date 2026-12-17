@@ -121,7 +121,10 @@ test_oauth = executable('test_oauth', 'tests/c/test_oauth.c',
   link_with: [am_core, am_fake_server],
   include_directories: src_inc,
   dependencies: [glib_dep, gio_dep, wolfram_dep, libsecret_dep, json_glib_dep])
-test('C oauth', test_oauth, timeout: 120)
+# The server metadata case parses a copy of the Python fixture kept for C (tests/c/fixtures).
+test('C oauth', test_oauth,
+  args: [meson.project_source_root() / 'tests' / 'c' / 'fixtures' / 'oauth-authorization-server.json'],
+  timeout: 120)
 
 test_session = executable('test_session', 'tests/c/test_session.c',
   link_with: [am_core, am_fake_server],
@@ -214,7 +217,7 @@ test('C xrpc', test_xrpc)
 # syntax checks only. They link composer_deps because cli.c calls the post window (compose). No test signs in, sends a post or reaches the network: the
 # commands that would are not run by the tests (see the VM notes in the PR).
 test_cli = executable('test_cli', 'tests/c/test_cli.c',
-  link_with: am_core,
+  link_with: [am_core, am_fake_server],
   include_directories: src_inc,
   dependencies: composer_deps)
 test('C cli', test_cli, timeout: 120)

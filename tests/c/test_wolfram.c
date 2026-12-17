@@ -3,7 +3,9 @@
  * Python ctypes binding (WolframBinding: PKCE, DPoP, server and client metadata) is
  * covered by tests/c/test_oauth.c, which calls libwolfram directly. */
 #include <glib.h>
+#include <string.h>
 #include <wolfram/syntax.h>
+#include <wolfram/spaces/uri.h>
 #include "wolfram.h"
 
 static void
@@ -43,6 +45,7 @@ static void
 test_handle_syntax (void)
 {
   g_assert_cmpint (wf_syntax_handle_is_valid ("alice.test"), !=, 0);
+  g_assert_cmpint (wf_syntax_handle_is_valid ("Alice.test"), !=, 0);
   g_assert_cmpint (wf_syntax_handle_is_valid ("bob.example.com"), !=, 0);
   g_assert_cmpint (wf_syntax_handle_is_valid ("xn--nxasmq6b.com"), !=, 0);
   g_assert_cmpint (wf_syntax_handle_is_valid ("localhost"), ==, 0);
@@ -96,6 +99,60 @@ test_aturi_refuses_malformed (void)
     g_assert_cmpint (wf_syntax_aturi_parse (bad[i], &parsed), ==, 0);
 }
 
+/* Python test_space_uri_parts_reference_and_record and test_space_uri_parts_refuses_public_and_malformed,
+ * against libwolfram directly. The app strips a query and a fragment before it parses (links.c), so
+ * the raw refusals are pinned here rather than through the app. */
+static void
+test_space_uri_parts (void)
+{
+  static const gchar space[] = "did:plc:abcdefghijklmnopqrstuvwx";
+  wf_space_uri parsed;
+  gchar *reference, *record;
+
+  reference = g_strconcat ("at:space/", space, "/com.atmoboards.forum/general", NULL);
+  g_assert_cmpint (wf_space_uri_parse (reference, &parsed), ==, WF_OK);
+  g_assert_cmpstr (parsed.authority, ==, space);
+  g_assert_cmpstr (parsed.type, ==, "com.atmoboards.forum");
+  g_assert_cmpstr (parsed.skey, ==, "general");
+  g_assert_null (parsed.author);
+  g_assert_null (parsed.collection);
+  g_assert_null (parsed.rkey);
+  wf_space_uri_free (&parsed);
+
+  record = g_strconcat (reference, "/", space, "/com.atmoboards.thread/3mwcj3b6uak2f", NULL);
+  g_assert_cmpint (wf_space_uri_parse (record, &parsed), ==, WF_OK);
+  g_assert_cmpstr (parsed.author, ==, space);
+  g_assert_cmpstr (parsed.collection, ==, "com.atmoboards.thread");
+  g_assert_cmpstr (parsed.rkey, ==, "3mwcj3b6uak2f");
+  wf_space_uri_free (&parsed);
+
+  g_free (record);
+  g_free (reference);
+}
+
+static void
+test_space_uri_refuses_public_and_malformed (void)
+{
+  static const gchar *const bad[] = {
+    "at://alice.test/app.bsky.feed.post/3kabc",
+    "at:space/did:plc:abcdefghijklmnopqrstuvwx/com.atmoboards.forum",
+    "at:space/did:plc:abcdefghijklmnopqrstuvwx/com.atmoboards.forum/.",
+    "at:space/did:plc:abcdefghijklmnopqrstuvwx/com.atmoboards.forum/general?x=1",
+    "at:space/did:plc:abcdefghijklmnopqrstuvwx/com.atmoboards.forum/general#f",
+    "at:space/did:plc:abcdefghijklmnopqrstuvwx/a.b/general",
+    "at:space/",
+  };
+  wf_space_uri parsed;
+  guint i;
+
+  for (i = 0; i < G_N_ELEMENTS (bad); i++)
+    {
+      memset (&parsed, 0, sizeof parsed);
+      g_assert_cmpint (wf_space_uri_parse (bad[i], &parsed), !=, WF_OK);
+      wf_space_uri_free (&parsed);
+    }
+}
+
 int
 main (int argc, char **argv)
 {
@@ -106,5 +163,7 @@ main (int argc, char **argv)
   g_test_add_func ("/wolfram/identifiers/nsid-and-record-key", test_nsid_and_record_key_syntax);
   g_test_add_func ("/wolfram/identifiers/aturi-parts", test_aturi_parts);
   g_test_add_func ("/wolfram/identifiers/aturi-refuses-malformed", test_aturi_refuses_malformed);
+  g_test_add_func ("/wolfram/identifiers/space-uri-parts", test_space_uri_parts);
+  g_test_add_func ("/wolfram/identifiers/space-uri-refuses-public-and-malformed", test_space_uri_refuses_public_and_malformed);
   return g_test_run ();
 }

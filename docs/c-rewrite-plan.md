@@ -178,10 +178,16 @@ The `cli`, the launcher and the systemd units are ported last, in E.
 - Group A, `wolfram`: no port. The C code links libwolfram directly, and
   `src/wolfram.c` has no caller. `tests/c/test_wolfram.c` checks the identifier
   checks that the C code takes from libwolfram (`wf_syntax_*`: DID, handle, NSID,
-  record key and at:// URI). The Python binding (PKCE, DPoP, server and client
-  metadata) is covered by `tests/c/test_oauth.c`. Going with the deletion of
-  `wolfram.py`: the ctypes wrappers, the absence probe (`available`,
+  record key and at:// URI). The Python binding's PKCE, DPoP, server and client
+  metadata checks are in `tests/c/test_oauth.c`, which calls libwolfram directly,
+  and the space URI forms are in `tests/c/test_wolfram.c`. Going with the deletion
+  of `wolfram.py`: the ctypes wrappers, the absence probe (`available`,
   `unavailable_reason`) and `tests/test_wolfram.py`.
+- Test map: `docs/c-port-test-map.md` maps every Python test in `tests/test_*.py`
+  to its C test, to a deferred item, or to the Python deletion. The deferred
+  items block deleting the Python tests that they name: the libwolfram DNS seam,
+  the `cli.c` poller and daemon wiring (which have no test seam), and the
+  raw-socket and TLS fakes.
 - Group B, `xrpc`: `am_xrpc_error_fields` is not ported, because nothing in C
   calls it. `src/atproto.c` reads the error envelope with libwolfram's
   `wf_xrpc_error`, and `tests/c/test_xrpc.c` pins that model at the pinned SHA.

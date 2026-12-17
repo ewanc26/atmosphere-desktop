@@ -627,6 +627,132 @@ test_cid_check (void)
   g_assert_true (am_atproto_cid_matches (CID_OTHER_HASH, data, len));
 }
 
+static void
+test_did_web_with_a_path_is_refused_without_a_request (Fixture *f, gconstpointer unused)
+{
+  AmAtprotoIdentity got = { NULL, NULL, NULL };
+  GError *error = NULL;
+
+  (void) unused;
+  /* Python test_did_web_with_port: paths are not atproto DIDs. */
+  g_assert_false (am_atproto_resolve_did (f->client, "did:web:example.com:user:alice", &got, &error));
+  ASSERT_ERROR (error, AM_ERROR_PROFILE);
+  g_assert_cmpuint (am_fake_server_count (f->server), ==, 0);
+  am_atproto_identity_clear (&got);
+}
+
+/* -- transport: status classes and failures (Python: Transport and ErrorClasses) -- */
+
+static void
+test_temporary_statuses_are_temporary (Fixture *f, gconstpointer unused)
+{
+  static const guint codes[] = { 408, 429, 500, 502, 503, 504 };
+  guint i;
+
+  (void) unused;
+  for (i = 0; i < G_N_ELEMENTS (codes); i++)
+    {
+      AmAtprotoProfile profile = { { NULL, NULL, NULL }, NULL, NULL, NULL };
+      GError *error = NULL;
+
+      route_set (f, GETREC_PATH, codes[i], "{\"error\":\"SomeError\",\"message\":\"m\"}");
+      g_assert_false (am_atproto_profile (f->client, &f->ident, &profile, &error));
+      g_assert_nonnull (error);
+      g_assert_true (am_atproto_error_is_temporary (error));
+      g_clear_error (&error);
+      am_atproto_profile_clear (&profile);
+    }
+
+  /* Python: a 502 with an HTML error page is temporary too. */
+  {
+    AmAtprotoProfile profile = { { NULL, NULL, NULL }, NULL, NULL, NULL };
+    GError *error = NULL;
+
+    route_set (f, GETREC_PATH, 502, "<html>Bad gateway</html>");
+    g_assert_false (am_atproto_profile (f->client, &f->ident, &profile, &error));
+    g_assert_nonnull (error);
+    g_assert_true (am_atproto_error_is_temporary (error));
+    g_clear_error (&error);
+    am_atproto_profile_clear (&profile);
+  }
+}
+
+static void
+test_lasting_statuses_keep_their_xrpc_error (Fixture *f, gconstpointer unused)
+{
+  /* 400 and 404 are the no-record answers the profile checks for (test_no_profile_record...), so they are not here. */
+  static const guint codes[] = { 401, 403, 410 };
+  guint i;
+
+  (void) unused;
+  for (i = 0; i < G_N_ELEMENTS (codes); i++)
+    {
+      AmAtprotoProfile profile = { { NULL, NULL, NULL }, NULL, NULL, NULL };
+      GError *error = NULL;
+
+      route_set (f, GETREC_PATH, codes[i], "{\"error\":\"SomeError\",\"message\":\"m\"}");
+      g_assert_false (am_atproto_profile (f->client, &f->ident, &profile, &error));
+      g_assert_error (error, AM_ERROR, AM_ERROR_XRPC);
+      g_assert_nonnull (strstr (error->message, "SomeError"));
+      g_assert_false (am_atproto_error_is_temporary (error));
+      g_clear_error (&error);
+      am_atproto_profile_clear (&profile);
+    }
+}
+
+/* Python: an over-limit body is a network failure, so nothing is cleared on it. */
+static void
+test_oversized_response_is_temporary (Fixture *f, gconstpointer unused)
+{
+  AmAtprotoProfile profile = { { NULL, NULL, NULL }, NULL, NULL, NULL };
+  GError *error = NULL;
+  gchar *huge = g_strnfill (AM_ATPROTO_MAX_JSON_BYTES + 1, 'x');
+
+  (void) unused;
+  route_set (f, GETREC_PATH, 200, huge);
+  g_assert_false (am_atproto_profile (f->client, &f->ident, &profile, &error));
+  g_assert_nonnull (error);
+  g_assert_true (am_atproto_error_is_temporary (error));
+  g_clear_error (&error);
+  am_atproto_profile_clear (&profile);
+  g_free (huge);
+}
+
+static guint16
+closed_loopback_port (void)
+{
+  GSocket *socket = g_socket_new (G_SOCKET_FAMILY_IPV4, G_SOCKET_TYPE_STREAM, G_SOCKET_PROTOCOL_TCP, NULL);
+  GInetAddress *loopback = g_inet_address_new_loopback (G_SOCKET_FAMILY_IPV4);
+  GSocketAddress *address = g_inet_socket_address_new (loopback, 0);
+  GSocketAddress *bound;
+  guint16 port;
+
+  g_socket_bind (socket, address, TRUE, NULL);
+  bound = g_socket_get_local_address (socket, NULL);
+  port = g_inet_socket_address_get_port (G_INET_SOCKET_ADDRESS (bound));
+  g_object_unref (bound);
+  g_object_unref (address);
+  g_object_unref (loopback);
+  g_socket_close (socket, NULL);
+  g_object_unref (socket);
+  return port;
+}
+
+/* Python test_connection_refused_is_temporary. */
+static void
+test_connection_refused_is_temporary (Fixture *f, gconstpointer unused)
+{
+  AmAtprotoProfile profile = { { NULL, NULL, NULL }, NULL, NULL, NULL };
+  GError *error = NULL;
+
+  (void) unused;
+  g_free (f->ident.pds);
+  f->ident.pds = g_strdup_printf ("http://127.0.0.1:%u", closed_loopback_port ());
+  g_assert_false (am_atproto_profile (f->client, &f->ident, &profile, &error));
+  ASSERT_ERROR (error, AM_ERROR_NETWORK);
+  am_atproto_profile_clear (&profile);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -659,6 +785,11 @@ main (int argc, char **argv)
   ADD ("avatar/must-match-cid", test_avatar_must_match_cid);
   ADD ("avatar/deactivated-repo-inactive", test_avatar_from_deactivated_repo_is_inactive);
   ADD ("avatar/needs-cid", test_avatar_needs_a_cid);
+  ADD ("resolve/did-web-path-refused-no-request", test_did_web_with_a_path_is_refused_without_a_request);
+  ADD ("transport/temporary-statuses", test_temporary_statuses_are_temporary);
+  ADD ("transport/lasting-statuses-keep-xrpc-error", test_lasting_statuses_keep_their_xrpc_error);
+  ADD ("transport/oversized-response-temporary", test_oversized_response_is_temporary);
+  ADD ("transport/connection-refused-temporary", test_connection_refused_is_temporary);
 #undef ADD
   g_test_add_func ("/atproto/cid/check", test_cid_check);
   return g_test_run ();

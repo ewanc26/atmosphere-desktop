@@ -1,7 +1,12 @@
 /* Ports tests/test_oauth.py: loopback IDs, the callback listener, DPoP calls and
- * logout. Real libwolfram against a local fake PDS on 127.0.0.1. No browser is
+ * logout, plus the libwolfram steps sign-in relies on (PKCE, the authorisation
+ * server metadata fixture, the loopback client metadata and the DPoP proof).
+ * Real libwolfram against a local fake PDS on 127.0.0.1. No browser is
  * opened and no network is used beyond loopback. The live sign-in is run in the
- * VMs (tests/e2e/README.md), as it was for the Python version. */
+ * VMs (tests/e2e/README.md), as it was for the Python version.
+ *
+ * argv[1] is the authorisation server metadata fixture (tests/fixtures/
+ * oauth-authorization-server.json), passed by meson. */
 #include <string.h>
 #include <gio/gio.h>
 #include <json-glib/json-glib.h>
@@ -9,6 +14,8 @@
 #include <wolfram/oauth.h>
 #include <wolfram/oauth/state.h>
 #include <wolfram/oauth/dpop.h>
+#include <wolfram/oauth/pkce.h>
+#include <wolfram/oauth/metadata.h>
 
 #include "oauth.h"
 #include "keyring.h"
@@ -145,16 +152,15 @@ test_no_redirect_times_out_to_none (void)
 
 /* ----- DPoP calls against a local PDS ---------------------------------- */
 
+/* The decoded JSON of one JWT segment: 0 is the header, 1 the claims. */
 static gchar *
-claim_string (const gchar *jwt, const gchar *name)
+jwt_segment (const gchar *jwt, guint index)
 {
   gchar **parts = g_strsplit (jwt, ".", -1);
-  gchar *b64 = g_strdup (parts[1]);
+  gchar *b64 = g_strdup (parts[index]);
   gsize len = 0, i;
   guchar *raw;
-  JsonParser *parser = json_parser_new ();
-  JsonObject *object;
-  gchar *value = NULL;
+  gchar *text;
 
   for (i = 0; b64[i] != '\0'; i++)
     {
@@ -169,16 +175,38 @@ claim_string (const gchar *jwt, const gchar *name)
       b64 = padded;
     }
   raw = g_base64_decode (b64, &len);
-  if (json_parser_load_from_data (parser, (const gchar *) raw, (gssize) len, NULL))
+  text = g_strndup ((const gchar *) raw, len);
+  g_free (raw);
+  g_free (b64);
+  g_strfreev (parts);
+  return text;
+}
+
+/* A string member of a JSON object, or NULL when it is absent. */
+static gchar *
+json_string_member (const gchar *text, const gchar *name)
+{
+  JsonParser *parser = json_parser_new ();
+  gchar *value = NULL;
+
+  if (json_parser_load_from_data (parser, text, -1, NULL))
     {
-      object = json_node_get_object (json_parser_get_root (parser));
+      JsonObject *object = json_node_get_object (json_parser_get_root (parser));
+
       if (json_object_has_member (object, name))
         value = g_strdup (json_object_get_string_member_with_default (object, name, ""));
     }
-  g_free (raw);
   g_object_unref (parser);
-  g_free (b64);
-  g_strfreev (parts);
+  return value;
+}
+
+static gchar *
+claim_string (const gchar *jwt, const gchar *name)
+{
+  gchar *claims = jwt_segment (jwt, 1);
+  gchar *value = json_string_member (claims, name);
+
+  g_free (claims);
   return value;
 }
 
@@ -416,6 +444,149 @@ test_errors_keep_their_class (OAuthFixture *f, gconstpointer unused)
   g_clear_error (&error);
 }
 
+/* ----- libwolfram steps sign-in relies on (Python: WolframBindingTests) --- */
+
+/* Python test_pkce_pair_has_the_right_lengths. There is no app-level caller:
+ * libwolfram makes the pair inside wf_oauth_authorization_begin. */
+static void
+test_pkce_pair_has_the_right_lengths (void)
+{
+  wf_oauth_pkce pkce;
+
+  g_assert_cmpint (wf_oauth_pkce_generate (&pkce), ==, WF_OK);
+  g_assert_cmpuint (strlen (pkce.verifier), >=, 43);
+  g_assert_cmpuint (strlen (pkce.verifier), <=, WF_OAUTH_PKCE_VERIFIER_MAX);
+  g_assert_cmpuint (strlen (pkce.challenge), ==, WF_OAUTH_PKCE_CHALLENGE_LEN);
+  g_assert_cmpstr (pkce.verifier, !=, pkce.challenge);
+}
+
+/* RFC 7636 appendix B: the S256 challenge of the example verifier. */
+static void
+test_pkce_challenge_matches_rfc7636 (void)
+{
+  wf_oauth_pkce pkce;
+
+  g_assert_cmpint (wf_oauth_pkce_from_verifier ("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk", &pkce), ==, WF_OK);
+  g_assert_cmpstr (pkce.challenge, ==, "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
+}
+
+/* Python test_dpop_proof_carries_method_uri_and_access_token_hash, with the header
+ * type and a fixed issued-at, which the Python test also checks. */
+static void
+test_dpop_proof_carries_method_uri_and_access_token_hash (void)
+{
+  wf_oauth_dpop_key *key = NULL;
+  wf_oauth_dpop_proof_options opts;
+  char *jwt = NULL;
+  gchar **segments;
+  gchar *header, *claims, *typ, *htm, *htu;
+  JsonParser *parser;
+  JsonObject *object;
+
+  g_assert_cmpint (wf_oauth_dpop_key_generate (&key), ==, WF_OK);
+  memset (&opts, 0, sizeof opts);
+  opts.http_method = "GET";
+  opts.http_uri = "https://pds.test/xrpc/x";
+  opts.access_token = "tok";
+  opts.issued_at = 1700000000;
+  g_assert_cmpint (wf_oauth_dpop_proof_create (key, &opts, &jwt), ==, WF_OK);
+  segments = g_strsplit (jwt, ".", -1);
+  g_assert_cmpuint (g_strv_length (segments), ==, 3);
+  g_strfreev (segments);
+
+  header = jwt_segment (jwt, 0);
+  typ = json_string_member (header, "typ");
+  g_assert_cmpstr (typ, ==, "dpop+jwt");
+
+  claims = jwt_segment (jwt, 1);
+  htm = json_string_member (claims, "htm");
+  htu = json_string_member (claims, "htu");
+  g_assert_cmpstr (htm, ==, "GET");
+  g_assert_cmpstr (htu, ==, "https://pds.test/xrpc/x");
+  parser = json_parser_new ();
+  g_assert_true (json_parser_load_from_data (parser, claims, -1, NULL));
+  object = json_node_get_object (json_parser_get_root (parser));
+  g_assert_cmpint (json_object_get_int_member (object, "iat"), ==, 1700000000);
+  g_assert_true (json_object_has_member (object, "ath"));
+
+  g_object_unref (parser);
+  g_free (typ);
+  g_free (htm);
+  g_free (htu);
+  g_free (header);
+  g_free (claims);
+  wf_oauth_string_free (jwt);
+  wf_oauth_dpop_key_free (key);
+}
+
+/* Python test_server_metadata_parses_and_rejects_the_wrong_issuer, on the shared
+ * fixture file. make_server above skips the parse, so this is the only test that
+ * runs wf_oauth_server_metadata_parse on the document sign-in receives. */
+static void
+test_server_metadata_fixture_parses_and_refuses_the_wrong_issuer (gconstpointer data)
+{
+  const gchar *path = data;
+  gchar *doc = NULL;
+  gsize len = 0;
+  GError *error = NULL;
+  wf_oauth_server_metadata server;
+
+  g_assert_nonnull (path);
+  g_assert_true (g_file_get_contents (path, &doc, &len, &error));
+  g_assert_no_error (error);
+
+  memset (&server, 0, sizeof server);
+  g_assert_cmpint (wf_oauth_server_metadata_parse (doc, len, "https://pds1.atmosbox.test", &server), ==, WF_OK);
+  g_assert_cmpstr (server.issuer, ==, "https://pds1.atmosbox.test");
+  g_assert_cmpstr (server.token_endpoint, ==, "https://pds1.atmosbox.test/oauth/token");
+  g_assert_cmpstr (server.pushed_authorization_request_endpoint, ==, "https://pds1.atmosbox.test/oauth/par");
+  g_assert_cmpstr (server.authorization_endpoint, ==, "https://pds1.atmosbox.test/oauth/authorize");
+  wf_oauth_server_metadata_free (&server);
+
+  memset (&server, 0, sizeof server);
+  g_assert_cmpint (wf_oauth_server_metadata_parse (doc, len, "https://elsewhere.test", &server), !=, WF_OK);
+  wf_oauth_server_metadata_free (&server);
+
+  g_free (doc);
+}
+
+/* Python test_loopback_client_metadata_matches_its_client_id. The app's builder,
+ * client_metadata_json in oauth.c, is static, so this checks that libwolfram accepts
+ * the document shape oauth.c sends for the ids am_oauth_loopback_ids returns, and
+ * refuses it under another client_id. */
+static void
+test_loopback_client_metadata_matches_its_client_id (void)
+{
+  gchar *client_id = NULL, *redirect = NULL, *doc;
+  GError *error = NULL;
+  wf_oauth_client_metadata client;
+
+  g_assert_true (am_oauth_loopback_ids (43123, &client_id, &redirect, &error));
+  g_assert_no_error (error);
+  doc = g_strdup_printf ("{\"client_id\":\"%s\",\"application_type\":\"native\","
+                         "\"dpop_bound_access_tokens\":true,"
+                         "\"grant_types\":[\"authorization_code\",\"refresh_token\"],"
+                         "\"response_types\":[\"code\"],\"redirect_uris\":[\"%s\"],"
+                         "\"scope\":\"%s\",\"token_endpoint_auth_method\":\"none\"}",
+                         client_id, redirect, AM_OAUTH_SCOPE);
+
+  memset (&client, 0, sizeof client);
+  g_assert_cmpint (wf_oauth_client_metadata_parse (doc, strlen (doc), client_id, &client), ==, WF_OK);
+  g_assert_cmpstr (client.client_id, ==, client_id);
+  g_assert_cmpuint (client.redirect_uris.count, ==, 1);
+  g_assert_cmpstr (client.redirect_uris.items[0], ==, redirect);
+  g_assert_cmpstr (client.token_endpoint_auth_method, ==, "none");
+  wf_oauth_client_metadata_free (&client);
+
+  memset (&client, 0, sizeof client);
+  g_assert_cmpint (wf_oauth_client_metadata_parse (doc, strlen (doc), "http://localhost?other", &client), !=, WF_OK);
+  wf_oauth_client_metadata_free (&client);
+
+  g_free (doc);
+  g_free (client_id);
+  g_free (redirect);
+}
+
 /* ----- logout ----------------------------------------------------------- */
 
 static guint16
@@ -480,10 +651,21 @@ test_a_failed_revocation_still_clears_the_local_session (void)
 int
 main (int argc, char **argv)
 {
+  const gchar *fixture_path;
+
   /* The tests talk to loopback only: no system proxy, no dconf session. */
   g_setenv ("GIO_USE_PROXY_RESOLVER", "dummy", TRUE);
   g_setenv ("GSETTINGS_BACKEND", "memory", TRUE);
+  /* The metadata fixture is the first argument (meson passes it). */
+  fixture_path = argc > 1 ? argv[1] : NULL;
   g_test_init (&argc, &argv, NULL);
+  g_test_add_func ("/oauth/pkce/lengths", test_pkce_pair_has_the_right_lengths);
+  g_test_add_func ("/oauth/pkce/rfc7636-challenge", test_pkce_challenge_matches_rfc7636);
+  g_test_add_func ("/oauth/dpop/proof-type-iat-and-claims", test_dpop_proof_carries_method_uri_and_access_token_hash);
+  g_test_add_data_func ("/oauth/metadata/server-fixture-and-wrong-issuer", fixture_path,
+                        test_server_metadata_fixture_parses_and_refuses_the_wrong_issuer);
+  g_test_add_func ("/oauth/metadata/loopback-client-matches-client-id",
+                   test_loopback_client_metadata_matches_its_client_id);
   g_test_add_func ("/oauth/loopback-ids", test_loopback_ids);
   g_test_add_func ("/oauth/callback/redirect-parameters", test_callback_returns_the_redirect_parameters);
   g_test_add_func ("/oauth/callback/other-paths-refused", test_other_paths_are_refused);
