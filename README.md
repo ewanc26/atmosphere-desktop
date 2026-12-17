@@ -63,8 +63,8 @@ Everything that only reads public data works without signing in.
 
 - Linux with a mainstream desktop (anything with AccountsService and a
   notification server, which is all of them)
-- Python 3.10 or newer, for the subcommands still in Python (`sync`, `status`, `post`,
-  `compose` and `daemon`), and GObject bindings from your distribution:
+- Python 3.10 or newer, for the subcommand still in Python (`post`), and GObject
+  bindings from your distribution:
   - Debian/Ubuntu: `sudo apt install python3-gi gir1.2-secret-1 gir1.2-gtk-4.0 accountsservice`
   - Fedora: `sudo dnf install python3-gobject libsecret gtk4 mesa-libGLES accountsservice`
   - Arch: `sudo pacman -S python-gobject libsecret gtk4 accountsservice`

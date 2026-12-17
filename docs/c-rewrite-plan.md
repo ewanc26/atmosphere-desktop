@@ -144,10 +144,9 @@ The `cli`, the launcher and the systemd units are ported last, in E.
 - Group E, `cli` and `main`: ported to `src/cli.c`, `src/main.c` and the program
   `src/atmosphere-desktop.c`, tested by `tests/c/test_cli.c` and `tests/c/test_main.c`.
   `set`, `unlink`, `login`, `logout`, `open`, `notifications`, `sync` and `status` are
-  in C. `post` and `compose` still run in Python through
-  `scripts/atmosphere-desktop-python.in`: `composer.c` (the GTK post window) is ported,
-  but `cli.c` does not call it yet. `cli.py` and the Python launcher stay until those are
-  ported. The systemd units point at the C binary. The GNOME and KDE
+  in C, and so is `compose`, which calls `am_composer_run`. `post` still runs in Python
+  through `scripts/atmosphere-desktop-python.in`. `cli.py` and the Python launcher stay
+  until `post` is ported. The systemd units point at the C binary. The GNOME and KDE
   on-screen checks (notifications, search providers) are not done yet: they need
   the C daemon running in a desktop session, which the `daemon` cut-over provides.
 - Group A, `media`: ported to `src/media.c`, tested by `tests/c/test_media.c`
@@ -171,8 +170,8 @@ The `cli`, the launcher and the systemd units are ported last, in E.
   happens only on the Post button, on a worker thread. One intentional
   difference: Post stays disabled while a post is in flight, so editing the text
   during a post cannot start a second one (Python re-enabled it on every edit).
-  `composer.py` stays until `cli.py` (`cmd_compose`) and `tests/test_desktop.py`
-  (`split_files`) no longer import it. The GNOME and KDE on-screen checks and
+  `composer.py` stays until `tests/test_desktop.py` (`split_files`) no longer imports
+  it. `cli.py`'s `cmd_compose` is no longer reached: `cli.c` runs `compose`. The GNOME and KDE on-screen checks and
   screenshots are not done: they need a GNOME VM and `atsync-kde`, which were not
   reachable from this session.
 - Group A, the libwolfram-direct part of `wolfram`: not started.

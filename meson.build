@@ -208,18 +208,18 @@ foreach m : am_modules
 endforeach
 
 # cli and main: the subcommands run against the local config and the libwolfram
-# syntax checks only. No test signs in, sends a post or reaches the network: the
+# syntax checks only. They link composer_deps because cli.c calls the post window (compose). No test signs in, sends a post or reaches the network: the
 # commands that would are not run by the tests (see the VM notes in the PR).
 test_cli = executable('test_cli', 'tests/c/test_cli.c',
   link_with: am_core,
   include_directories: src_inc,
-  dependencies: [glib_dep, gio_dep, wolfram_dep, libsecret_dep, json_glib_dep])
+  dependencies: composer_deps)
 test('C cli', test_cli, timeout: 120)
 
 test_main = executable('test_main', 'tests/c/test_main.c',
   link_with: am_core,
   include_directories: src_inc,
-  dependencies: [glib_dep, gio_dep, wolfram_dep, libsecret_dep, json_glib_dep])
+  dependencies: composer_deps)
 test('C main', test_main, timeout: 120)
 
 # The program. install_rpath is the RUNPATH that the copy in BINDIR keeps: make install
@@ -228,5 +228,5 @@ test('C main', test_main, timeout: 120)
 executable('atmosphere-desktop', 'src/atmosphere-desktop.c',
   link_with: am_core,
   include_directories: src_inc,
-  dependencies: [glib_dep, gio_dep, wolfram_dep, libsecret_dep, json_glib_dep],
+  dependencies: composer_deps,
   install_rpath: wolfram_dep.get_variable(pkgconfig: 'libdir'))

@@ -309,7 +309,7 @@ test_delegate_child (void)
   /* Stands in for the Python launcher: echo prints its arguments, which must be
    * the original command. */
   g_setenv ("ATMOSPHERE_DESKTOP_PYTHON", echo, TRUE);
-  g_assert_cmpint (cli ("compose", NULL), ==, 0);
+  g_assert_cmpint (cli ("post", "hello", NULL), ==, 0);
 }
 
 static void
@@ -317,7 +317,45 @@ test_delegates_to_python (void)
 {
   g_test_trap_subprocess ("/cli/delegates-to-python/child", 0, 0);
   g_test_trap_assert_passed ();
-  g_test_trap_assert_stdout ("compose\n");
+  g_test_trap_assert_stdout ("post hello\n");
+}
+
+/* compose is in C: with the Python launcher pointed at echo, nothing is printed and no window
+ * opens. Without a linked account it stops before the window, with the auth exit code. */
+static void
+test_compose_child (void)
+{
+  gchar *echo;
+
+  if (!g_test_subprocess ())
+    return;
+  echo = g_find_program_in_path ("echo");
+  g_assert_nonnull (echo);
+  g_setenv ("ATMOSPHERE_DESKTOP_PYTHON", echo, TRUE);
+  g_free (echo);
+  g_assert_cmpint (cli ("compose", "photo.png", "--text", "hello", NULL), ==, 77);
+}
+
+static void
+test_compose_needs_a_linked_account (void)
+{
+  gchar *root = fresh_home ();
+
+  g_test_trap_subprocess ("/cli/compose/needs-a-linked-account/child", 0, 0);
+  g_test_trap_assert_passed ();
+  g_test_trap_assert_stdout ("");
+  g_free (root);
+}
+
+/* Options are parsed before anything runs: an unknown one is a usage error (2). */
+static void
+test_compose_bad_arguments (void)
+{
+  gchar *root = fresh_home ();
+
+  g_assert_cmpint (cli ("compose", "--bogus", NULL), ==, 2);
+  g_assert_cmpint (cli ("compose", "--text", NULL), ==, 2);
+  g_free (root);
 }
 
 /* sync and status are in C: without a linked account sync refuses (78), and both take no
@@ -378,5 +416,8 @@ main (int argc, char **argv)
   g_test_add_func ("/cli/open-prints-web-address", test_open_prints_web_address);
   g_test_add_func ("/cli/delegates-to-python/child", test_delegate_child);
   g_test_add_func ("/cli/delegates-to-python", test_delegates_to_python);
+  g_test_add_func ("/cli/compose/needs-a-linked-account/child", test_compose_child);
+  g_test_add_func ("/cli/compose/needs-a-linked-account", test_compose_needs_a_linked_account);
+  g_test_add_func ("/cli/compose/bad-arguments", test_compose_bad_arguments);
   return g_test_run ();
 }
