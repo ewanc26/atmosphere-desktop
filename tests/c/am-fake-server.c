@@ -210,6 +210,7 @@ on_incoming (GSocketService *service, GSocketConnection *connection, GObject *so
         {
           g_clear_error (&tls_error);
           g_clear_object (&tls);
+          g_free (request);
           return TRUE;
         }
       stream = tls;
