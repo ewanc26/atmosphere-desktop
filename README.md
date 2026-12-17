@@ -299,6 +299,10 @@ Further settings live in `~/.config/atmosphere-desktop/config.json`:
   crashes or replies badly is turned off for the session; the notification,
   search or post it was asked about is unaffected. See
   [docs/plugins.md](docs/plugins.md) for the protocol and the security model.
+  `atmosphere-desktop plugin list` shows the plugins in the directory and
+  whether each is enabled; `plugin enable NAME` and `plugin disable NAME` change
+  the config (a restart of the daemon applies it). Installing a plugin is still
+  a manual copy.
 - Offline or server trouble: the service waits longer between tries (up to 30
   minutes) and catches up when it can.
 

@@ -8,6 +8,16 @@ is in `meson.build` and printed by
 
 ### Added
 
+- Plugin list, enable and disable (#89). `atmosphere-desktop plugin list` shows
+  each plugin in the plugins directory with its manifest name, protocol, hooks
+  and whether it is enabled, or why the loader would refuse it. It reads the
+  manifests only and never runs a plugin. `plugin enable NAME` and
+  `plugin disable NAME` edit the `"plugins"` list in the config. Names only: a
+  name with a `/` or a `..` is refused, and enable refuses a name that is not in
+  the plugins directory. The config is replaced by a rename of a temporary file.
+  A change applies after the daemon restarts. There is no install command:
+  installing a plugin is still a manual copy. Tests are in
+  `tests/c/test_plugin_cli.c`. See `docs/plugins.md`.
 - Plugins (#89, the loader and protocol 1). A plugin is an executable in
   `$XDG_DATA_HOME/atmosphere-desktop/plugins` with a `NAME.json` manifest,
   enabled by name with `"plugins"` in the config. It runs as a separate process

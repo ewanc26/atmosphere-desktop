@@ -1695,12 +1695,105 @@ cleanup:
 
 /* ---- argument parsing -------------------------------------------------- */
 
+/* plugin list, enable NAME, disable NAME. These only read the plugins directory and edit the
+ * "plugins" list in the config: no plugin is run here. Names only; a change applies after the
+ * daemon restarts (docs/plugins.md). */
+static gint
+plugin_list (const gchar *dir, const gchar * const *enabled)
+{
+  g_autoptr (GPtrArray) infos = am_plugins_inspect (dir);
+  guint i;
+
+  if (infos->len == 0)
+    g_print ("No plugins in %s.\n", dir);
+  for (i = 0; i < infos->len; i++)
+    {
+      const AmPluginInfo *info = infos->pdata[i];
+      gchar *protocol = info->protocol >= 0 ? g_strdup_printf ("%d", info->protocol) : g_strdup ("-");
+
+      g_print ("%s  manifest: %s  protocol: %s  hooks: %s  enabled: %s",
+               info->name, info->name, protocol, info->hooks[0] != '\0' ? info->hooks : "-",
+               g_strv_contains (enabled, info->name) ? "yes" : "no");
+      if (info->refusal != NULL)
+        g_print ("  refused: %s", info->refusal);
+      g_print ("\n");
+      g_free (protocol);
+    }
+  return 0;
+}
+
+static gint
+plugin_set (GVariant **cfg, const gchar *dir, const gchar *action, const gchar *name)
+{
+  g_auto (GStrv) enabled = am_plugins_enabled (*cfg);
+  gboolean listed = g_strv_contains ((const gchar * const *) enabled, name);
+  gboolean enable = g_strcmp0 (action, "enable") == 0;
+  GPtrArray *names = g_ptr_array_new ();
+  GVariant *value;
+  GVariant *next;
+  GError *error = NULL;
+  guint i;
+
+  if (!am_plugin_name_valid (name))
+    {
+      g_printerr ("atmosphere-desktop plugin %s: error: %s is not a plugin name (a plain file name, no path)\n",
+                  action, name);
+      g_ptr_array_unref (names);
+      return 2;
+    }
+  if (enable && !am_plugins_has (dir, name))
+    {
+      g_printerr ("atmosphere-desktop plugin enable: error: no plugin named %s in %s\n", name, dir);
+      g_ptr_array_unref (names);
+      return 1;
+    }
+  if (enable == listed)
+    {
+      g_print ("Plugin %s is already %s.\n", name, enable ? "enabled" : "disabled");
+      g_ptr_array_unref (names);
+      return 0;
+    }
+
+  for (i = 0; enabled[i] != NULL; i++)
+    if (enable || g_strcmp0 (enabled[i], name) != 0)
+      g_ptr_array_add (names, enabled[i]);
+  if (enable)
+    g_ptr_array_add (names, (gpointer) name);
+  g_ptr_array_add (names, NULL);
+  value = g_variant_new_strv ((const gchar * const *) names->pdata, -1);
+  g_ptr_array_unref (names);
+
+  next = cfg_with (*cfg, "plugins", value);
+  g_variant_unref (*cfg);
+  *cfg = next;
+  if (!am_cli_save_config (*cfg, &error))
+    return report (error);
+  g_print ("Plugin %s %s. Restart the daemon for this to take effect: "
+           "systemctl --user restart atmosphere-desktop-daemon.service\n",
+           name, enable ? "enabled" : "disabled");
+  return 0;
+}
+
+static gint
+cmd_plugin (GVariant **cfg, const gchar *action, const gchar *name)
+{
+  g_autofree gchar *dir = am_plugins_default_dir ();
+
+  if (g_strcmp0 (action, "list") == 0)
+    {
+      g_auto (GStrv) enabled = am_plugins_enabled (*cfg);
+
+      return plugin_list (dir, (const gchar * const *) enabled);
+    }
+  return plugin_set (cfg, dir, action, name);
+}
+
 static void
 print_usage (FILE *out)
 {
   fprintf (out, "usage: atmosphere-desktop [--plc-url PLC_URL] [--resolver-url RESOLVER_URL] "
            "[--ca-file CA_FILE] COMMAND ...\n"
-           "commands: set, sync, status, unlink, login, logout, post, compose, open, notifications, daemon\n");
+           "commands: set, sync, status, unlink, login, logout, post, compose, open, notifications, plugin, daemon\n");
 }
 
 /* Parse a subcommand's own options, leaving its positional arguments in argv. params is the
@@ -1856,6 +1949,20 @@ run_command (const CliGlobal *g, GVariant **cfg, const gchar *cmd, gint argc, gc
       if (!valid)
         return usage_error ("argument action: invalid choice (choose from on, off, check, status, enable, disable)");
       return cmd_notifications (g, cfg, av[1], npos == 2 ? av[2] : NULL);
+    }
+  if (g_strcmp0 (cmd, "plugin") == 0)
+    {
+      gboolean list = npos >= 1 && g_strcmp0 (av[1], "list") == 0;
+
+      if (npos < 1)
+        return usage_error ("the following arguments are required: action");
+      if (!list && g_strcmp0 (av[1], "enable") != 0 && g_strcmp0 (av[1], "disable") != 0)
+        return usage_error ("argument action: invalid choice (choose from list, enable, disable)");
+      if (list && npos != 1)
+        return usage_error ("unrecognized arguments");
+      if (!list && npos != 2)
+        return usage_error ("the following arguments are required: name");
+      return cmd_plugin (cfg, av[1], list ? NULL : av[2]);
     }
   if (npos != 0)
     return usage_error ("unrecognized arguments");

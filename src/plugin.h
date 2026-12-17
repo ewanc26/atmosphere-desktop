@@ -63,6 +63,29 @@ GStrv am_plugins_enabled (GVariant *config);
 AmPlugins *am_plugins_load (const gchar *dir, const gchar * const *enabled, guint timeout_ms);
 void am_plugins_free (AmPlugins *plugins);
 
+/* A plugin name is a plain file name (letters, digits, '-', '_' and '.', not starting with
+ * '.'): no path, so no '/' and no '..'. */
+gboolean am_plugin_name_valid (const gchar *name);
+
+/* TRUE if dir holds both NAME and NAME.json (a name that is not valid is never found). This
+ * only looks: it does not run the plugin or read its manifest. */
+gboolean am_plugins_has (const gchar *dir, const gchar *name);
+
+/* One plugin in the plugins directory, read without running it (am_plugins_inspect). */
+typedef struct {
+  gchar *name;      /* the manifest's "name", or the file name when it cannot be read */
+  gint protocol;    /* the manifest's "protocol", or -1 when missing or not an integer */
+  gchar *hooks;     /* the known hooks it lists, comma-separated; "" for none */
+  gchar *refusal;   /* why the loader would refuse it, or NULL when it would load */
+} AmPluginInfo;
+
+void am_plugin_info_free (gpointer info);
+
+/* Every NAME.json in dir, sorted by name, with what the loader would make of it. Nothing
+ * is executed: the executable is only checked for its permissions and links. New array
+ * (free with g_ptr_array_unref); empty if dir cannot be read. */
+GPtrArray *am_plugins_inspect (const gchar *dir);
+
 /* How many plugins are loaded and not disabled. */
 guint am_plugins_active (AmPlugins *plugins);
 

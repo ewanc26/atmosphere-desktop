@@ -249,6 +249,14 @@ test('C plugin', test_plugin,
   depends: [example_word_filter],
   timeout: 120)
 
+# The plugin subcommands (plugin list, enable, disable): run in a scratch HOME and XDG data
+# directory, with a marker plugin that must never run.
+test_plugin_cli = executable('test_plugin_cli', 'tests/c/test_plugin_cli.c',
+  link_with: [am_core, am_fake_server],
+  include_directories: src_inc,
+  dependencies: composer_deps)
+test('C plugin cli', test_plugin_cli, timeout: 120)
+
 # The program. install_rpath is the RUNPATH that the copy in BINDIR keeps: make install
 # copies the binary and does not relink it, so units and desktop actions (which do not
 # inherit LD_LIBRARY_PATH) find libwolfram from pkg-config's libdir.
