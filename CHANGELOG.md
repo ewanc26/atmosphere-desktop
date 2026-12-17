@@ -224,6 +224,10 @@ is in `meson.build` and printed by
   (`sudo make install PREFIX=/usr/local`) no longer writes it into root's
   `mimeapps.list` (#57). `make enable` sets it for the invoking user, and skips
   the step when run as root.
+- The sync timer no longer reports a failed unit after `unlink` (#55). The sync
+  service has `ConditionPathExists` on the config file, so a run with no linked
+  account is skipped by systemd. Previously each run exited 78 and was listed by
+  `systemctl --user --failed`.
 - Plugins listed in the config now load (#89). The enabled list was read as
   strings, but a config read from JSON holds it untyped, so the daemon, `post`
   and `notifications` never loaded a plugin from the config. Plugin lists are
