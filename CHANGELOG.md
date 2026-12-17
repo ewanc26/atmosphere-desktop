@@ -8,6 +8,19 @@ is in `atmosphere_desktop/__init__.py` and printed by
 
 ### Added
 
+- `sync` and `status` are ported to C (`src/sync.c`, `src/cli.c`). `sync` is
+  one-way: it reads the linked account's profile by DID and sets the local real
+  name and picture (AccountsService, and `~/.face`). It never writes to the
+  profile record, never pushes local changes back and never writes to the account.
+  `sync -n` lists what would change without writing, and `sync -f` rewrites even
+  when nothing differs. `status` prints the config path, the linked DID and the
+  last synced handle, display name and avatar CID. Known differences: the state
+  file uses GLib's JSON indentation (`"key" : value`) and writes non-ASCII text
+  unescaped; the state keeps only string and null values; GdkPixbuf is a hard
+  dependency, so an avatar is always decoded and converted, never checked by its
+  header alone. Tests are in `tests/c/test_sync.c` (a local HTTPS fake PDS and a
+  fake AccountsService on the private bus) and `tests/c/test_cli.c`. `compose`
+  still runs in Python until the GTK composer is ported.
 - The background service is ported to C (`src/daemon.c`): the GNOME search
   provider and KRunner on the session bus, run on a GMainLoop. Searches send
   only queries marked with `@`, and they run one at a time on a worker thread.
@@ -17,10 +30,10 @@ is in `atmosphere_desktop/__init__.py` and printed by
 - The `atmosphere-desktop` command is now the C program (`src/cli.c`, `src/main.c`,
   `src/atmosphere-desktop.c`). `set`, `unlink`, `login`, `logout`, `open` and
   `notifications` are in C, with their own config reader and writer, which keeps the
-  file's keys sorted. `sync`, `status`, `post`, `compose` and `daemon` still run
-  in Python: the program hands them to `lib/atmosphere-desktop/atmosphere-desktop-python`
-  with the original arguments, so the systemd units, the D-Bus service and the
-  file-manager actions keep working. `login` takes the app password from a prompt
+  file's keys sorted. `post` and `compose` still run in Python: the program hands
+  them to `lib/atmosphere-desktop/atmosphere-desktop-python` with the original
+  arguments, so the systemd units, the D-Bus service and the file-manager actions
+  keep working. `login` takes the app password from a prompt
   with echo off, or from `--password-stdin`; no password is read from the command
   line. Known differences: the config file uses GLib's JSON indentation (`"key" : value`)
   and writes non-ASCII text unescaped; `open` uses the default record viewer, since

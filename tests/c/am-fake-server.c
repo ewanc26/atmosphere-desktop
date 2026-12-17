@@ -21,6 +21,7 @@ struct _AmFakeServer
   GMainLoop *loop;
   GThread *thread;
   GSocketService *service;
+  GTlsCertificate *tls;  /* NULL: plain HTTP */
   guint16 port;
   GMutex mutex;
   GPtrArray *requests;   /* AmFakeRequest * */
@@ -66,15 +67,16 @@ reason (guint status)
 
 /* Read until the blank line after the head and the Content-Length body are in. */
 static GString *
-read_message (GSocketConnection *connection)
+read_message (GIOStream *connection)
 {
-  GInputStream *input = g_io_stream_get_input_stream (G_IO_STREAM (connection));
+  GInputStream *input = g_io_stream_get_input_stream (connection);
   GString *buffer = g_string_new (NULL);
   gchar chunk[4096];
   gsize head_end = 0;
   gsize want = 0;
 
-  g_socket_set_timeout (g_socket_connection_get_socket (connection), 5);
+  if (G_IS_SOCKET_CONNECTION (connection))
+    g_socket_set_timeout (g_socket_connection_get_socket (G_SOCKET_CONNECTION (connection)), 5);
   for (;;)
     {
       gchar *blank;
@@ -120,17 +122,18 @@ parse_headers (GHashTable *headers, const gchar *block)
 }
 
 static void
-send_reply (GSocketConnection *connection, const AmFakeReply *reply)
+send_reply (GIOStream *connection, const AmFakeReply *reply)
 {
   GString *out = g_string_new (NULL);
   const gchar *body = reply->body ? reply->body : "";
+  gsize body_len = reply->body_len != 0 ? reply->body_len : strlen (body);
 
   g_string_append_printf (out, "HTTP/1.1 %u %s\r\nContent-Type: application/json\r\n"
-                          "Content-Length: %zu\r\nConnection: close\r\n%s\r\n%s",
-                          reply->status, reason (reply->status), strlen (body),
-                          reply->headers ? reply->headers : "", body);
-  g_output_stream_write_all (g_io_stream_get_output_stream (G_IO_STREAM (connection)),
-                             out->str, out->len, NULL, NULL, NULL);
+                          "Content-Length: %zu\r\nConnection: close\r\n%s\r\n",
+                          reply->status, reason (reply->status), body_len,
+                          reply->headers ? reply->headers : "");
+  g_string_append_len (out, body, (gssize) body_len);
+  g_output_stream_write_all (g_io_stream_get_output_stream (connection), out->str, out->len, NULL, NULL, NULL);
   g_string_free (out, TRUE);
 }
 
@@ -138,15 +141,32 @@ static gboolean
 on_incoming (GSocketService *service, GSocketConnection *connection, GObject *source, gpointer user_data)
 {
   AmFakeServer *server = user_data;
-  GString *message = read_message (connection);
+  GIOStream *stream = G_IO_STREAM (connection);
+  GString *message;
   AmFakeRequest *request = g_new0 (AmFakeRequest, 1);
-  AmFakeReply reply = { 200, NULL, NULL };
-  const gchar *blank = strstr (message->str, "\r\n\r\n");
-  gchar *line_end = strstr (message->str, "\r\n");
+  AmFakeReply reply = { 200, NULL, NULL, 0 };
+  const gchar *blank;
+  gchar *line_end;
   gchar **parts;
 
   (void) service;
   (void) source;
+  if (server->tls != NULL)
+    {
+      GError *tls_error = NULL;
+      GIOStream *tls = g_tls_server_connection_new (stream, server->tls, &tls_error);
+
+      if (tls == NULL || !g_tls_connection_handshake (G_TLS_CONNECTION (tls), NULL, &tls_error))
+        {
+          g_clear_error (&tls_error);
+          g_clear_object (&tls);
+          return TRUE;
+        }
+      stream = tls;
+    }
+  message = read_message (stream);
+  blank = strstr (message->str, "\r\n\r\n");
+  line_end = strstr (message->str, "\r\n");
   if (blank == NULL || line_end == NULL)
     {
       free_request (request);
@@ -191,7 +211,12 @@ on_incoming (GSocketService *service, GSocketConnection *connection, GObject *so
   if (server->handler != NULL)
     server->handler (request, &reply, server->user_data);
 
-  send_reply (connection, &reply);
+  send_reply (stream, &reply);
+  if (stream != G_IO_STREAM (connection))
+    {
+      g_io_stream_close (stream, NULL, NULL);
+      g_object_unref (stream);
+    }
   g_free (reply.headers);
   g_free (reply.body);
   g_string_free (message, TRUE);
@@ -216,8 +241,8 @@ run_loop (gpointer data)
   return NULL;
 }
 
-AmFakeServer *
-am_fake_server_new (AmFakeHandler handler, gpointer user_data)
+static AmFakeServer *
+fake_server_new (AmFakeHandler handler, gpointer user_data, GTlsCertificate *tls)
 {
   AmFakeServer *server = g_new0 (AmFakeServer, 1);
   GInetAddress *loopback = g_inet_address_new_loopback (G_SOCKET_FAMILY_IPV4);
@@ -228,6 +253,7 @@ am_fake_server_new (AmFakeHandler handler, gpointer user_data)
   g_object_unref (loopback);
   server->handler = handler;
   server->user_data = user_data;
+  server->tls = tls;
   server->requests = g_ptr_array_new_with_free_func (free_request);
   server->queue = g_queue_new ();
   g_mutex_init (&server->mutex);
@@ -261,6 +287,7 @@ am_fake_server_free (AmFakeServer *server)
   g_thread_join (server->thread);
   g_socket_listener_close (G_SOCKET_LISTENER (server->service));
   g_object_unref (server->service);
+  g_clear_object (&server->tls);
   g_main_loop_unref (server->loop);
   g_main_context_unref (server->context);
   g_queue_free_full (server->queue, free_queued);
@@ -269,10 +296,27 @@ am_fake_server_free (AmFakeServer *server)
   g_free (server);
 }
 
+AmFakeServer *
+am_fake_server_new (AmFakeHandler handler, gpointer user_data)
+{
+  return fake_server_new (handler, user_data, NULL);
+}
+
+AmFakeServer *
+am_fake_server_new_tls (AmFakeHandler handler, gpointer user_data, const gchar *cert_file, const gchar *key_file)
+{
+  GError *error = NULL;
+  GTlsCertificate *cert = g_tls_certificate_new_from_files (cert_file, key_file, &error);
+
+  if (cert == NULL)
+    g_error ("fake server certificate: %s", error->message);
+  return fake_server_new (handler, user_data, cert);
+}
+
 gchar *
 am_fake_server_url (const AmFakeServer *server)
 {
-  return g_strdup_printf ("http://127.0.0.1:%u", server->port);
+  return g_strdup_printf ("%s://127.0.0.1:%u", server->tls != NULL ? "https" : "http", server->port);
 }
 
 guint16

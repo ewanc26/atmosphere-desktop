@@ -20,6 +20,7 @@ typedef struct
   guint status;
   gchar *headers;       /* extra "Name: value\r\n" lines; owned, may be NULL */
   gchar *body;          /* owned, may be NULL */
+  gsize body_len;       /* bytes in body for binary data; 0 means strlen(body) */
 } AmFakeReply;
 
 /* Fills reply for request. Both are owned by the server; use g_strdup. */
@@ -29,9 +30,12 @@ typedef struct _AmFakeServer AmFakeServer;
 
 /* handler may be NULL: then the queued replies are used, and 200 "{}" once they run out. */
 AmFakeServer *am_fake_server_new (AmFakeHandler handler, gpointer user_data);
+/* The same over TLS, with a PEM certificate and key (both made for the test; never a
+ * real certificate). am_fake_server_url then gives an https:// address. */
+AmFakeServer *am_fake_server_new_tls (AmFakeHandler handler, gpointer user_data, const gchar *cert_file, const gchar *key_file);
 void am_fake_server_free (AmFakeServer *server);
 
-/* http://127.0.0.1:PORT, a new string. */
+/* http://127.0.0.1:PORT (https:// for a TLS server), a new string. */
 gchar *am_fake_server_url (const AmFakeServer *server);
 guint16 am_fake_server_port (const AmFakeServer *server);
 

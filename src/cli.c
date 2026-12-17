@@ -13,6 +13,7 @@
 
 #include <wolfram/syntax.h>
 
+#include "accounts.h"
 #include "atproto.h"
 #include "daemon.h"
 #include "search.h"
@@ -21,6 +22,7 @@
 #include "notify.h"
 #include "oauth.h"
 #include "session.h"
+#include "sync.h"
 #include "version.h"
 
 /* sysexits.h codes, as cli.py's EX_* constants. */
@@ -36,7 +38,7 @@ enum
 };
 
 /* Subcommands that are still Python: the launcher runs them with the original
- * arguments (see python_launcher). */
+ * arguments (see python_launcher). sync and status are in C. */
 #define AM_CLI_PYTHON_ENV "ATMOSPHERE_DESKTOP_PYTHON"
 #define AM_CLI_PYTHON_LAUNCHER "../lib/atmosphere-desktop/atmosphere-desktop-python"
 
@@ -474,7 +476,7 @@ run_python (gint argc, gchar **argv)
 static gboolean
 is_python_command (const gchar *cmd)
 {
-  static const gchar *const names[] = { "sync", "status", "post", "compose", NULL };
+  static const gchar *const names[] = { "post", "compose", NULL };
   gint i;
 
   for (i = 0; names[i] != NULL; i++)
@@ -587,6 +589,120 @@ out:
   g_free (old);
   g_free (actor);
   return code;
+}
+
+/* The exit code cli.py's SEVERITY ranks: a lasting problem beats a local write failure,
+ * which beats "try again later". Other codes rank 0. */
+static gint
+severity (gint code)
+{
+  switch (code)
+    {
+    case EX_UNAVAILABLE: return 3;
+    case EX_CANTCREAT: return 2;
+    case EX_TEMPFAIL: return 1;
+    default: return 0;
+    }
+}
+
+/* sync: bring the local account in line with the linked profile (cli.cmd_sync). */
+static gint
+cmd_sync (const CliGlobal *g, GVariant *cfg, gboolean dry_run, gboolean force)
+{
+  gchar *did = NULL;
+  AmAccounts *accounts = NULL;
+  AmSyncPaths *paths;
+  AmSyncResult result;
+  Endpoints e = { 0 };
+  AmAtprotoClient *client;
+  GError *error = NULL;
+  gint code = 0;
+  gchar *label;
+  guint i;
+
+  if (!linked_did (cfg, &did))
+    return EX_CONFIG;
+
+  accounts = am_accounts_new (&error);
+  if (accounts == NULL)
+    {
+      /* Without AccountsService only ~/.face is updated; any other failure is an error. */
+      if (!g_error_matches (error, AM_ERROR, AM_ERROR_UNAVAILABLE))
+        {
+          g_free (did);
+          return report (error);
+        }
+      g_printerr ("atmosphere-desktop: %s\n", error->message);
+      g_clear_error (&error);
+    }
+
+  paths = am_sync_paths_default (NULL);
+  make_endpoints (g, cfg, &e);
+  client = make_client (&e);
+  am_sync_result_init (&result);
+  if (!am_sync_run (did, client, accounts, paths, dry_run, force, &result, &error))
+    {
+      code = report (error);
+      goto out;
+    }
+
+  label = result.handle != NULL ? g_strdup_printf ("@%s", result.handle) : g_strdup (did);
+  for (i = 0; i < result.warnings->len; i++)
+    g_printerr ("atmosphere-desktop: warning: %s\n", (const gchar *) g_ptr_array_index (result.warnings, i));
+  if (result.changes->len == 0 && result.errors->len == 0)
+    g_print ("%s: up to date\n", label);
+  for (i = 0; i < result.changes->len; i++)
+    g_print ("%s: %s %s\n", label, dry_run ? "would change" : "changed",
+             (const gchar *) g_ptr_array_index (result.changes, i));
+  for (i = 0; i < result.errors->len; i++)
+    {
+      const GError *e_i = g_ptr_array_index (result.errors, i);
+      gint c = am_cli_exit_code (e_i);
+
+      g_printerr ("atmosphere-desktop: %s\n", e_i->message);
+      code = severity (c) > severity (code) ? c : code;
+    }
+  g_free (label);
+
+out:
+  am_sync_result_clear (&result);
+  am_atproto_client_free (client);
+  endpoints_clear (&e);
+  am_sync_paths_free (paths);
+  if (accounts != NULL)
+    am_accounts_free (accounts);
+  g_free (did);
+  return code;
+}
+
+/* status: the config path, the linked DID and what the last sync recorded (cli.cmd_status). */
+static gint
+cmd_status (GVariant *cfg)
+{
+  AmSyncPaths *paths = am_sync_paths_default (NULL);
+  GVariant *state = am_sync_load_state (paths, NULL);
+  gchar *config = am_cli_config_path ();
+  gchar *did = cfg_string (cfg, "did");
+  static const gchar *const keys[] = { "handle", "display_name", "avatar_cid", NULL };
+  gint i;
+
+  g_print ("config: %s\n", config);
+  g_print ("linked DID: %s\n", did != NULL && *did != '\0' ? did : "(none)");
+  for (i = 0; keys[i] != NULL; i++)
+    {
+      gchar *value = am_sync_state_string (state, keys[i]);
+      gchar *label = g_strdup (keys[i]);
+
+      g_strdelimit (label, "_", ' ');
+      g_print ("last synced %s: %s\n", label, value != NULL && *value != '\0' ? value : "-");
+      g_free (label);
+      g_free (value);
+    }
+  g_free (did);
+  g_free (config);
+  g_variant_unref (state);
+  am_sync_paths_free (paths);
+  return 0;
 }
 
 static gint
@@ -1423,6 +1539,13 @@ run_command (const CliGlobal *g, GVariant **cfg, const gchar *cmd, gint argc, gc
     { "print", 0, 0, G_OPTION_ARG_NONE, &print_only, "print the web address instead of opening it", NULL },
     G_OPTION_ENTRY_NULL
   };
+  gboolean dry_run = FALSE;
+  gboolean force = FALSE;
+  GOptionEntry sync_entries[] = {
+    { "dry-run", 'n', 0, G_OPTION_ARG_NONE, &dry_run, "show what would change", NULL },
+    { "force", 'f', 0, G_OPTION_ARG_NONE, &force, "rewrite even if nothing changed", NULL },
+    G_OPTION_ENTRY_NULL
+  };
   gint n = argc;
   gchar **av = argv;
   gint npos;
@@ -1436,6 +1559,11 @@ run_command (const CliGlobal *g, GVariant **cfg, const gchar *cmd, gint argc, gc
   else if (g_strcmp0 (cmd, "open") == 0)
     {
       if (!parse_sub (cmd, open_entries, &n, &av))
+        return 2;
+    }
+  else if (g_strcmp0 (cmd, "sync") == 0)
+    {
+      if (!parse_sub (cmd, sync_entries, &n, &av))
         return 2;
     }
   else if (!parse_sub (cmd, none, &n, &av))
@@ -1470,6 +1598,10 @@ run_command (const CliGlobal *g, GVariant **cfg, const gchar *cmd, gint argc, gc
     }
   if (npos != 0)
     return usage_error ("unrecognized arguments");
+  if (g_strcmp0 (cmd, "sync") == 0)
+    return cmd_sync (g, *cfg, dry_run, force);
+  if (g_strcmp0 (cmd, "status") == 0)
+    return cmd_status (*cfg);
   if (g_strcmp0 (cmd, "daemon") == 0)
     return cmd_daemon (g, *cfg);
   if (g_strcmp0 (cmd, "unlink") == 0)

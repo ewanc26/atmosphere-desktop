@@ -46,7 +46,7 @@ install: build-c
 		$(DESTDIR)$(DATADIR)/nautilus/scripts $(DESTDIR)$(DATADIR)/nemo/actions
 	install -m 644 atmosphere_desktop/*.py $(DESTDIR)$(LIBDIR)/atmosphere_desktop/
 	install -m 755 $(BUILDDIR)/atmosphere-desktop $(DESTDIR)$(BINDIR)/atmosphere-desktop
-	@# The Python launcher, for the subcommands still in Python (sync, status, post, compose, daemon).
+	@# The Python launcher, for the subcommands still in Python (post, compose).
 	$(SUBST) scripts/atmosphere-desktop-python.in > $(DESTDIR)$(LIBDIR)/atmosphere-desktop-python
 	chmod 755 $(DESTDIR)$(LIBDIR)/atmosphere-desktop-python
 	$(SUBST) systemd/atmosphere-desktop.service.in > $(DESTDIR)$(UNITDIR)/atmosphere-desktop.service

@@ -29,7 +29,6 @@ src_inc = include_directories('src')
 # cli and main are ported too (tests below).
 am_modules = [
   'wolfram', 'xrpc',
-  'sync',
   'composer',
 ]
 
@@ -84,9 +83,13 @@ test('C keyring', find_program('tests/c/private-bus.sh'),
   timeout: 120)
 
 # AccountsService is served by a fake on the private bus (tests/c/private-bus.sh),
-# never the host's system bus or a real account.
+# never the host's system bus or a real account. The fake is shared with test_sync.
+am_fake_accounts = static_library('am_fake_accounts', 'tests/c/am-fake-accounts.c',
+  include_directories: src_inc,
+  dependencies: [glib_dep, gio_dep])
+
 test_accounts = executable('test_accounts', 'tests/c/test_accounts.c',
-  link_with: am_core,
+  link_with: [am_core, am_fake_accounts],
   include_directories: src_inc,
   dependencies: [glib_dep, gio_dep])
 test('C accounts', find_program('tests/c/private-bus.sh'),
@@ -98,6 +101,17 @@ test('C accounts', find_program('tests/c/private-bus.sh'),
 am_fake_server = static_library('am_fake_server', 'tests/c/am-fake-server.c',
   include_directories: src_inc,
   dependencies: [glib_dep, gio_dep])
+
+# The sync cases run against a local HTTPS fake PDS (a throwaway certificate, made with
+# openssl) and the private-bus AccountsService fake. Never a real PDS or account.
+test_sync = executable('test_sync', 'tests/c/test_sync.c',
+  link_with: [am_core, am_fake_server, am_fake_accounts],
+  include_directories: src_inc,
+  dependencies: [glib_dep, gio_dep, wolfram_dep, json_glib_dep, gdk_pixbuf_dep])
+test('C sync', find_program('tests/c/private-bus.sh'),
+  args: [test_sync],
+  depends: [test_sync],
+  timeout: 300)
 
 test_oauth = executable('test_oauth', 'tests/c/test_oauth.c',
   link_with: [am_core, am_fake_server],
