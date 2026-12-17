@@ -27,6 +27,7 @@
 #include "am-error.h"
 #include "am-fake-accounts.h"
 #include "am-fake-server.h"
+#include "am-test-util.h"
 
 #define DID "did:plc:aaaaaaaaaaaaaaaaaaaaaaaa"
 #define OTHER_DID "did:plc:bbbbbbbbbbbbbbbbbbbbbbbb"
@@ -180,25 +181,6 @@ handle_pds (const AmFakeRequest *request, AmFakeReply *reply, gpointer data)
     }
 }
 
-static gboolean
-make_certificate (const gchar *cert, const gchar *key)
-{
-  gchar *openssl = g_find_program_in_path ("openssl");
-  gchar *argv[] = { openssl, "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",
-                    "-nodes", "-keyout", (gchar *) key, "-out", (gchar *) cert, "-days", "1",
-                    "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1",
-                    "-addext", "basicConstraints=critical,CA:TRUE", NULL };
-  gint status = 1;
-  gboolean ok = FALSE;
-
-  if (openssl != NULL)
-    ok = g_spawn_sync (NULL, argv, NULL, G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL,
-                       NULL, NULL, NULL, NULL, &status, NULL)
-         && g_spawn_check_wait_status (status, NULL);
-  g_free (openssl);
-  return ok;
-}
-
 static void
 fixture_setup (Fixture *f, gconstpointer unused)
 {
@@ -220,7 +202,7 @@ fixture_setup (Fixture *f, gconstpointer unused)
   g_assert_no_error (error);
   f->cert = g_build_filename (f->root, "cert.pem", NULL);
   f->key = g_build_filename (f->root, "key.pem", NULL);
-  g_assert_true (make_certificate (f->cert, f->key));
+  g_assert_true (am_test_make_certificate (f->cert, f->key, "IP:127.0.0.1"));
 
   home = g_build_filename (f->root, "home", NULL);
   g_mkdir_with_parents (home, 0755);
