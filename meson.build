@@ -221,6 +221,12 @@ test_cli = executable('test_cli', 'tests/c/test_cli.c',
   include_directories: src_inc,
   dependencies: composer_deps)
 test('C cli', test_cli, timeout: 120)
+# The logout case needs a Secret Service keyring: it runs on the private bus with a
+# throwaway gnome-keyring (tests/c/private-bus.sh --keyring), and is skipped without it.
+test('C cli keyring', find_program('tests/c/private-bus.sh'),
+  args: ['--keyring', test_cli, '-p', '/cli/keyring'],
+  depends: [test_cli],
+  timeout: 120)
 
 test_main = executable('test_main', 'tests/c/test_main.c',
   link_with: am_core,

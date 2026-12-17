@@ -156,6 +156,12 @@ handle_pds (const AmFakeRequest *request, AmFakeReply *reply, gpointer user_data
       reply->status = 200;
       reply->body = g_strdup ("{\"notifications\":[],\"cursor\":null,\"extra\":{\"tags\":[]}}");
     }
+  else if (g_str_has_prefix (request->target, "/xrpc/com.example.echo"))
+    {
+      /* A procedure with a JSON body; the reply is not read. */
+      reply->status = 200;
+      reply->body = g_strdup ("{}");
+    }
   else
     {
       reply->status = 400;
@@ -471,6 +477,39 @@ test_appview_proxy_header (SessionFixture *f, gconstpointer unused)
 }
 
 static void
+test_procedure_sends_json_and_bearer (SessionFixture *f, gconstpointer unused)
+{
+  GError *error = NULL;
+  AmSession *session;
+  GVariant *body;
+  GVariant *result;
+  const AmFakeRequest *sent;
+  JsonParser *parser;
+  const gchar *a = NULL;
+
+  (void) unused;
+  session = am_session_login (&f->ident, f->store, PASSWORD, NULL, AM_SESSION_DEFAULT_APPVIEW, &error);
+  g_assert_no_error (error);
+  body = g_variant_new_parsed ("@a{sv} {'a': <'x'>}");
+  result = am_session_call (session, "com.example.echo", NULL, body, NULL, &error);
+  g_assert_no_error (error);
+  sent = am_fake_server_request (f->server, am_fake_server_count (f->server) - 1);
+  g_assert_cmpstr (sent->method, ==, "POST");
+  g_assert_cmpstr (g_hash_table_lookup (sent->headers, "content-type"), ==, "application/json");
+  g_assert_true (g_str_has_prefix (g_hash_table_lookup (sent->headers, "authorization"), "Bearer eyJ"));
+  parser = json_parser_new ();
+  g_assert_true (json_parser_load_from_data (parser, sent->body, (gssize) sent->body_len, NULL));
+  a = json_object_get_string_member (json_node_get_object (json_parser_get_root (parser)), "a");
+  g_assert_cmpstr (a, ==, "x");
+  g_object_unref (parser);
+
+  if (result != NULL)
+    g_variant_unref (result);
+  g_variant_unref (body);
+  am_session_free (session);
+}
+
+static void
 test_logout_clears_the_keyring (SessionFixture *f, gconstpointer unused)
 {
   GError *error = NULL;
@@ -579,6 +618,8 @@ main (int argc, char **argv)
               test_server_error_login_is_network, fixture_teardown);
   g_test_add ("/session/call/appview-proxy-header", SessionFixture, NULL, fixture_setup,
               test_appview_proxy_header, fixture_teardown);
+  g_test_add ("/session/call/procedure-sends-json-and-bearer", SessionFixture, NULL, fixture_setup,
+              test_procedure_sends_json_and_bearer, fixture_teardown);
   g_test_add ("/session/logout/clears-the-keyring", SessionFixture, NULL, fixture_setup,
               test_logout_clears_the_keyring, fixture_teardown);
   g_test_add ("/session/open/not-signed-in-refused", SessionFixture, NULL, fixture_setup,

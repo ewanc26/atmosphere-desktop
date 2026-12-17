@@ -196,6 +196,19 @@ is in `atmosphere_desktop/__init__.py` and printed by
   documented in the README; proxied notification calls fail with HTTP 500
   otherwise.
 
+### Tests
+
+- The C tests now cover the cases the Python suite still held: a truncated,
+  drip-fed and unresponsive HTTP server (`tests/c/test_atproto.c`, with the
+  deadline cases on a 1 s libwolfram deadline), a `did:web` with a port and a
+  TLS certificate failure over local TLS fakes, a 400 and 404 directory
+  refusal, a nonce on an error reply (`tests/c/test_oauth.c`), a Bearer header
+  and JSON body on an ordinary procedure call (`tests/c/test_session.c`), the
+  notification status text, and `logout` erasing held notifications on a
+  private keyring (`C cli keyring`). The notification poller and daemon wiring
+  in `src/cli.c` are not covered yet: they are static, and a test seam would be
+  larger than a small change. See `docs/c-port-test-map.md`.
+
 ### Fixed
 
 - An OAuth session refresh now uses the configured PLC directory, as sign-in

@@ -340,6 +340,38 @@ test_request_uses_dpop_with_the_token_hash (OAuthFixture *f, gconstpointer unuse
   g_variant_unref (params);
 }
 
+/* Python test_dpop_nonce_is_reported_on_errors: a nonce sent on an error reply is kept, and
+ * the next proof carries it. */
+static void
+test_nonce_on_an_error_reply_is_kept (OAuthFixture *f, gconstpointer unused)
+{
+  GError *error = NULL;
+  GVariant *ok;
+  gchar *nonce;
+
+  (void) unused;
+  /* A 403 is not retried (libwolfram retries a 401 that carries a nonce), so the error
+   * reaches the caller, and the nonce it carried must still be used afterwards. */
+  am_fake_server_queue (f->pds, 403, "DPoP-Nonce: n-err\r\n", "{\"error\": \"SomeError\"}");
+  am_fake_server_queue (f->pds, 200, NULL, "{}");
+
+  g_assert_null (am_oauth_session_call (f->session, "app.test.query", NULL, NULL, NULL, &error));
+  g_assert_error (error, AM_ERROR, AM_ERROR_XRPC);
+  g_assert_nonnull (strstr (error->message, "403"));
+  g_clear_error (&error);
+
+  ok = am_oauth_session_call (f->session, "app.test.query", NULL, NULL, NULL, &error);
+  g_assert_no_error (error);
+  g_assert_cmpuint (am_fake_server_count (f->pds), ==, 2);
+  nonce = claim_string (g_hash_table_lookup (am_fake_server_request (f->pds, 0)->headers, "dpop"), "nonce");
+  g_assert_null (nonce);
+  g_free (nonce);
+  nonce = claim_string (g_hash_table_lookup (am_fake_server_request (f->pds, 1)->headers, "dpop"), "nonce");
+  g_assert_cmpstr (nonce, ==, "n-err");
+  g_free (nonce);
+  g_variant_unref (ok);
+}
+
 static void
 test_the_nonce_is_retried_and_then_kept (OAuthFixture *f, gconstpointer unused)
 {
@@ -674,6 +706,8 @@ main (int argc, char **argv)
               test_request_uses_dpop_with_the_token_hash, fixture_teardown);
   g_test_add ("/oauth/call/nonce-retried-and-kept", OAuthFixture, NULL, fixture_setup,
               test_the_nonce_is_retried_and_then_kept, fixture_teardown);
+  g_test_add ("/oauth/call/nonce-on-error-is-kept", OAuthFixture, NULL, fixture_setup,
+              test_nonce_on_an_error_reply_is_kept, fixture_teardown);
   g_test_add ("/oauth/call/appview-proxy", OAuthFixture, NULL, fixture_setup,
               test_appview_calls_are_proxied_and_others_are_not, fixture_teardown);
   g_test_add ("/oauth/call/procedures-and-uploads", OAuthFixture, NULL, fixture_setup,

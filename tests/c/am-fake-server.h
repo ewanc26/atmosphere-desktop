@@ -30,6 +30,20 @@ typedef struct _AmFakeServer AmFakeServer;
 
 /* handler may be NULL: then the queued replies are used, and 200 "{}" once they run out. */
 AmFakeServer *am_fake_server_new (AmFakeHandler handler, gpointer user_data);
+/* A server that misbehaves at the socket, for the transport's failure paths. The
+ * request is read first. AM_FAKE_RAW_TRUNCATED promises 100 body bytes and sends 10,
+ * AM_FAKE_RAW_DRIP sends the head and then one byte every 100 ms (for at most 3 s),
+ * AM_FAKE_RAW_HANG sends nothing until the client closes (at most 3 s). No requests
+ * are recorded. */
+typedef enum
+{
+  AM_FAKE_RAW_NONE,
+  AM_FAKE_RAW_TRUNCATED,
+  AM_FAKE_RAW_DRIP,
+  AM_FAKE_RAW_HANG
+} AmFakeRaw;
+
+AmFakeServer *am_fake_server_new_raw (AmFakeRaw mode);
 /* The same over TLS, with a PEM certificate and key (both made for the test; never a
  * real certificate). am_fake_server_url then gives an https:// address. */
 AmFakeServer *am_fake_server_new_tls (AmFakeHandler handler, gpointer user_data, const gchar *cert_file, const gchar *key_file);

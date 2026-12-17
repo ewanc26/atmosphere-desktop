@@ -25,18 +25,22 @@ the Meson test names in `meson.build` (`C oauth`, `C atproto`, and so on).
 
 | Python file | Tests | Covered (existing or added) | Goes with the Python deletion | Deferred |
 |---|---:|---:|---:|---:|
-| `tests/test_atproto.py` | 40 | 21 | 1 | 18 |
-| `tests/test_cli.py` | 14 | 4 | 1 | 9 |
+| `tests/test_atproto.py` | 40 | 30 | 1 | 9 |
+| `tests/test_cli.py` | 14 | 6 | 1 | 7 |
 | `tests/test_desktop.py` | 70 | 68 | 0 | 2 |
 | `tests/test_oauth.py` | 13 | 13 | 0 | 0 |
 | `tests/test_sync.py` | 35 | 33 | 1 | 1 |
 | `tests/test_wolfram.py` | 14 | 12 | 2 | 0 |
-| **Total** | **186** | **151** | **5** | **30** |
+| **Total** | **186** | **162** | **5** | **19** |
 
-Of the 151 covered rows, 11 are `added:` in this change. Two more covered rows
+Of the 162 covered rows, 22 are `added:`: 11 from the previous change and 11
+from the change that closed the raw-socket, TLS, directory, nonce, Bearer,
+status text and logout cases. Two more covered rows
 (`/cli/config/legacy-file-is-read` and `/sync/prepare-image/converts-and-scales`)
 extend an existing C test with a new one, and are marked `covered` with the new
 test named.
+
+The 19 deferred rows are: 13 handle (DNS seam) and 6 poller and daemon (`cli.c`).
 
 Deferred, by blocker:
 
@@ -46,17 +50,18 @@ Deferred, by blocker:
   `tests/c/test_cli.c`, and the sync handle label. libwolfram resolves a handle by
   DNS TXT and well-known before any resolver. Nothing in C may work around it.
   A Wolfram issue is needed for a DNS seam.
-- **Raw-socket fake (test infrastructure):** a truncated body, a drip-fed body and
-  an unresponsive server. `am-fake-server` answers whole responses only, and the
-  60 s response deadline is a constant.
-- **TLS fake for `did:web` and TLS failure:** `tests/c/test_sync.c` has a TLS fake
-  with a throwaway certificate, which these could use. It is a follow-up in this
-  change's scope, not a Wolfram issue.
-- **`cli.c` poller and daemon wiring (no test seam):** the notification poller and
-  its hold, drop and account-switch logic live in `cli.c` as static functions.
-  The daemon runs until it is stopped, so no C test reaches them. This blocks
-  deleting `atmosphere_desktop/cli.py`'s poller tests and needs a seam in a
-  follow-up.
+- **Raw-socket transport (done):** a truncated body, a drip-fed body and an
+  unresponsive server are `AM_FAKE_RAW_*` modes of `am-fake-server`. The app's 60 s
+  deadline is a constant, so the drip-feed and unresponsive cases call libwolfram
+  with a 1 s deadline, the same client setup otherwise.
+- **TLS (done):** `did:web` with a port and TLS failure use the TLS fake with
+  throwaway certificates (`am_test_make_certificate` in `tests/c/am-test-util.h`).
+- **`cli.c` poller and daemon wiring (blocked, not done):** the notification poller
+  (`daemon_poll`, `Poller`, `open_session`) and the daemon's Do Not Disturb wiring are
+  static in `cli.c`. Reaching them needs the poller state exported, a keyring and a
+  local PDS session, a Do Not Disturb source and `am_notify_poll` together. That is a
+  refactor larger than the small seam the task allowed, so the six rows stay deferred
+  until a follow-up makes the poller testable.
 
 ---
 
@@ -67,7 +72,7 @@ Deferred, by blocker:
 | `Parsing.test_blob_ref` | covered: `/atproto/profile/fields`, `/atproto/profile/legacy-blob-cid`, `/atproto/profile/wrong-types-ignored` (the helper is reached through `am_atproto_profile`) |
 | `Parsing.test_pds_must_be_https` | covered: `/atproto/resolve/pds-must-be-https`. The Python-only non-object inputs (`None`, a bare string) are JSON types the C parser never sees |
 | `Parsing.test_cid_check` | covered: `/atproto/cid/check` |
-| `Parsing.test_did_web_with_port` | deferred: the refusal of a `did:web` with a path is added (`/atproto/resolve/did-web-path-refused-no-request`). The success with a port needs an HTTPS `did:web` fake (see the TLS blocker) |
+| `Parsing.test_did_web_with_port` | added: `/atproto/tls/did-web-with-port` (a `did:web` with a port, over TLS to the local fake with a throwaway certificate; the identifier uses `127.0.0.1`, not `localhost`, so no name lookup is needed). The refusal of a `did:web` with a path is `/atproto/resolve/did-web-path-refused-no-request` |
 | `Resolution.test_handle_both_ways` | deferred: handle lookup, libwolfram DNS seam. The DID half is `/atproto/resolve/did-reads-handle-and-pds` |
 | `Resolution.test_handle_not_claimed_by_did` | deferred: the refusal happens on a handle input, which goes through DNS first |
 | `Resolution.test_dns_only_handle_falls_back_to_resolver` | deferred: libwolfram DNS seam |
@@ -90,20 +95,20 @@ Deferred, by blocker:
 | `Options.test_no_resolver_means_well_known_only` | deferred: handle lookup, DNS seam |
 | `Transport.test_ok` | covered: `/atproto/profile/fields` (the success path of the same request) |
 | `Transport.test_temporary_statuses` | added: `/atproto/transport/temporary-statuses` (408, 429, 500, 502, 503, 504, and a 502 with an HTML page) |
-| `Transport.test_lasting_statuses_carry_xrpc_error` | deferred: 401, 403 and 410 are added (`/atproto/transport/lasting-statuses-keep-xrpc-error`). 400 and 404 go to the no-record branch of the profile call, and there is no C entry point that reaches the transport directly |
-| `Transport.test_truncated_body_is_temporary` | deferred: needs a raw-socket fake (see the blocker list) |
-| `Transport.test_drip_feed_hits_deadline` | deferred: raw-socket fake, and the 60 s deadline is a constant |
-| `Transport.test_unresponsive_server_times_out` | deferred: raw-socket fake, and the 60 s deadline is a constant |
+| `Transport.test_lasting_statuses_carry_xrpc_error` | added: 401, 403 and 410 are `/atproto/transport/lasting-statuses-keep-xrpc-error`; 400 and 404 are `/atproto/transport/lasting-400-and-404-xrpc-error`, reached through a DID lookup, the one call that passes a refusal to the caller (a profile reads 400 and 404 as "no record"). C keeps the status, not the XRPC error name, for a DID lookup |
+| `Transport.test_truncated_body_is_temporary` | added: `/atproto/transport/truncated-body-temporary` (a raw-socket fake, `AM_FAKE_RAW_TRUNCATED`, through `am_atproto_profile`) |
+| `Transport.test_drip_feed_hits_deadline` | added: `/atproto/transport/drip-feed-hits-deadline` (raw-socket fake, one byte every 100 ms). The app's 60 s deadline is a constant, so the test calls libwolfram with the same client setup and a 1 s total deadline, and checks that `WF_ERR_NETWORK` came after the deadline and not a stall abort |
+| `Transport.test_unresponsive_server_times_out` | added: `/atproto/transport/unresponsive-server-times-out` (raw-socket fake that never answers; the same 1 s libwolfram deadline as the drip-feed case) |
 | `Transport.test_oversized_response_is_refused` | added: `/atproto/transport/oversized-response-temporary` |
 | `Transport.test_garbage_and_non_object_json` | covered: `/atproto/profile/non-object-json-lasting` (`not json` and `[1, 2]`) |
 | `Transport.test_connection_refused_is_temporary` | added: `/atproto/transport/connection-refused-temporary` |
-| `Transport.test_post_sends_json_and_bearer` | deferred: the JSON body of a POST is covered by `/post/publish/text`, but the `Authorization: Bearer` header on an ordinary call is not asserted in C |
+| `Transport.test_post_sends_json_and_bearer` | added: `/session/call/procedure-sends-json-and-bearer` (in `tests/c/test_session.c`: a procedure call with a JSON body carries `Authorization: Bearer` and `Content-Type: application/json`) |
 | `Transport.test_empty_procedure_posts_an_empty_object` | goes with the Python deletion: `json_request(data=b"")` is the Python transport helper. The C POST path always has a body (`am_call_body_json`); an empty-body POST has no caller in C |
-| `Transport.test_dpop_nonce_is_reported_on_errors` | deferred: the retry on a nonce is covered (`/oauth/call/nonce-retried-and-kept`), but the `DPoP-Nonce` header on a returned error is not asserted |
+| `Transport.test_dpop_nonce_is_reported_on_errors` | added: `/oauth/call/nonce-on-error-is-kept`. The test uses a 403, which is returned to the caller; libwolfram retries a 401 that carries a nonce, so the 401 case would succeed on retry instead of returning the error. The next proof carries the nonce from the error reply |
 | `ErrorClasses.test_unknown_host_is_lasting` | deferred: DNS (`getaddrinfo`) classification, DNS seam |
 | `ErrorClasses.test_offline_kinds_are_temporary` | deferred: the DNS kinds need a DNS seam. Connection refused is covered by `/atproto/transport/connection-refused-temporary` |
-| `ErrorClasses.test_tls_failure_is_lasting` | deferred: needs a TLS fake with an untrusted certificate (see the TLS blocker) |
-| `ErrorClasses.test_status_errors` | deferred: 503 and 403 are covered (`/atproto/transport/temporary-statuses`, `/atproto/profile/other-errors-lasting`), but 404 at the profile level is the no-record branch |
+| `ErrorClasses.test_tls_failure_is_lasting` | added: `/atproto/tls/failure-is-lasting` (server certificate not trusted by the client; `AM_ERROR_PROFILE`, not temporary, and no request reaches the fake) |
+| `ErrorClasses.test_status_errors` | added: 404 is `/atproto/transport/lasting-400-and-404-xrpc-error`. 503 and 403 are covered (`/atproto/transport/temporary-statuses`, `/atproto/profile/other-errors-lasting`) |
 
 ## `tests/test_cli.py`
 
@@ -116,13 +121,13 @@ Deferred, by blocker:
 | `SetCommand.test_handle_lookup_offline_is_temporary` | deferred: DNS seam. Skipped in C as `/cli/handle/lookup-offline-is-temporary` |
 | `SetCommand.test_legacy_config_is_still_used` | covered: `/cli/config/path` (the legacy path) and added `/cli/config/legacy-file-is-read` (the value is read) |
 | `SetCommand.test_malformed_did` | covered: `/cli/set/refuses-unsupported-did` (`did:key:`, `did:plc:` and `did:plc:short`, with no request) |
-| `NotificationSettings.test_types_are_saved_and_reported` | deferred: the saved value and exit codes are covered (`/cli/notifications/types`). The status text (`likes: off`, `quiet hours: off`) is not asserted in C |
+| `NotificationSettings.test_types_are_saved_and_reported` | added: `/cli/notifications/status-text` (the status text, captured from a trapped child). The saved value and exit codes are `/cli/notifications/types` |
 | `NotificationSettings.test_bad_type_arguments_are_refused` | covered: `/cli/notifications/bad-arguments` (exit codes, and no config is written) |
-| `NotificationSettings.test_poller_holds_for_the_daemon_but_not_for_check` | deferred: `notification_poller` in `cli.c` is static (see the cli.c blocker) |
-| `NotificationSettings.test_poller_passes_on_the_settings_saved_since_it_started` | deferred: `cli.c` poller (see the cli.c blocker) |
-| `NotificationSettings.test_daemon_asks_the_notifier_about_do_not_disturb` | deferred: `cli.c` daemon wiring (see the cli.c blocker). The DND detection itself is covered by `/notify/dnd/detection` |
-| `NotificationSettings.test_logout_and_unlink_erase_held_notifications` | deferred: `unlink` is covered (`/cli/unlink/clears-notification-state`). `logout` needs a Secret Service session, so it needs the private bus with a keyring (`tests/c/private-bus.sh --keyring`) |
-| `NotificationSettings.test_daemon_sees_changes_and_keeps_the_last_good_config` | deferred: `current_config` in `cli.c` (see the cli.c blocker) |
+| `NotificationSettings.test_poller_holds_for_the_daemon_but_not_for_check` | blocked: the poller and daemon wiring are static in `cli.c`. A test needs `daemon_poll`, the `Poller` state and `open_session` exported, a session (keyring plus a local PDS), the Do Not Disturb state and `am_notify_poll` together. That is more than a small seam, so it is not done here (see the cli.c blocker) |
+| `NotificationSettings.test_poller_passes_on_the_settings_saved_since_it_started` | blocked: the poller and daemon wiring are static in `cli.c`. A test needs `daemon_poll`, the `Poller` state and `open_session` exported, a session (keyring plus a local PDS), the Do Not Disturb state and `am_notify_poll` together. That is more than a small seam, so it is not done here (see the cli.c blocker) |
+| `NotificationSettings.test_daemon_asks_the_notifier_about_do_not_disturb` | blocked: the poller and daemon wiring are static in `cli.c`. A test needs `daemon_poll`, the `Poller` state and `open_session` exported, a session (keyring plus a local PDS), the Do Not Disturb state and `am_notify_poll` together. That is more than a small seam, so it is not done here (see the cli.c blocker) |
+| `NotificationSettings.test_logout_and_unlink_erase_held_notifications` | covered: `unlink` is `/cli/unlink/clears-notification-state`. `logout` is added: `/cli/keyring/logout-erases-held-notifications`, which runs in the `C cli keyring` Meson test on a private bus with a throwaway gnome-keyring (`tests/c/private-bus.sh --keyring`). Without the keyring it skips |
+| `NotificationSettings.test_daemon_sees_changes_and_keeps_the_last_good_config` | blocked: the poller and daemon wiring are static in `cli.c`. A test needs `daemon_poll`, the `Poller` state and `open_session` exported, a session (keyring plus a local PDS), the Do Not Disturb state and `am_notify_poll` together. That is more than a small seam, so it is not done here (see the cli.c blocker) |
 
 ## `tests/test_desktop.py`
 
@@ -192,12 +197,12 @@ Deferred, by blocker:
 | `Search.test_search_caches_and_filters` | covered: `/search/search/request-and-filter` (the cache is checked with `am_searcher_lookup`), `/search/title-and-subtitle` |
 | `Search.test_search_offline_is_empty` | covered: `/search/search/failures-are-empty` |
 | `Composer.test_split_files` | covered: `/composer/split-files` |
-| `DaemonPoller.test_locked_keyring_and_offline_are_temporary_then_recover` | deferred: the lazy session and retry of the poller is in `cli.c` (see the cli.c blocker) |
+| `DaemonPoller.test_locked_keyring_and_offline_are_temporary_then_recover` | blocked: the poller and daemon wiring are static in `cli.c`. A test needs `daemon_poll`, the `Poller` state and `open_session` exported, a session (keyring plus a local PDS), the Do Not Disturb state and `am_notify_poll` together. That is more than a small seam, so it is not done here (see the cli.c blocker) |
 | `NotificationState.test_a_different_account_starts_afresh` | covered: `/notify/state/other-account-starts-afresh` |
 | `NotificationState.test_state_from_before_accounts_were_recorded_is_adopted` | covered: `/notify/state/pre-account-state-adopted` |
 | `NotificationState.test_the_lock_is_free_while_fetching` | covered: `/notify/state/lock-free-during-fetch` |
 | `NotificationState.test_a_fetch_in_flight_when_state_is_reset_is_discarded` | covered: `/notify/state/reset-in-flight-discarded` |
-| `NotificationState.test_poller_switches_to_a_newly_linked_account` | deferred: the `cli.c` poller's account switch (see the cli.c blocker) |
+| `NotificationState.test_poller_switches_to_a_newly_linked_account` | blocked: the poller and daemon wiring are static in `cli.c`. A test needs `daemon_poll`, the `Poller` state and `open_session` exported, a session (keyring plus a local PDS), the Do Not Disturb state and `am_notify_poll` together. That is more than a small seam, so it is not done here (see the cli.c blocker) |
 
 ## `tests/test_oauth.py`
 
