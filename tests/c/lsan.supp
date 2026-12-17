@@ -1,0 +1,13 @@
+# LeakSanitizer suppressions. Used only by the C search test (meson.build, 'C search'),
+# through LSAN_OPTIONS. Nothing else is suppressed.
+#
+# The leaked objects are GDBus messages that GIO's connection worker decodes with
+# g_dbus_message_new_from_blob() on the private bus connection of the D-Bus gate
+# test. The test does not keep a reference to them (its replies are released), and
+# the other search cases, which do not use the bus, report no leak. The allocation
+# is inside GIO, so the suppression names that one GIO function and no other.
+#
+# Upstream: not checked. Before this is removed, look for a GLib/GIO report about
+# leaked GDBusMessage objects on connection close and drop the entry if it is fixed
+# in the GLib version the CI uses.
+leak:g_dbus_message_new_from_blob
