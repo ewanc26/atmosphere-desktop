@@ -7,7 +7,17 @@
 # the other search cases, which do not use the bus, report no leak. The allocation
 # is inside GIO, so the suppression names that one GIO function and no other.
 #
-# Upstream: not checked. Before this is removed, look for a GLib/GIO report about
-# leaked GDBusMessage objects on connection close and drop the entry if it is fixed
-# in the GLib version the CI uses.
+# Evidence (issue #71), checked on Ubuntu 24.04 aarch64 with GLib/GIO 2.80.0:
+# - Every frame of every leaked block is GLib/GIO code running on GIO's own worker
+#   thread (g_main_loop_run, then g_dbus_message_new_from_blob). No frame is from the
+#   test or from src/, and src/ holds no GDBusMessage.
+# - Closing the connection is not the cause: the same 6 allocations leak with
+#   g_dbus_connection_close_sync() replaced by a flush.
+# - The leak scales with the bus calls the gate test makes, so it is not a single
+#   unreleased reply.
+# - A GIO-only program (self-call on an exported object, bus calls, array arguments,
+#   MESSAGE_BUS_CONNECTION) reports no leak, so the trigger has not been isolated.
+# Upstream: not checked (no GLib/GIO issue search done). Before this is removed,
+# find a GLib report of leaked GDBusMessage objects and drop the entry once the
+# GLib version the CI uses is fixed.
 leak:g_dbus_message_new_from_blob
