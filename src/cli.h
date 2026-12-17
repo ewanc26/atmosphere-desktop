@@ -1,7 +1,7 @@
-/* Replaces atmosphere_desktop/cli.py: the subcommands set, unlink, login, logout, open and
- * notifications, and the config they keep. The subcommands sync, status, post, compose and
- * daemon still run in Python: am_cli_main hands them to the Python launcher with the
- * original arguments (see cli.c). */
+/* Replaces atmosphere_desktop/cli.py: the subcommands set, unlink, login, logout, open,
+ * notifications, sync, status, compose, daemon and the config they keep. The subcommand
+ * post still runs in Python: am_cli_main hands it to the Python launcher with the original
+ * arguments (see cli.c). */
 #pragma once
 
 #include <glib.h>

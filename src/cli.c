@@ -15,8 +15,11 @@
 
 #include "accounts.h"
 #include "atproto.h"
+#include "composer.h"
 #include "daemon.h"
+#include "post.h"
 #include "search.h"
+#include "session.h"
 #include "keyring.h"
 #include "links.h"
 #include "notify.h"
@@ -476,7 +479,7 @@ run_python (gint argc, gchar **argv)
 static gboolean
 is_python_command (const gchar *cmd)
 {
-  static const gchar *const names[] = { "post", "compose", NULL };
+  static const gchar *const names[] = { "post", NULL };
   gint i;
 
   for (i = 0; names[i] != NULL; i++)
@@ -940,6 +943,82 @@ cmd_logout (const CliGlobal *g, GVariant *cfg)
   forget_notification_state ();
   g_print ("Signed out; the keyring entry is removed.\n");
   g_free (did);
+  return code;
+}
+
+/* The composer's publish callback: post through the session, as the window's Post button does. */
+typedef struct
+{
+  AmSession *session;
+  AmAtprotoClient *client;
+} ComposeCtx;
+
+static gchar *
+compose_publish (const gchar *text, GPtrArray *images, gpointer data, GError **error)
+{
+  ComposeCtx *ctx = data;
+
+  return am_post_publish (ctx->session, ctx->client, text, images, NULL, NULL, error);
+}
+
+/* The web address shown after posting. If the at:// URI has none, the URI itself is shown. */
+static gchar *
+compose_web_url (const gchar *uri, gpointer data)
+{
+  GError *error = NULL;
+  gchar *url = am_links_web_url (uri, data, &error);
+
+  if (url == NULL)
+    {
+      g_error_free (error);
+      return g_strdup (uri);
+    }
+  return url;
+}
+
+/* Open the post window with the files and starting text (Python's cmd_compose). The
+ * session is opened before the window, so a missing account fails without showing it. */
+static gint
+cmd_compose (const CliGlobal *g, GVariant *cfg, const gchar *text, const gchar * const *files)
+{
+  gchar *did = NULL;
+  AmKeyring *store;
+  AmSession *session;
+  AmAtprotoClient *client;
+  ComposeCtx ctx;
+  Endpoints e = { 0 };
+  gchar *web_client;
+  GError *error = NULL;
+  gint code;
+
+  if (!linked_did (cfg, &did))
+    return EX_NOPERM;
+  g_free (did);
+  store = am_keyring_new (&error);
+  if (store == NULL)
+    return report (error);
+  session = open_session (g, cfg, store, &error);
+  if (session == NULL)
+    {
+      am_keyring_free (store);
+      return report (error);
+    }
+  make_endpoints (g, cfg, &e);
+  client = make_client (&e);
+  endpoints_clear (&e);
+  links_urls (cfg, &web_client);
+
+  ctx.session = session;
+  ctx.client = client;
+  code = am_composer_run (compose_publish, &ctx, (const gchar * const *) files, text ? text : "",
+                          compose_web_url, web_client, &error);
+  if (error != NULL)
+    code = report (error);
+
+  g_free (web_client);
+  am_atproto_client_free (client);
+  am_session_free (session);
+  am_keyring_free (store);
   return code;
 }
 
@@ -1492,12 +1571,13 @@ print_usage (FILE *out)
            "commands: set, sync, status, unlink, login, logout, post, compose, open, notifications, daemon\n");
 }
 
-/* Parse a subcommand's own options, leaving its positional arguments in argv. Errors
- * are argparse-style: printed, with exit 2 (returned FALSE). */
+/* Parse a subcommand's own options, leaving its positional arguments in argv. params is the
+ * usage text for them (NULL: none). Errors are argparse-style: printed, with exit 2 (returned
+ * FALSE). */
 static gboolean
-parse_sub (const gchar *name, GOptionEntry *entries, gint *argc, gchar ***argv)
+parse_sub (const gchar *name, GOptionEntry *entries, const gchar *params, gint *argc, gchar ***argv)
 {
-  GOptionContext *ctx = g_option_context_new (NULL);
+  GOptionContext *ctx = g_option_context_new (params);
   GError *error = NULL;
   gboolean ok;
 
@@ -1539,6 +1619,11 @@ run_command (const CliGlobal *g, GVariant **cfg, const gchar *cmd, gint argc, gc
     { "print", 0, 0, G_OPTION_ARG_NONE, &print_only, "print the web address instead of opening it", NULL },
     G_OPTION_ENTRY_NULL
   };
+  gchar *compose_text = NULL;
+  GOptionEntry compose_entries[] = {
+    { "text", 0, 0, G_OPTION_ARG_STRING, &compose_text, "starting text", "TEXT" },
+    G_OPTION_ENTRY_NULL
+  };
   gboolean dry_run = FALSE;
   gboolean force = FALSE;
   GOptionEntry sync_entries[] = {
@@ -1553,20 +1638,25 @@ run_command (const CliGlobal *g, GVariant **cfg, const gchar *cmd, gint argc, gc
 
   if (g_strcmp0 (cmd, "login") == 0)
     {
-      if (!parse_sub (cmd, login_entries, &n, &av))
+      if (!parse_sub (cmd, login_entries, NULL, &n, &av))
         return 2;
     }
   else if (g_strcmp0 (cmd, "open") == 0)
     {
-      if (!parse_sub (cmd, open_entries, &n, &av))
+      if (!parse_sub (cmd, open_entries, NULL, &n, &av))
+        return 2;
+    }
+  else if (g_strcmp0 (cmd, "compose") == 0)
+    {
+      if (!parse_sub (cmd, compose_entries, "[FILES...]", &n, &av))
         return 2;
     }
   else if (g_strcmp0 (cmd, "sync") == 0)
     {
-      if (!parse_sub (cmd, sync_entries, &n, &av))
+      if (!parse_sub (cmd, sync_entries, NULL, &n, &av))
         return 2;
     }
-  else if (!parse_sub (cmd, none, &n, &av))
+  else if (!parse_sub (cmd, none, NULL, &n, &av))
     return 2;
 
   npos = n - 1;
@@ -1581,6 +1671,13 @@ run_command (const CliGlobal *g, GVariant **cfg, const gchar *cmd, gint argc, gc
       if (npos != 1)
         return usage_error (npos < 1 ? "the following arguments are required: uri" : "unrecognized arguments");
       return cmd_open (*cfg, av[1], print_only);
+    }
+  if (g_strcmp0 (cmd, "compose") == 0)
+    {
+      gint rc = cmd_compose (g, *cfg, compose_text, (const gchar * const *) &av[1]);
+
+      g_free (compose_text);
+      return rc;
     }
   if (g_strcmp0 (cmd, "notifications") == 0)
     {

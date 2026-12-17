@@ -8,6 +8,14 @@ is in `atmosphere_desktop/__init__.py` and printed by
 
 ### Added
 
+- `compose` is in C. `src/cli.c` opens the linked account's session, then runs
+  the post window (`am_composer_run`) with the files and the `--text` option, as
+  the Python command did. The session opens before the window, so with no linked
+  account `compose` exits with status 77 and shows nothing. Posting still happens
+  only on the Post button. After a post, the window shows the web address of the
+  at:// URI, or the URI itself when it has no web address (Python raised an error
+  there). Tests are in `tests/c/test_cli.c`. Only `post` still runs in Python.
+
 - `sync` and `status` are ported to C (`src/sync.c`, `src/cli.c`). `sync` is
   one-way: it reads the linked account's profile by DID and sets the local real
   name and picture (AccountsService, and `~/.face`). It never writes to the
@@ -19,14 +27,13 @@ is in `atmosphere_desktop/__init__.py` and printed by
   unescaped; the state keeps only string and null values; GdkPixbuf is a hard
   dependency, so an avatar is always decoded and converted, never checked by its
   header alone. Tests are in `tests/c/test_sync.c` (a local HTTPS fake PDS and a
-  fake AccountsService on the private bus) and `tests/c/test_cli.c`. `compose`
-  still runs in Python until `cli.c` ports it.
+  fake AccountsService on the private bus) and `tests/c/test_cli.c`.
 - The post window is ported to C (`src/composer.c`, GTK 4 when the build finds
   it). Text, hashtags, up to four images with alt text and the 300-grapheme
   count are as before, and Post is still the only way a post is sent. Post stays
   disabled while a post is in flight, so editing the text cannot start a second
   one. Without GTK 4 in the build, the window reports that it is unavailable.
-  The `compose` command still runs the Python window until `cli.c` ports it.
+  The `compose` command opens it.
 - The background service is ported to C (`src/daemon.c`): the GNOME search
   provider and KRunner on the session bus, run on a GMainLoop. Searches send
   only queries marked with `@`, and they run one at a time on a worker thread.
@@ -36,7 +43,7 @@ is in `atmosphere_desktop/__init__.py` and printed by
 - The `atmosphere-desktop` command is now the C program (`src/cli.c`, `src/main.c`,
   `src/atmosphere-desktop.c`). `set`, `unlink`, `login`, `logout`, `open` and
   `notifications` are in C, with their own config reader and writer, which keeps the
-  file's keys sorted. `post` and `compose` still run in Python: the program hands
+  file's keys sorted. `post` still runs in Python: the program hands
   them to `lib/atmosphere-desktop/atmosphere-desktop-python` with the original
   arguments, so the systemd units, the D-Bus service and the file-manager actions
   keep working. `login` takes the app password from a prompt
