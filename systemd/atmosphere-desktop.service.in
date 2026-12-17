@@ -1,6 +1,11 @@
 [Unit]
 Description=Sync account name and picture from your AT Protocol profile
 Documentation=https://github.com/ewanc26/atmosphere-desktop
+# unlink removes the config file, so a run with no config is a clean skip rather
+# than a failed unit. %E is the user's XDG_CONFIG_HOME; the second path is the
+# legacy name that the program still reads (am_cli_config_path).
+ConditionPathExists=|%E/atmosphere-desktop/config.json
+ConditionPathExists=|%E/atproto-user-sync/config.json
 
 [Service]
 Type=oneshot
