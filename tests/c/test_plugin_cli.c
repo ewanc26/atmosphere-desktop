@@ -136,7 +136,11 @@ test_enable_rejects_paths (void)
   for (i = 0; bad[i] != NULL; i++)
     g_assert_cmpint (cli ("plugin", "enable", bad[i], NULL), ==, 2);
   g_assert_cmpint (cli ("plugin", "disable", "../marker-plugin", NULL), ==, 2);
-  g_assert_false (g_file_test (am_cli_config_path (), G_FILE_TEST_EXISTS));
+  {
+    g_autofree gchar *path = am_cli_config_path ();
+
+    g_assert_false (g_file_test (path, G_FILE_TEST_EXISTS));
+  }
 }
 
 /* An unknown name fails and the config is not written. */
@@ -231,7 +235,11 @@ main (int argc, char **argv)
   data_root = g_dir_make_tmp ("am-plugin-cli-data-XXXXXX", NULL);
   g_setenv ("XDG_DATA_HOME", data_root, TRUE);
   plugins_dir = g_build_filename (data_root, "atmosphere-desktop", "plugins", NULL);
-  g_assert_cmpstr (am_plugins_default_dir (), ==, plugins_dir);
+  {
+    g_autofree gchar *default_dir = am_plugins_default_dir ();
+
+    g_assert_cmpstr (default_dir, ==, plugins_dir);
+  }
 
   g_test_add_func ("/plugin-cli/list/does-not-run-plugins", test_list_does_not_run_plugins);
   g_test_add_func ("/plugin-cli/list/empty-and-refused", test_list_empty_and_refused);
@@ -239,5 +247,11 @@ main (int argc, char **argv)
   g_test_add_func ("/plugin-cli/enable/unknown-leaves-config", test_enable_unknown_leaves_config);
   g_test_add_func ("/plugin-cli/disable/removes-name", test_disable_removes_name);
   g_test_add_func ("/plugin-cli/config/write-is-atomic", test_config_write_is_atomic);
-  return g_test_run ();
+  {
+    gint rc = g_test_run ();
+
+    g_free (plugins_dir);
+    g_free (data_root);
+    return rc;
+  }
 }
