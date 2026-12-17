@@ -276,8 +276,14 @@ Further settings live in `~/.config/atmosphere-desktop/config.json`:
   anything in the notification.
 - **Muted and blocked accounts.** Likes, reposts, replies, mentions, quotes
   and follows from an account you mute or block, or that blocks you, are never
-  shown. Their mute and block lists are read at sign-in and again every 15
-  minutes. Nothing is changed on your account.
+  shown. The daemon reads both lists (`app.bsky.graph.getMutes` and
+  `getBlocks`, through the AppView) when it opens your session, which is at
+  sign-in and at its first poll after a restart, and it refreshes them every 15
+  minutes on a timer. If a refresh fails, the last lists that loaded are kept
+  and the session is not dropped. Until the lists have loaded once, the poll
+  waits rather than show a notification that might come from a blocked account.
+  The `notifications` check reads the lists too. Nothing is written to your
+  account: the lists are only read.
 - Offline or server trouble: the service waits longer between tries (up to 30
   minutes) and catches up when it can.
 

@@ -28,6 +28,9 @@ typedef struct
   AmFakeServer *appview;
   gint searches;        /* requests the AppView received */
   gint polls;           /* notification polls run */
+  gint refreshes;       /* timed list refreshes run */
+  gint busy;            /* polls and refreshes in flight: must never exceed 1 */
+  gint overlaps;        /* times a job started while another was in flight */
   GMutex lock;
   GPtrArray *opened;    /* URLs the daemon asked to open, guarded by lock */
 } Fixture;
@@ -290,7 +293,8 @@ wait_name_free (void)
 
 /* Build a daemon with the fake AppView, run it with body on a client thread, and check it quit. */
 static void
-run_fixture (Fixture *f, AmDaemonPollFunc poll, guint idle_exit_seconds, void (*body) (gpointer))
+run_fixture_refresh (Fixture *f, AmDaemonPollFunc poll, AmDaemonRefreshFunc refresh, guint refresh_seconds,
+                     guint idle_exit_seconds, void (*body) (gpointer))
 {
   g_autoptr (GError) error = NULL;
   gchar *url;
@@ -307,6 +311,9 @@ run_fixture (Fixture *f, AmDaemonPollFunc poll, guint idle_exit_seconds, void (*
   config.poll_seconds = 60;
   config.poll = poll;
   config.poll_data = f;
+  config.refresh = refresh;
+  config.refresh_data = f;
+  config.refresh_seconds = refresh_seconds;
   config.open = record_open;
   config.open_data = f;
   config.idle_exit_seconds = idle_exit_seconds;
@@ -330,6 +337,12 @@ run_fixture (Fixture *f, AmDaemonPollFunc poll, guint idle_exit_seconds, void (*
 }
 
 static void
+run_fixture (Fixture *f, AmDaemonPollFunc poll, guint idle_exit_seconds, void (*body) (gpointer))
+{
+  run_fixture_refresh (f, poll, NULL, 0, idle_exit_seconds, body);
+}
+
+static void
 test_bus_search_and_open (void)
 {
   Fixture f = { 0 };
@@ -348,6 +361,76 @@ test_notifications_poll (void)
     g_test_skip ("needs the private session bus (tests/c/private-bus.sh)");
   run_fixture (&f, poll_once, 0, poll_body);
   g_assert_cmpint (g_atomic_int_get (&f.polls), >, 0);
+}
+
+/* Polls and refreshes share one worker, so a job never starts while another runs. */
+static void
+enter_job (Fixture *f)
+{
+  if (g_atomic_int_add (&f->busy, 1) != 0)
+    g_atomic_int_inc (&f->overlaps);
+}
+
+static void
+leave_job (Fixture *f)
+{
+  g_atomic_int_add (&f->busy, -1);
+}
+
+static gint
+poll_checked (gpointer user_data, GError **error)
+{
+  Fixture *f = user_data;
+
+  (void) error;
+  enter_job (f);
+  g_usleep (5 * 1000);
+  g_atomic_int_inc (&f->polls);
+  leave_job (f);
+  return 0;
+}
+
+/* The first refresh fails (the AppView is down); the timer must keep going regardless. */
+static gboolean
+refresh_flaky (gpointer user_data, GError **error)
+{
+  Fixture *f = user_data;
+  gboolean fail;
+
+  enter_job (f);
+  fail = g_atomic_int_add (&f->refreshes, 1) == 0;
+  g_usleep (5 * 1000);
+  leave_job (f);
+  if (fail)
+    {
+      g_set_error (error, AM_ERROR, AM_ERROR_TEMPORARY, "lists offline");
+      return FALSE;
+    }
+  return TRUE;
+}
+
+static void
+refresh_body (gpointer user_data)
+{
+  Fixture *f = user_data;
+
+  /* Refreshes come one second apart; the poll runs at start (its interval is at least a
+   * minute, so only the first runs here). Wait for the refreshes. */
+  for (gint i = 0; i < 500 && g_atomic_int_get (&f->refreshes) < 3; i++)
+    g_usleep (10 * 1000);
+  g_assert_cmpint (g_atomic_int_get (&f->refreshes), >=, 3);
+  g_assert_cmpint (g_atomic_int_get (&f->polls), >=, 1);
+  g_assert_cmpint (g_atomic_int_get (&f->overlaps), ==, 0);
+}
+
+static void
+test_refresh_timer_runs_and_survives_failure (void)
+{
+  Fixture f = { 0 };
+
+  if (!have_private_bus ())
+    g_test_skip ("needs the private session bus (tests/c/private-bus.sh)");
+  run_fixture_refresh (&f, poll_checked, refresh_flaky, 1, 0, refresh_body);
 }
 
 static void
@@ -435,5 +518,6 @@ main (int argc, char **argv)
   g_test_add_func ("/daemon/notifications-poll", test_notifications_poll);
   g_test_add_func ("/daemon/idle-quit", test_idle_quit_without_notifications);
   g_test_add_func ("/daemon/name-taken-exits", test_name_taken_exits);
+  g_test_add_func ("/daemon/refresh-timer", test_refresh_timer_runs_and_survives_failure);
   return g_test_run ();
 }

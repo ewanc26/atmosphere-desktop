@@ -8,6 +8,14 @@ is in `atmosphere_desktop/__init__.py` and printed by
 
 ### Added
 
+- Muted and blocked accounts (#51). The daemon loads the mute and block lists
+  when it opens your session, and refreshes them every 15 minutes on a timer
+  (`AM_NOTIFY_ACCOUNTS_REFRESH_SECONDS`). A failed refresh keeps the last good
+  lists and the session. Switching to another account clears the lists first.
+  The `notifications` check filters with the lists too. Tests are in
+  `tests/c/test_notify.c` (sign-in load, reset) and `tests/c/test_daemon.c`
+  (the refresh timer, a failing refresh, and no overlap with a poll).
+
 - `compose` is in C. `src/cli.c` opens the linked account's session, then runs
   the post window (`am_composer_run`) with the files and the `--text` option, as
   the Python command did. The session opens before the window, so with no linked

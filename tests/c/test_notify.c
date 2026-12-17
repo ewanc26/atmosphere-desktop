@@ -1575,11 +1575,42 @@ test_unloaded_lists_fail_closed (Fixture *f, gconstpointer data)
   g_free (cur);
 }
 
+/* Sign-in loads the lists whatever their age, and a reset (another account) unloads
+ * them, so the next poll fetches again rather than filtering with the old lists. */
+static void
+test_sign_in_loads_and_reset_unloads (Fixture *f, gconstpointer data)
+{
+  GError *error = NULL;
+  gint64 base = g_get_monotonic_time ();
+
+  (void) data;
+  g_assert_false (am_notify_accounts_loaded (f->accounts));
+  f->pds.blocks = actor_json (OTHER);
+  g_assert_true (am_notify_accounts_refresh (f->accounts, f->session, base, &error));
+  g_assert_no_error (error);
+  g_assert_true (am_notify_accounts_loaded (f->accounts));
+  g_assert_cmpuint (list_requests (f), ==, 2);
+
+  /* A forced refresh fetches even inside the window; the timed one does not. */
+  g_assert_true (am_notify_accounts_refresh (f->accounts, f->session, base + 1, &error));
+  g_assert_cmpuint (list_requests (f), ==, 4);
+  g_assert_true (am_notify_accounts_refresh_if_due (f->accounts, f->session, base + 2, &error));
+  g_assert_cmpuint (list_requests (f), ==, 4);
+
+  am_notify_accounts_reset (f->accounts);
+  g_assert_false (am_notify_accounts_loaded (f->accounts));
+  poll_notes (f, g_strdup (""), FALSE, FALSE, NULL, NULL);
+  g_assert_true (am_notify_accounts_loaded (f->accounts));
+  g_assert_cmpuint (list_requests (f), >=, 6);
+}
+
 int
 main (int argc, char **argv)
 {
   g_test_init (&argc, &argv, NULL);
 
+  g_test_add ("/notify/accounts/sign-in-loads-and-reset-unloads", Fixture, NULL, fixture_setup,
+              test_sign_in_loads_and_reset_unloads, fixture_teardown);
   g_test_add ("/notify/poll/first-run-sets-cursor", Fixture, NULL, fixture_setup,
               test_first_run_sets_cursor_without_showing, fixture_teardown);
   g_test_add ("/notify/poll/first-run-empty-shows-next", Fixture, NULL, fixture_setup,
