@@ -455,6 +455,8 @@ test_bus_plugin_rows (void)
   g_assert_true (g_file_set_contents (path, script, -1, NULL));
   g_assert_cmpint (g_chmod (path, 0755), ==, 0);
   g_assert_true (g_file_set_contents (manifest, "{\"name\":\"finder\",\"protocol\":1,\"hooks\":[\"search\"]}", -1, NULL));
+  /* Pin the mode: the loader refuses group-writable manifests, and the umask varies by host. */
+  g_assert_cmpint (g_chmod (manifest, 0644), ==, 0);
   f.plugins = am_plugins_load (dir, enabled, 0);
   g_assert_true (am_plugins_is_active (f.plugins, "finder"));
 

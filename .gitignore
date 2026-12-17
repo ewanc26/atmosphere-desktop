@@ -1,6 +1,7 @@
 # Build output
 /build/
 /builddir/
+/builddir-asan/
 
 # IDE configurations
 .idea/

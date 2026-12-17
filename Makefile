@@ -11,19 +11,27 @@ GNOME_SEARCH_DIR ?= /usr/local/share/gnome-shell/search-providers
 # The program is C, built with Meson in BUILDDIR; see meson.build.
 MESON   ?= meson
 BUILDDIR ?= builddir
+# The sanitiser build (AddressSanitizer and UBSan) that make check also runs.
+ASANDIR ?= builddir-asan
 
 APP = uk.ewancroft.AtmosphereDesktop
 SUBST = sed -e 's|@BINDIR@|$(BINDIR)|g'
 
-.PHONY: all check check-c build-c install uninstall enable disable install-gnome-search uninstall-gnome-search
+.PHONY: all check check-c check-sanitize build-c install uninstall enable disable install-gnome-search uninstall-gnome-search
 
 all: check
 
-check: check-c
+check: check-c check-sanitize
 
 check-c:
 	@test -d $(BUILDDIR) || $(MESON) setup $(BUILDDIR)
 	$(MESON) test -C $(BUILDDIR) --print-errorlogs
+
+# The same tests under AddressSanitizer and UBSan. The LeakSanitizer suppressions
+# in tests/c/lsan.supp apply here only, through the 'C search' test's environment.
+check-sanitize:
+	@test -d $(ASANDIR) || $(MESON) setup $(ASANDIR) -Db_sanitize=address,undefined
+	$(MESON) test -C $(ASANDIR) --print-errorlogs
 
 # The C program that install copies. Built first so a fresh clone can be installed.
 build-c:

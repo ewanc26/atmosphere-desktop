@@ -6,6 +6,17 @@ is in `meson.build` and printed by
 
 ## Unreleased
 
+### Changed
+
+- `make check` also runs the C tests under AddressSanitizer and UBSan
+  (`builddir-asan`). The LeakSanitizer suppressions stay in `tests/c/lsan.supp`.
+
+### Fixed
+
+- The C tests no longer depend on the umask or on running as a non-root user.
+  Plugin manifests the tests write are set to mode 0644, and the root-only skips
+  in the sync tests return after skipping instead of running the test.
+
 ### Added
 
 - Plugin list, enable and disable (#89). `atmosphere-desktop plugin list` shows
