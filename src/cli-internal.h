@@ -7,6 +7,7 @@
 #include "am-error.h"
 #include "keyring.h"
 #include "notify.h"
+#include "plugin.h"
 #include "session.h"
 
 G_BEGIN_DECLS
@@ -35,6 +36,7 @@ typedef struct
   AmNotifyCursor *cursor;
   AmNotifier *notifier;
   AmNotifyAccounts *accounts;
+  AmPlugins *plugins;        /* loaded once per process; the cursor does not own them */
   AmKeyring *store;
   AmSession *session;
   gchar *session_did;

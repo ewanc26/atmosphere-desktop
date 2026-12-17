@@ -43,6 +43,7 @@ am_core = static_library('am_core',
     'src/accounts.c', 'src/accounts.h',
     'src/search.c', 'src/search.h',
     'src/notify.c', 'src/notify.h',
+    'src/plugin.c', 'src/plugin.h',
     'src/daemon.c', 'src/daemon.h',
     'src/sync.c', 'src/sync.h',
     'src/session.c', 'src/session.h',
@@ -232,6 +233,21 @@ test_main = executable('test_main', 'tests/c/test_main.c',
   include_directories: src_inc,
   dependencies: composer_deps)
 test('C main', test_main, timeout: 120)
+
+# Plugins (docs/plugins.md): the loader and protocol host run against the example plugin,
+# which is built only here, as a dependency of the test, never by a plain build.
+example_word_filter = executable('word-filter', 'examples/plugins/word-filter/word-filter.c',
+  dependencies: [glib_dep, json_glib_dep],
+  build_by_default: false)
+test_plugin = executable('test_plugin', 'tests/c/test_plugin.c',
+  link_with: am_core,
+  include_directories: src_inc,
+  dependencies: [glib_dep, gio_dep, json_glib_dep])
+test('C plugin', test_plugin,
+  args: [example_word_filter.full_path(),
+         meson.project_source_root() / 'examples' / 'plugins' / 'word-filter' / 'word-filter.json'],
+  depends: [example_word_filter],
+  timeout: 120)
 
 # The program. install_rpath is the RUNPATH that the copy in BINDIR keeps: make install
 # copies the binary and does not relink it, so units and desktop actions (which do not
