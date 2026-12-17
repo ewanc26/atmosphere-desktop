@@ -220,6 +220,10 @@ is in `meson.build` and printed by
 
 ### Fixed
 
+- `make install` no longer sets the `at://` handler, so a system-wide install
+  (`sudo make install PREFIX=/usr/local`) no longer writes it into root's
+  `mimeapps.list` (#57). `make enable` sets it for the invoking user, and skips
+  the step when run as root.
 - Plugins listed in the config now load (#89). The enabled list was read as
   strings, but a config read from JSON holds it untyped, so the daemon, `post`
   and `notifications` never loaded a plugin from the config. Plugin lists are
