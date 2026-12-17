@@ -80,23 +80,16 @@ write_plugin (const gchar *name, const gchar *script)
   g_assert_true (g_file_set_contents (manifest, json, -1, NULL));
 }
 
-/* The enabled list in the config, or an empty array when there is no config. */
+/* The enabled list as the loader reads it from the config file (am_plugins_enabled), so a
+ * config written by enable and read back from JSON is what the daemon would see. */
 static GStrv
 enabled_in_config (void)
 {
   g_autoptr (GError) error = NULL;
   g_autoptr (GVariant) cfg = am_cli_load_config (&error);
-  GVariant *value;
-  GStrv names = NULL;
 
   g_assert_no_error (error);
-  value = g_variant_lookup_value (cfg, "plugins", G_VARIANT_TYPE_STRING_ARRAY);
-  if (value != NULL)
-    {
-      names = g_variant_dup_strv (value, NULL);
-      g_variant_unref (value);
-    }
-  return names != NULL ? names : g_new0 (gchar *, 1);
+  return am_plugins_enabled (cfg);
 }
 
 /* list must not run a plugin: the plugin would write a marker file, and the marker must
