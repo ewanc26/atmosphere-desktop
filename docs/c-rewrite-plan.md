@@ -174,8 +174,24 @@ The `cli`, the launcher and the systemd units are ported last, in E.
   it. `cli.py`'s `cmd_compose` is no longer reached: `cli.c` runs `compose`. The GNOME and KDE on-screen checks and
   screenshots are not done: they need a GNOME VM and `atsync-kde`, which were not
   reachable from this session.
-- Group A, the libwolfram-direct part of `wolfram`: not started.
-- Group B, the response shaping of `xrpc`, and every other module: not started.
+- Group A, `wolfram`: no port. The C code links libwolfram directly, and
+  `src/wolfram.c` has no caller. `tests/c/test_wolfram.c` checks the identifier
+  checks that the C code takes from libwolfram (`wf_syntax_*`: DID, handle, NSID,
+  record key and at:// URI). The Python binding (PKCE, DPoP, server and client
+  metadata) is covered by `tests/c/test_oauth.c`. Going with the deletion of
+  `wolfram.py`: the ctypes wrappers, the absence probe (`available`,
+  `unavailable_reason`) and `tests/test_wolfram.py`.
+- Group B, `xrpc`: `am_xrpc_error_fields` is not ported, because nothing in C
+  calls it. `src/atproto.c` reads the error envelope with libwolfram's
+  `wf_xrpc_error`, and `tests/c/test_xrpc.c` pins that model at the pinned SHA.
+  Going with the deletion of `xrpc.py`: its `_error_fields` and the Python
+  Transport tests in `tests/test_atproto.py`.
+- Tests for the handle path in `cli`: `tests/c/test_cli.c` covers the refusal of
+  an unresolvable handle (an invalid one, which never reaches DNS). The two cases
+  that need a DNS answer (a resolved handle, and an offline lookup) are skipped
+  with the reason. libwolfram resolves handles by DNS TXT before any resolver, and
+  it has no DNS seam, so no local fake can answer them.
+- Every other module: not started.
 
 ## Landing and testing
 
