@@ -500,6 +500,9 @@ test_muted_type_is_skipped_but_cursor_advances (Fixture *f, gconstpointer data)
   g_variant_unref (cfg);
 }
 
+static gchar *note_text (const gchar *reason, guint at, const gchar *author, const gchar *viewer,
+                        const gchar *text);
+
 /* A plugin that drops a notification keeps it from being shown, and the cursor still
  * moves past it (the same as a muted type). The plugin is a throwaway shell script in
  * the fixture's directory, enabled by name as the config would list it. */
