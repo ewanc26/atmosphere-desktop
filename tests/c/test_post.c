@@ -1,4 +1,4 @@
-/* Ports tests/test_desktop.py's Graphemes, Facets and Publishing cases. Publishing runs real
+/* Ports the Python desktop tests's Graphemes, Facets and Publishing cases. Publishing runs real
  * libwolfram-free session calls against a local fake PDS (am-fake-server): never a real PDS or
  * account. Mention resolution is a callback here, since handle lookups go to DNS. */
 #include <string.h>

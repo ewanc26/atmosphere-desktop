@@ -1,4 +1,4 @@
-/* Replaces atmosphere_desktop/keyring.py: the app password and OAuth material,
+/* Replaces the Python keyring module: the app password and OAuth material,
  * kept in the Secret Service only. */
 #pragma once
 

@@ -1,7 +1,10 @@
 # C port test map
 
 Every Python behaviour test in `tests/test_*.py` mapped to the C test that asserts
-the same behaviour, so that `tests/*.py` can be deleted without losing coverage.
+the same behaviour. The Python tests were deleted with the Python code in the
+C-only PR, so this map is the record of what they covered and what is left.
+The 19 rows with no C test are accepted as deferred and tracked: 13 handle
+cases in #85 (blocked on ewanc26/wolfram#373) and 6 poller cases in #86.
 Each row was made by reading the Python test body and the C test body (for the
 C side, the assertions were read in full for the atproto, cli, oauth, wolfram,
 links, post, sync and notify poll, hold and state tests, and checked by grepping
@@ -12,8 +15,8 @@ Status values:
 
 - `covered: <C test>` - an existing C test asserts the same behaviour.
 - `added: <C test>` - a C test added in this change asserts it.
-- `deferred: <reason>` - no C test yet. The reason says what blocks it. These
-  must be closed, or accepted, before the Python tests are deleted.
+- `deferred: <reason>` - no C test yet. The reason says what blocks it. Accepted
+  before the Python tests were deleted, and tracked in #85 or #86.
 - `goes with the Python deletion: <reason>` - the behaviour exists only in the
   Python code (a ctypes wrapper, an absence probe, or a Python-only helper with no
   C caller). Nothing in C can lose it.
@@ -40,7 +43,7 @@ status text and logout cases. Two more covered rows
 extend an existing C test with a new one, and are marked `covered` with the new
 test named.
 
-The 19 deferred rows are: 13 handle (DNS seam) and 6 poller and daemon (`cli.c`).
+The 19 deferred rows are: 13 handle (DNS seam, tracked in #85) and 6 poller and daemon (`cli.c`, tracked in #86).
 
 Deferred, by blocker:
 
@@ -49,7 +52,8 @@ Deferred, by blocker:
   `resolve_did` with a handle claim, the DNS error kinds, the two skipped cases in
   `tests/c/test_cli.c`, and the sync handle label. libwolfram resolves a handle by
   DNS TXT and well-known before any resolver. Nothing in C may work around it.
-  A Wolfram issue is needed for a DNS seam.
+  The Wolfram issue for a DNS seam is ewanc26/wolfram#373; the 13 cases are tracked
+  in #85.
 - **Raw-socket transport (done):** a truncated body, a drip-fed body and an
   unresponsive server are `AM_FAKE_RAW_*` modes of `am-fake-server`. The app's 60 s
   deadline is a constant, so the drip-feed and unresponsive cases call libwolfram
@@ -60,8 +64,8 @@ Deferred, by blocker:
   (`daemon_poll`, `Poller`, `open_session`) and the daemon's Do Not Disturb wiring are
   static in `cli.c`. Reaching them needs the poller state exported, a keyring and a
   local PDS session, a Do Not Disturb source and `am_notify_poll` together. That is a
-  refactor larger than the small seam the task allowed, so the six rows stay deferred
-  until a follow-up makes the poller testable.
+  refactor larger than the small seam the task allowed, so the six rows stay blocked
+  until #86 makes the poller testable.
 
 ---
 

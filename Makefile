@@ -8,27 +8,18 @@ DATADIR ?= $(PREFIX)/share
 UNITDIR ?= $(HOME)/.config/systemd/user
 # GNOME Shell only reads search providers from system data directories.
 GNOME_SEARCH_DIR ?= /usr/local/share/gnome-shell/search-providers
-PYTHON  ?= python3
-# The C port is built with Meson in BUILDDIR; see meson.build.
+# The program is C, built with Meson in BUILDDIR; see meson.build.
 MESON   ?= meson
 BUILDDIR ?= builddir
-# libwolfram, recorded in the launcher. Leave empty when ldconfig knows it.
-WOLFRAM_LIB ?= $(or $(ATMOSPHERE_WOLFRAM_LIB),$(firstword $(wildcard \
-	$(HOME)/.local/lib/libwolfram.so $(HOME)/.local/lib/*/libwolfram.so \
-	$(HOME)/.local/lib64/libwolfram.so /usr/local/lib/libwolfram.so /usr/local/lib64/libwolfram.so \
-	$(shell pkg-config --variable=libdir wolfram 2>/dev/null)/libwolfram.so)))
 
 APP = uk.ewancroft.AtmosphereDesktop
-SUBST = sed -e 's|@BINDIR@|$(BINDIR)|g' -e 's|@LIBDIR@|$(LIBDIR)|g' -e 's|@WOLFRAM_LIB@|$(WOLFRAM_LIB)|g'
+SUBST = sed -e 's|@BINDIR@|$(BINDIR)|g'
 
-.PHONY: all check check-python check-c build-c install uninstall enable disable install-gnome-search uninstall-gnome-search
+.PHONY: all check check-c build-c install uninstall enable disable install-gnome-search uninstall-gnome-search
 
 all: check
 
-check: check-python check-c
-
-check-python:
-	$(PYTHON) -m unittest discover -s tests -t .
+check: check-c
 
 check-c:
 	@test -d $(BUILDDIR) || $(MESON) setup $(BUILDDIR)
@@ -40,15 +31,11 @@ build-c:
 	$(MESON) compile -C $(BUILDDIR)
 
 install: build-c
-	install -d $(DESTDIR)$(BINDIR) $(DESTDIR)$(LIBDIR)/atmosphere_desktop $(DESTDIR)$(UNITDIR) \
+	install -d $(DESTDIR)$(BINDIR) $(DESTDIR)$(UNITDIR) \
 		$(DESTDIR)$(DATADIR)/applications $(DESTDIR)$(DATADIR)/dbus-1/services \
 		$(DESTDIR)$(DATADIR)/krunner/dbusplugins $(DESTDIR)$(DATADIR)/kio/servicemenus \
 		$(DESTDIR)$(DATADIR)/nautilus/scripts $(DESTDIR)$(DATADIR)/nemo/actions
-	install -m 644 atmosphere_desktop/*.py $(DESTDIR)$(LIBDIR)/atmosphere_desktop/
 	install -m 755 $(BUILDDIR)/atmosphere-desktop $(DESTDIR)$(BINDIR)/atmosphere-desktop
-	@# The Python launcher, for the subcommands still in Python (post, compose).
-	$(SUBST) scripts/atmosphere-desktop-python.in > $(DESTDIR)$(LIBDIR)/atmosphere-desktop-python
-	chmod 755 $(DESTDIR)$(LIBDIR)/atmosphere-desktop-python
 	$(SUBST) systemd/atmosphere-desktop.service.in > $(DESTDIR)$(UNITDIR)/atmosphere-desktop.service
 	$(SUBST) systemd/atmosphere-desktop-daemon.service.in > $(DESTDIR)$(UNITDIR)/atmosphere-desktop-daemon.service
 	install -m 644 systemd/atmosphere-desktop.timer $(DESTDIR)$(UNITDIR)/
@@ -64,8 +51,6 @@ install: build-c
 	$(SUBST) data/post-to-bluesky.nemo_action.in > $(DESTDIR)$(DATADIR)/nemo/actions/post-to-bluesky.nemo_action
 	-[ -n "$(DESTDIR)" ] || update-desktop-database -q $(DATADIR)/applications 2>/dev/null
 	-[ -n "$(DESTDIR)" ] || xdg-mime default $(APP).Open.desktop x-scheme-handler/at 2>/dev/null
-	@ATMOSPHERE_WOLFRAM_LIB="$(WOLFRAM_LIB)" PYTHONDONTWRITEBYTECODE=1 $(PYTHON) -c \
-		'from atmosphere_desktop import wolfram; r = wolfram.unavailable_reason(); r and print("WARNING: " + r + "; atmosphere-desktop will not run until libwolfram is installed (see README, Install)")'
 	@echo "Installed. Next: atmosphere-desktop set <did> && make enable"
 	@echo "GNOME search needs one system file: sudo make install-gnome-search"
 

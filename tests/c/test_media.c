@@ -1,4 +1,4 @@
-/* Ports tests/test_desktop.py's Media cases: metadata stripping, dimensions, EXIF orientation and
+/* Ports the Python desktop tests's Media cases: metadata stripping, dimensions, EXIF orientation and
  * the post image preparation. Every image is built here, so nothing is read from disk or the
  * network. The re-encode cases use GdkPixbuf to decode and encode. */
 #include <string.h>

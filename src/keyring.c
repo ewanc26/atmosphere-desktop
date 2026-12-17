@@ -3,7 +3,7 @@
 #include "keyring.h"
 
 /* The Secret Service stores one JSON object per DID, as the Python version
- * did, so entries written by atmosphere_desktop/keyring.py still load. */
+ * did, so entries written by the Python keyring module still load. */
 
 static const SecretSchema am_schema = {
   .name = AM_KEYRING_SCHEMA_NAME,

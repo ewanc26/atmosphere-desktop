@@ -1,4 +1,4 @@
-/* Replaces atmosphere_desktop/accounts.py: the AccountsService user object
+/* Replaces the Python accounts module: the AccountsService user object
  * (real name and icon) over GDBus. */
 #pragma once
 

@@ -4,12 +4,10 @@ Guidance for AI coding agents working in **atmosphere-desktop**.
 
 ## Project overview
 
-- Language: C and C++ only, on GLib, GIO, GTK 4, libsecret and libwolfram
+- Language: C only, on GLib, GIO, GTK 4, libsecret and libwolfram
   (https://github.com/ewanc26/wolfram), all from the distribution. libwolfram is
-  a hard requirement. Python is being removed by the port in
-  `docs/c-rewrite-plan.md`. Until that is finished, the Python code in
-  `atmosphere_desktop/` still runs, and each module is replaced by a C one in the
-  same change that deletes it.
+  a hard requirement. The program is C-only: there is no Python in the tree, and
+  `docs/c-rewrite-plan.md` records how the port removed it.
 - Default branch: main
 - An AT Protocol layer for Linux desktops: one-way account sync through
   AccountsService, desktop notifications, posting and sharing, an `at://`
@@ -20,7 +18,7 @@ Guidance for AI coding agents working in **atmosphere-desktop**.
 - Inspect the README, Makefile, CI workflow, and nearby code before editing.
 - Preserve existing architecture, naming, formatting, and error-handling conventions.
 - Run `make check` before committing; never claim checks you did not run.
-  `make check` runs the Meson C tests and, until the port ends, the Python tests.
+  `make check` runs the Meson C tests.
 - Keep changes scoped and update tests or documentation when behaviour changes.
 - Dependencies come from pkg-config only. No bundled or vendored code: anything
   new must be a distribution package, not from pip, a language package manager

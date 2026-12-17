@@ -1,5 +1,5 @@
 /* Tests for the XRPC error envelope, ported from the Python Transport cases in
- * tests/test_atproto.py that concern the error body. src/xrpc.c's am_xrpc_error_fields has no
+ * the Python atproto tests that concern the error body. src/xrpc.c's am_xrpc_error_fields has no
  * C caller: atproto.c reads the envelope with libwolfram's wf_xrpc_error, so these cases pin
  * that libwolfram model at the pinned SHA. The HTTP status, truncated-body and DPoP-nonce cases
  * are covered by tests/c/test_atproto.c and test_oauth.c. */

@@ -1,5 +1,5 @@
-# The C port (docs/c-rewrite-plan.md). It is built and tested next to the Python
-# package until the last Python module has been replaced.
+# atmosphere-desktop, in C (docs/c-rewrite-plan.md). The version is set here only; src/version.h.in
+# takes it from meson.project_version().
 project('atmosphere-desktop', 'c',
   version: '0.1.0',
   meson_version: '>= 1.1',
@@ -30,11 +30,7 @@ version_h = configure_file(
 
 src_inc = include_directories('src')
 
-# One header and one stub source per Python module (src/<module>.h replaces
-# atmosphere_desktop/<module>.py). The stubs are replaced by the port, module
-# by module.
-# links, keyring, accounts, oauth, session, atproto, notify, search, daemon, post, media, composer,
-# cli and main are ported and have their own tests below.
+# Each module has a header and a source in src/, with its own tests below.
 
 am_core = static_library('am_core',
   files(
@@ -66,8 +62,8 @@ test_version = executable('test_version', 'tests/c/test_version.c',
   link_with: am_core,
   include_directories: src_inc,
   dependencies: [glib_dep])
-test('C version matches atmosphere_desktop.__version__', test_version,
-  args: [meson.project_source_root() / 'atmosphere_desktop' / '__init__.py'])
+test('C version matches meson.build', test_version,
+  args: [meson.project_version()])
 
 test_links = executable('test_links', 'tests/c/test_links.c',
   link_with: am_core,
@@ -121,7 +117,7 @@ test_oauth = executable('test_oauth', 'tests/c/test_oauth.c',
   link_with: [am_core, am_fake_server],
   include_directories: src_inc,
   dependencies: [glib_dep, gio_dep, wolfram_dep, libsecret_dep, json_glib_dep])
-# The server metadata case parses a copy of the Python fixture kept for C (tests/c/fixtures).
+# The server metadata case parses the authorisation server metadata fixture kept for C (tests/c/fixtures).
 test('C oauth', test_oauth,
   args: [meson.project_source_root() / 'tests' / 'c' / 'fixtures' / 'oauth-authorization-server.json'],
   timeout: 120)

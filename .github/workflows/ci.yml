@@ -13,27 +13,11 @@ env:
   WOLFRAM_REF: 495d534aaeaa6baee2e532383d36a4da4eed3e46  # wolfram main after #372 (grapheme clusters); 0.59.0 or later
 
 jobs:
-  system-python:
-    # The distribution's Python with PyGObject and GdkPixbuf, as users run it.
+  c:
+    # The C program and its Meson tests. The tests run on a private bus with a throwaway keyring.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: ./.github/actions/libwolfram
-        with:
-          ref: ${{ env.WOLFRAM_REF }}
-      - run: sudo apt-get update && sudo apt-get install -y python3-gi gir1.2-gdkpixbuf-2.0 meson ninja-build libglib2.0-dev libsecret-1-dev libjson-glib-dev libgdk-pixbuf-2.0-dev glib-networking dbus-daemon gnome-keyring
-      - run: make check PYTHON=/usr/bin/python3
-
-  oldest-python:
-    # Oldest supported Python, without PyGObject: the image tests are skipped.
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      # setup-python sets PKG_CONFIG_PATH itself, so it runs before the libwolfram
-      # action, which appends its own path to the value.
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.10"
       - uses: ./.github/actions/libwolfram
         with:
           ref: ${{ env.WOLFRAM_REF }}

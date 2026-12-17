@@ -1,9 +1,9 @@
 # flake.nix — Nix dev shell for atmosphere-desktop.
 #
-# Python 3 with PyGObject, GdkPixbuf, libsecret and GTK 4, so `make check`
-# runs the image tests and the keyring, post window and search code can be
-# tried. A real desktop still supplies AccountsService, a keyring and a
-# notification server.
+# The C toolchain (Meson, GLib, json-glib, GdkPixbuf, libsecret and GTK 4), so
+# `make check` builds and runs the C tests, and the keyring, post window and
+# search code can be tried. A real desktop still supplies AccountsService, a
+# keyring and a notification server.
 
 {
   description = "atmosphere-desktop — AT Protocol on the Linux desktop";
@@ -20,8 +20,10 @@
         {
           default = pkgs.mkShell {
             packages = with pkgs; [
-              (python3.withPackages (ps: [ ps.pygobject3 ]))
-              gobject-introspection
+              meson
+              ninja
+              glib
+              json-glib
               gdk-pixbuf
               libsecret
               gtk4
@@ -34,7 +36,7 @@
             ];
 
             shellHook = ''
-              echo "atmosphere-desktop dev shell ready (Python 3 + PyGObject)"
+              echo "atmosphere-desktop dev shell ready (C, Meson)"
               echo "Build libwolfram (README, Install) and set ATMOSPHERE_WOLFRAM_LIB."
             '';
           };

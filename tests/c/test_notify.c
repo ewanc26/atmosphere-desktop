@@ -1,4 +1,4 @@
-/* Ports the notification tests of tests/test_desktop.py (Notifications,
+/* Ports the notification tests of the Python desktop tests (Notifications,
  * NotificationState and DesktopNotifier) to the C notify module.
  *
  * The AppView and PDS are a local fake (am-fake-server) that answers createSession

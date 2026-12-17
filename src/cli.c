@@ -28,7 +28,7 @@
 #include "sync.h"
 #include "version.h"
 
-/* sysexits.h codes, as cli.py's EX_* constants. */
+/* sysexits.h codes, as the Python cli module's EX_* constants. */
 enum
 {
   EX_USAGE = 64,
@@ -40,11 +40,6 @@ enum
   EX_NOPERM = 77,
   EX_CONFIG = 78
 };
-
-/* Subcommands that run in Python: the launcher runs them with the original arguments (see
- * python_launcher). None does now that compose and post are in C; the hook is kept for them. */
-#define AM_CLI_PYTHON_ENV "ATMOSPHERE_DESKTOP_PYTHON"
-#define AM_CLI_PYTHON_LAUNCHER "../lib/atmosphere-desktop/atmosphere-desktop-python"
 
 static const gchar *const NOTIFICATION_TYPES[] = {
   "replies", "mentions", "quotes", "likes", "reposts", "follows", "posts", "verification", NULL
@@ -296,7 +291,7 @@ cfg_string (GVariant *cfg, const gchar *key)
   return value;
 }
 
-/* cli.py's pick(): the command line beats the config beats the default. An explicit
+/* the Python cli module's pick(): the command line beats the config beats the default. An explicit
  * "" counts as set. New string. */
 static gchar *
 pick (const gchar *arg, GVariant *cfg, const gchar *key, const gchar *fallback)
@@ -434,61 +429,6 @@ report (GError *error)
   return code;
 }
 
-/* ---- Python fallback ---------------------------------------------------- */
-
-/* The Python launcher, next to the installed package: ../lib/atmosphere-desktop relative
- * to this binary's directory, unless ATMOSPHERE_DESKTOP_PYTHON says otherwise. */
-static gchar *
-python_launcher (void)
-{
-  const gchar *env = g_getenv (AM_CLI_PYTHON_ENV);
-  gchar *exe;
-  gchar *dir;
-  gchar *path;
-
-  if (env != NULL && *env != '\0')
-    return g_strdup (env);
-  exe = g_file_read_link ("/proc/self/exe", NULL);
-  if (exe == NULL)
-    exe = g_strdup ("/proc/self/exe");
-  dir = g_path_get_dirname (exe);
-  path = g_build_filename (dir, AM_CLI_PYTHON_LAUNCHER, NULL);
-  g_free (dir);
-  g_free (exe);
-  return path;
-}
-
-/* Replace this process with the Python launcher, given the original arguments. Returns
- * only if it cannot be run. */
-static gint
-run_python (gint argc, gchar **argv)
-{
-  gchar *launcher = python_launcher ();
-  gchar **av = g_new0 (gchar *, (gsize) argc + 1);
-  gint i;
-
-  av[0] = launcher;
-  for (i = 1; i < argc; i++)
-    av[i] = argv[i];
-  execv (launcher, av);
-  g_printerr ("atmosphere-desktop: cannot run %s: %s\n", launcher, g_strerror (errno));
-  g_free (av);
-  g_free (launcher);
-  return EX_UNAVAILABLE;
-}
-
-static gboolean
-is_python_command (const gchar *cmd)
-{
-  static const gchar *const names[] = { NULL };
-  gint i;
-
-  for (i = 0; names[i] != NULL; i++)
-    if (g_strcmp0 (cmd, names[i]) == 0)
-      return TRUE;
-  return FALSE;
-}
-
 /* ---- commands ----------------------------------------------------------- */
 
 /* Python's actor.strip().lstrip("@"). New string. */
@@ -595,7 +535,7 @@ out:
   return code;
 }
 
-/* The exit code cli.py's SEVERITY ranks: a lasting problem beats a local write failure,
+/* The exit code the Python cli module's SEVERITY ranks: a lasting problem beats a local write failure,
  * which beats "try again later". Other codes rank 0. */
 static gint
 severity (gint code)
@@ -1247,7 +1187,7 @@ as_temporary (GError **error)
   *error = e;
 }
 
-/* One check: poll now, showing what is new, without holding anything back (cli.py's
+/* One check: poll now, showing what is new, without holding anything back (the Python cli module's
  * notification_poller with no Do Not Disturb). */
 static gint
 cmd_notifications_check (const CliGlobal *g, GVariant *cfg)
@@ -1480,7 +1420,7 @@ cmd_notifications (const CliGlobal *g, GVariant **cfg, const gchar *action, cons
 
 /* ---- the daemon ----------------------------------------------------------- */
 
-/* What the daemon's notification poll keeps between polls (cli.py's notification_poller).
+/* What the daemon's notification poll keeps between polls (the Python cli module's notification_poller).
  * The config is read again on every poll, and the last good one is kept if the file is
  * half-written. */
 typedef struct
@@ -1636,7 +1576,7 @@ cfg_poll_seconds (GVariant *cfg)
 }
 
 /* The daemon: the search provider and KRunner, and notifications when they are on
- * (cli.py's cmd_daemon). */
+ * (the Python cli module's cmd_daemon). */
 static gint
 cmd_daemon (const CliGlobal *g, GVariant *cfg)
 {
@@ -1918,9 +1858,6 @@ gint
 am_cli_main (gint argc, gchar **argv)
 {
   CliGlobal g = { NULL, NULL, NULL };
-  gchar **orig = g_new0 (gchar *, (gsize) argc + 1);
-  gint orig_argc = argc;
-  gint i;
   gboolean version = FALSE;
   gboolean help = FALSE;
   GOptionContext *ctx;
@@ -1936,9 +1873,6 @@ am_cli_main (gint argc, gchar **argv)
   GError *error = NULL;
   GVariant *cfg;
   gint code;
-
-  for (i = 0; i < argc; i++)
-    orig[i] = argv[i];
 
   /* Global options come before the command, as in argparse: strict POSIX stops at it. */
   ctx = g_option_context_new ("COMMAND [ARGS]");
@@ -1974,13 +1908,6 @@ am_cli_main (gint argc, gchar **argv)
       goto out;
     }
 
-  /* The Python commands get the original arguments: their parser reads all of them. */
-  if (is_python_command (argv[1]))
-    {
-      code = run_python (orig_argc, orig);
-      goto out;
-    }
-
   cfg = am_cli_load_config (&error);
   if (cfg == NULL)
     {
@@ -1996,6 +1923,5 @@ out:
   g_free (g.plc_url);
   g_free (g.resolver_url);
   g_free (g.ca_file);
-  g_free (orig);
   return code;
 }

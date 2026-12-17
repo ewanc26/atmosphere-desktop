@@ -22,7 +22,6 @@ fresh_home (void)
   g_setenv ("HOME", root, TRUE);
   g_setenv ("XDG_CONFIG_HOME", g_build_filename (root, "config", NULL), TRUE);
   g_setenv ("XDG_STATE_HOME", g_build_filename (root, "state", NULL), TRUE);
-  g_unsetenv ("ATMOSPHERE_DESKTOP_PYTHON");
   return root;
 }
 
@@ -489,19 +488,12 @@ test_open_prints_web_address (void)
   g_test_trap_assert_stdout ("https://bsky.app/*");
 }
 
-/* compose is in C: with the Python launcher pointed at echo, nothing is printed and no window
- * opens. Without a linked account it stops before the window, with the auth exit code. */
+/* compose is in C. Without a linked account it stops before the window, with the auth exit code. */
 static void
 test_compose_child (void)
 {
-  gchar *echo;
-
   if (!g_test_subprocess ())
     return;
-  echo = g_find_program_in_path ("echo");
-  g_assert_nonnull (echo);
-  g_setenv ("ATMOSPHERE_DESKTOP_PYTHON", echo, TRUE);
-  g_free (echo);
   g_assert_cmpint (cli ("compose", "photo.png", "--text", "hello", NULL), ==, 77);
 }
 
@@ -527,23 +519,16 @@ test_compose_bad_arguments (void)
   g_free (root);
 }
 
-/* post is in C. With no linked account it is refused (77) before the keyring is touched. false
- * stands in for the Python launcher: if post were still delegated it would exit 1, not 77. */
+/* post is in C. With no linked account it is refused (77) before the keyring is touched. */
 static void
 test_post_child (void)
 {
-  gchar *false_prog;
-
   if (!g_test_subprocess ())
     return;
   gchar *root = fresh_home ();
 
-  false_prog = g_find_program_in_path ("false");
-  g_assert_nonnull (false_prog);
-  g_setenv ("ATMOSPHERE_DESKTOP_PYTHON", false_prog, TRUE);
   g_assert_cmpint (cli ("post", "hello", NULL), ==, 77);
   g_assert_cmpint (cli ("post", "--lang", "en-GB", "hello", NULL), ==, 77);
-  g_free (false_prog);
   g_free (root);
 }
 

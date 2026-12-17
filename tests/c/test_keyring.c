@@ -1,4 +1,4 @@
-/* Ports the keyring behaviour of atmosphere_desktop/keyring.py and the
+/* Ports the keyring behaviour of the Python keyring module and the
  * MemoryStore its tests use. The Secret Service cases need a private keyring:
  * tests/c/private-bus.sh --keyring runs them on a throwaway session bus with
  * its own gnome-keyring, and sets AM_TEST_PRIVATE_KEYRING=1. Without that

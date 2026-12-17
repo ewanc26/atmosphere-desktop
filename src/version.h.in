@@ -1,8 +1,8 @@
 #ifndef AM_VERSION_H
 #define AM_VERSION_H
 
-/* The release version. Set in meson.build; keep it equal to __version__ in
- * atmosphere_desktop/__init__.py, which tests/c/test_version.c checks. */
+/* The release version. Set in meson.build only; tests/c/test_version.c checks that
+ * this matches the project version. */
 #define AM_VERSION "@VERSION@"
 
 const char *am_version(void);

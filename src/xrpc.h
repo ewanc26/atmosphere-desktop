@@ -1,4 +1,4 @@
-/* Replaces atmosphere_desktop/xrpc.py. Most of it is HTTP, which libwolfram now
+/* Replaces the Python xrpc module. Most of it is HTTP, which libwolfram now
  * does, so only the response shaping that remains is declared here. */
 #pragma once
 

@@ -1,7 +1,7 @@
 # Changelog
 
 All notable changes to atmosphere-desktop are documented here. The version
-is in `atmosphere_desktop/__init__.py` and printed by
+is in `meson.build` and printed by
 `atmosphere-desktop --version`.
 
 ## Unreleased
@@ -146,6 +146,17 @@ is in `atmosphere_desktop/__init__.py` and printed by
   `tests/c/test_notify.c`, on a private bus with a fake notification server and
   a local fake AppView. Not yet checked on a real GNOME or KDE session: the
   desktop behaviour is still to be checked. Nothing a user runs has changed.
+
+### Removed
+
+- The Python implementation is gone: `atmosphere_desktop/`, the Python tests
+  (`tests/*.py`), the Python launcher, and the Python build, CI and flake steps.
+  The program is C only, with no Python to install. The version is set in
+  `meson.build`, and `tests/c/test_version.c` checks it against the build. Nothing
+  a user runs has changed. The C tests that replace the Python ones are listed in
+  `docs/c-port-test-map.md`; the 19 cases with no C counterpart are tracked in
+  #85 (13 handle-resolution cases, blocked on ewanc26/wolfram#373) and #86 (6
+  notification poller cases in `cli.c`).
 
 ### Fixed
 

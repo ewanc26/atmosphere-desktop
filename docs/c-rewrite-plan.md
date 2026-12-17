@@ -1,9 +1,15 @@
 # Removing Python: plan
 
-atmosphere-desktop will be written in C and C++ only, on the libraries the
+atmosphere-desktop is written in C only, on the libraries the
 desktop already ships: GLib and GIO for D-Bus, processes, files and the main
 loop; GTK 4 for the post window; libsecret for the keyring; and libwolfram for
-every protocol operation. This page is the plan. It is not finished work.
+every protocol operation.
+
+Status: done. The Python package, its tests, the launcher and the Python build,
+CI and flake steps have been removed. The 19 Python cases with no C counterpart
+are tracked in #85 (handle resolution, blocked on ewanc26/wolfram#373) and #86
+(notification poller). The rest of this page is the plan as it was written, kept
+for the reasons behind each step.
 
 ## Ground rules
 

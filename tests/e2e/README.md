@@ -4,6 +4,13 @@ This is how the tool was checked against a real PDS and a real AccountsService
 daemon without touching any real account. Everything runs inside a throwaway
 Linux VM. The host's trust store and `/etc/hosts` are left alone.
 
+The helper scripts in this directory are not part of the program. `seed_profile.py`
+and `interact.py` are standard-library Python that talks only to the sandbox PDS
+and AppView, and `edge_cases.sh` drives the installed `atmosphere-desktop` binary.
+None of them imports the app. The old `fake_appview.py` imported the Python package,
+so it was removed with that package; the notification path uses the sandbox AppView
+instead (see the Desktop layer section).
+
 ## 1. Sandbox network
 
 Start an [Atmosphere in a Box](https://tangled.org/kandake.africa/atmosphereinabox)
@@ -25,7 +32,7 @@ macOS:
 ```sh
 orbctl create ubuntu:noble atsync-test
 orbctl run -m atsync-test -u root bash -c '
-  apt-get install -y accountsservice python3-gi make
+  apt-get install -y accountsservice python3 make meson ninja-build libglib2.0-dev libsecret-1-dev libjson-glib-dev libgdk-pixbuf-2.0-dev
   cat > /usr/local/share/ca-certificates/aiab-root.crt && update-ca-certificates
   for h in plc pds1 atsync.pds1 atsync2.pds1; do echo "172.30.249.2 $h.atmosbox.test" >> /etc/hosts; done
   useradd -m testuser && loginctl enable-linger testuser' < aiab-root.crt
@@ -79,7 +86,8 @@ ATSYNC_TEST_PASSWORD=$(cat /root/atsync-pass) \
 
 Network-level faults (truncated bodies, drip-fed responses, 429 and 5xx
 statuses, oversized or garbage responses, HTTPS-to-HTTP redirects) are
-simulated with a local misbehaving HTTP server in `tests/test_atproto.py`.
+simulated with a local misbehaving HTTP server in `tests/c/test_atproto.c` (the
+raw-socket modes of `tests/c/am-fake-server.c`).
 
 ## Login screen
 
@@ -118,7 +126,7 @@ This needs a VM with a virtual GPU. On a Mac, QEMU from Homebrew is enough
 2. Make a cloud-init seed (`hdiutil makehybrid -iso -joliet
    -default-volume-name cidata`) that creates `testuser`, adds the sandbox
    CA and hosts entries, and installs `ubuntu-desktop-minimal`,
-   `python3-gi` and `make`.
+   `python3`, `make` and the C build packages from section 2.
 3. Boot with `qemu-system-aarch64 -machine virt -accel hvf -cpu host
    -device virtio-gpu-pci -device qemu-xhci -device usb-kbd -device
    usb-tablet -display none -monitor unix:monitor.sock,server,nowait`, plus
@@ -148,10 +156,10 @@ echo "127.0.0.1 pds1.atmosbox.test plc.atmosbox.test" >> /etc/hosts
 systemd-run --unit aiab-relay socat tcp-listen:443,fork,reuseaddr,bind=127.0.0.1 tcp:host.orb.internal:8443
 ```
 
-**Packages.** `python3-gi gir1.2-secret-1 gir1.2-gtk-4.0 gir1.2-gdkpixbuf-2.0
-gnome-keyring libsecret-tools gnome-shell gjs mesa-utils libgl1-mesa-dri
-xdg-utils accountsservice`. `gjs` is what runs GNOME Shell's notification
-service; without it nothing owns `org.freedesktop.Notifications`.
+**Packages.** `gnome-keyring libsecret-tools gnome-shell gjs mesa-utils libgl1-mesa-dri
+xdg-utils accountsservice`, plus `python3` for the helper scripts (standard library only).
+`gjs` is what runs GNOME Shell's notification service; without it nothing owns
+`org.freedesktop.Notifications`.
 
 **Session.** As the test user, unlock a keyring and start GNOME Shell
 headless, in unsafe mode so the test can take screenshots and drive input:
@@ -175,12 +183,14 @@ with `atmosphere-desktop login --password-stdin`.
 - Links: register a logging stand-in browser as the `x-scheme-handler/https`
   default, then `gio open at://...`.
 - Notifications: the full-stack sandbox's AppView only answers when the
-  `appview` config key is set to `did:web:appview.atmosbox.test#bsky_appview`
-  (see the root cause above). For the pop-up path, run
-  `tests/e2e/fake_appview.py FEED.json` instead of the daemon. It is the real
-  daemon with only `listNotifications` answered from the file. Watch
+  `appview` key in `~/.config/atmosphere-desktop/config.json` is set to
+  `did:web:appview.atmosbox.test#bsky_appview` (see the root cause above). Then
+  make the notifications with `interact.py` (a follow, mention, reply or like
+  from another sandbox account, which the sandbox AppView records), and the
+  daemon fetches them through the sandbox AppView unchanged. Watch
   `dbus-monitor "interface=org.freedesktop.Notifications"`, and use
   `org.gnome.Shell.Eval` to open the message list and activate a notification.
+  No stand-in AppView is used.
 - Search: `sudo make install-gnome-search`, restart GNOME Shell, then set the
   overview search text to `@something` through `Eval`. KRunner's interface can
   be called directly with `gdbus` on `/uk/ewancroft/AtmosphereDesktop/krunner`.

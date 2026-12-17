@@ -1,4 +1,4 @@
-/* Replaces atmosphere_desktop/search.py: the GNOME SearchProvider2 and KRunner
+/* Replaces the Python search module: the GNOME SearchProvider2 and KRunner
  * query side. Only queries the user marked with @ are sent. */
 #pragma once
 

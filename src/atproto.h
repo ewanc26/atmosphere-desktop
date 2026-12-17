@@ -1,4 +1,4 @@
-/* Replaces atmosphere_desktop/atproto.py: DID and handle resolution, profile and
+/* Replaces the Python atproto module: DID and handle resolution, profile and
  * avatar reads, the CID check. Every request goes through libwolfram. */
 #pragma once
 

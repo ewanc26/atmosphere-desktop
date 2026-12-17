@@ -1,5 +1,5 @@
-/* Tests for the C daemon (src/daemon.c), ported from atmosphere_desktop/daemon.py and the
- * daemon paths of tests/test_cli.py. The AppView is a local fake on 127.0.0.1 (am-fake-server),
+/* Tests for the C daemon (src/daemon.c), ported from the Python daemon module and the
+ * daemon paths of the Python cli tests. The AppView is a local fake on 127.0.0.1 (am-fake-server),
  * never the public one. Links are recorded by a fake opener, so no browser is launched.
  * The bus cases need the private bus (tests/c/private-bus.sh) and skip without it. */
 #include <string.h>
