@@ -58,7 +58,7 @@ install: build-c
 	chmod 755 "$(DESTDIR)$(DATADIR)/nautilus/scripts/Post to Bluesky"
 	$(SUBST) data/post-to-bluesky.nemo_action.in > $(DESTDIR)$(DATADIR)/nemo/actions/post-to-bluesky.nemo_action
 	-[ -n "$(DESTDIR)" ] || update-desktop-database -q $(DATADIR)/applications 2>/dev/null
-	-[ -n "$(DESTDIR)" ] || xdg-mime default $(APP).Open.desktop x-scheme-handler/at 2>/dev/null
+	@# The at:// default is per user, so it is set by enable, not here (#57).
 	@echo "Installed. Next: atmosphere-desktop set <did> && make enable"
 	@echo "GNOME search needs one system file: sudo make install-gnome-search"
 
@@ -74,6 +74,8 @@ enable:
 	systemctl --user enable --now atmosphere-desktop.timer
 	systemctl --user enable atmosphere-desktop-daemon.service
 	-systemctl --user restart atmosphere-desktop-daemon.service
+	@# Per user, and never as root: a root run would set root's mimeapps.list (#57).
+	-[ "$$(id -u)" -eq 0 ] || xdg-mime default $(APP).Open.desktop x-scheme-handler/at 2>/dev/null
 
 disable:
 	-systemctl --user disable --now atmosphere-desktop.timer

@@ -117,7 +117,8 @@ cd atmosphere-desktop
 make install                              # into ~/.local; needs ~/.local/bin on your PATH
 atmosphere-desktop set did:plc:abc123...   # your DID; a handle also works
 atmosphere-desktop sync
-make enable                               # sync at login and every 6 hours, start the background service
+make enable                               # sync at login and every 6 hours, start the background service,
+                                          # and make atmosphere-desktop the at:// handler for you
 ```
 
 To post and get notifications, sign in. `login` opens your browser on your
