@@ -74,15 +74,29 @@ GStrv
 am_plugins_enabled (GVariant *config)
 {
   GVariant *value = NULL;
-  GStrv names;
+  GPtrArray *names = g_ptr_array_new ();
+  gsize i;
 
   if (config != NULL)
-    value = g_variant_lookup_value (config, "plugins", G_VARIANT_TYPE_STRING_ARRAY);
-  if (value == NULL)
-    return g_new0 (gchar *, 1);
-  names = g_variant_dup_strv (value, NULL);
-  g_variant_unref (value);
-  return names;
+    value = g_variant_lookup_value (config, "plugins", NULL);
+  /* A config read from JSON holds the list as "av" (json_gvariant_deserialize makes every
+   * array untyped), not "as": so each item is unboxed and the strings are taken from it. */
+  if (value != NULL && g_variant_is_of_type (value, G_VARIANT_TYPE_ARRAY))
+    for (i = 0; i < g_variant_n_children (value); i++)
+      {
+        GVariant *child = g_variant_get_child_value (value, i);
+        GVariant *item = g_variant_is_of_type (child, G_VARIANT_TYPE_VARIANT)
+          ? g_variant_get_variant (child) : g_variant_ref (child);
+
+        if (g_variant_is_of_type (item, G_VARIANT_TYPE_STRING))
+          g_ptr_array_add (names, g_strdup (g_variant_get_string (item, NULL)));
+        g_variant_unref (item);
+        g_variant_unref (child);
+      }
+  if (value != NULL)
+    g_variant_unref (value);
+  g_ptr_array_add (names, NULL);
+  return (GStrv) g_ptr_array_free (names, FALSE);
 }
 
 /* A plain file name: letters, digits, '-', '_' and '.', not starting with '.', so it
