@@ -31,6 +31,7 @@ typedef struct
 {
   AmDaemon *daemon;
   gint shown;                         /* the poll's count, or -1 with error */
+  gboolean refresh;                   /* a timed refresh, not a poll */
   GError *error;
 } PollJob;
 
@@ -42,6 +43,9 @@ struct _AmDaemon
   guint backoff;
   AmDaemonPollFunc poll;
   gpointer poll_data;
+  AmDaemonRefreshFunc refresh;
+  gpointer refresh_data;
+  guint refresh_seconds;
   AmDaemonOpenFunc open;
   gpointer open_data;
   guint idle_exit_seconds;
@@ -60,6 +64,7 @@ struct _AmDaemon
   guint krunner_id;
   guint idle_source;
   guint poll_source;
+  guint refresh_source;
   gboolean quitting;
   gboolean failed;
 };
@@ -110,6 +115,9 @@ am_daemon_new (const AmDaemonConfig *config, GError **error)
   d->backoff = d->poll_seconds;
   d->poll = config->poll;
   d->poll_data = config->poll_data;
+  d->refresh = config->refresh;
+  d->refresh_data = config->refresh_data;
+  d->refresh_seconds = config->refresh_seconds != 0 ? config->refresh_seconds : AM_DAEMON_REFRESH_SECONDS;
   d->open = config->open;
   d->open_data = config->open_data;
   d->idle_exit_seconds = config->idle_exit_seconds != 0 ? config->idle_exit_seconds : AM_DAEMON_IDLE_EXIT_SECONDS;
@@ -400,6 +408,7 @@ start_search (AmDaemon *d, GDBusMethodInvocation *invocation, SearchKind kind, g
 /* -- notifications poll ----------------------------------------------------- */
 
 static gboolean poll_tick (gpointer user_data);
+static gboolean refresh_tick (gpointer user_data);
 
 static gboolean
 poll_done (gpointer data)
@@ -441,12 +450,42 @@ poll_done (gpointer data)
   return G_SOURCE_REMOVE;
 }
 
+/* A timed refresh has finished. Its failure is logged and changes nothing else: the
+ * session stays, and the lists the poll uses stay as they were. */
+static gboolean
+refresh_done (gpointer data)
+{
+  PollJob *job = data;
+  AmDaemon *d = job->daemon;
+  gchar *msg;
+
+  if (job->error != NULL)
+    {
+      msg = g_strdup_printf ("mute and block lists not refreshed, keeping the last good ones: %s",
+                             job->error->message);
+      am_daemon_log (msg);
+      g_free (msg);
+    }
+  g_clear_error (&job->error);
+  g_free (job);
+  if (!d->quitting)
+    d->refresh_source = attach_timeout (d, d->refresh_seconds, refresh_tick);
+  return G_SOURCE_REMOVE;
+}
+
 static void
 poll_worker (gpointer data, gpointer user_data)
 {
   PollJob *job = data;
   AmDaemon *d = user_data;
 
+  if (job->refresh)
+    {
+      if (!d->refresh (d->refresh_data, &job->error) && job->error == NULL)
+        g_set_error (&job->error, AM_ERROR, AM_ERROR_FAILED, "refresh failed");
+      g_main_context_invoke_full (d->context, G_PRIORITY_DEFAULT, refresh_done, job, NULL);
+      return;
+    }
   job->shown = d->poll (d->poll_data, &job->error);
   g_main_context_invoke_full (d->context, G_PRIORITY_DEFAULT, poll_done, job, NULL);
 }
@@ -462,6 +501,22 @@ poll_tick (gpointer user_data)
     return G_SOURCE_REMOVE;
   job = g_new0 (PollJob, 1);
   job->daemon = d;
+  g_thread_pool_push (d->poll_pool, job, NULL);
+  return G_SOURCE_REMOVE;
+}
+
+static gboolean
+refresh_tick (gpointer user_data)
+{
+  AmDaemon *d = user_data;
+  PollJob *job;
+
+  d->refresh_source = 0;
+  if (d->quitting)
+    return G_SOURCE_REMOVE;
+  job = g_new0 (PollJob, 1);
+  job->daemon = d;
+  job->refresh = TRUE;
   g_thread_pool_push (d->poll_pool, job, NULL);
   return G_SOURCE_REMOVE;
 }
@@ -677,6 +732,7 @@ shutdown_service (AmDaemon *d)
   d->quitting = TRUE;
   remove_source (d, &d->idle_source);
   remove_source (d, &d->poll_source);
+  remove_source (d, &d->refresh_source);
   if (d->connection != NULL)
     {
       if (d->gnome_id != 0)
@@ -709,7 +765,11 @@ am_daemon_run (AmDaemon *d, GError **error)
   d->owner_id = g_bus_own_name (G_BUS_TYPE_SESSION, AM_DAEMON_BUS_NAME, G_BUS_NAME_OWNER_FLAGS_NONE,
                                 on_bus_acquired, NULL, on_name_lost, d, NULL);
   if (d->poll != NULL)
-    attach_source (d, g_idle_source_new (), start_notifications);
+    {
+      attach_source (d, g_idle_source_new (), start_notifications);
+      if (d->refresh != NULL)
+        d->refresh_source = attach_timeout (d, d->refresh_seconds, refresh_tick);
+    }
   else
     touch (d);
   g_main_loop_run (d->loop);

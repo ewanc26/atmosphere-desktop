@@ -1255,6 +1255,7 @@ cmd_notifications_check (const CliGlobal *g, GVariant *cfg)
   AmKeyring *store;
   AmSession *session;
   AmNotifyCursor *cursor;
+  AmNotifyAccounts *accounts;
   GError *error = NULL;
   gchar *dir = state_dir_default ();
   gchar *did = cfg_string (cfg, "did");
@@ -1297,8 +1298,11 @@ cmd_notifications_check (const CliGlobal *g, GVariant *cfg)
     }
   links_urls (cfg, &web_client);
   muted = am_notify_muted_reasons (cfg);
+  /* A one-shot process: its own lists, fetched by this poll (the sign-in point here). */
+  accounts = am_notify_accounts_new ();
   n = am_notify_poll (session, cursor, web_client, collect_item, &shown, (const gchar *const *) muted,
-                      NULL, FALSE, FALSE, did, &error);
+                      accounts, FALSE, FALSE, did, &error);
+  am_notify_accounts_free (accounts);
   g_strfreev (muted);
   g_free (web_client);
   am_notify_cursor_free (cursor);
@@ -1507,11 +1511,25 @@ show_item (const AmNotifyItem *item, gpointer user_data, GError **error)
 
 /* One poll, on the daemon's worker thread. Returns how many were shown, or -1 with error
  * set; the daemon retries after a temporary error (am_daemon_retry_delay). */
+/* The timed refresh of the mute and block lists (daemon.c). With no session there is
+ * nothing to refresh: the next poll opens one and fetches. A failure never drops the
+ * session. */
+static gboolean
+daemon_refresh (gpointer user_data, GError **error)
+{
+  Poller *p = user_data;
+
+  if (p->session == NULL || p->accounts == NULL)
+    return TRUE;
+  return am_notify_accounts_refresh (p->accounts, p->session, g_get_monotonic_time (), error);
+}
+
 static gint
 daemon_poll (gpointer user_data, GError **error)
 {
   Poller *p = user_data;
   GError *load_error = NULL;
+  GError *sign_in_error = NULL;
   GVariant *fresh = am_cli_load_config (&load_error);
   GVariant *cfg;
   gchar *did;
@@ -1537,7 +1555,11 @@ daemon_poll (gpointer user_data, GError **error)
       return -1;
     }
   if (p->session != NULL && g_strcmp0 (p->session_did, did) != 0)
-    poller_drop_session (p);
+    {
+      /* Another account: its lists must not filter this one's notifications. */
+      poller_drop_session (p);
+      am_notify_accounts_reset (p->accounts);
+    }
   if (p->session == NULL)
     {
       if (p->store == NULL)
@@ -1554,6 +1576,17 @@ daemon_poll (gpointer user_data, GError **error)
           return -1;
         }
       p->session_did = g_strdup (did);
+      /* Sign-in: the mute and block lists load as the session opens, before the first
+       * poll. A failure keeps the last good lists (none, so the poll fails closed and
+       * retries). The session is kept either way. */
+      if (!am_notify_accounts_refresh (p->accounts, p->session, g_get_monotonic_time (), &sign_in_error))
+        {
+          gchar *msg = g_strdup_printf ("mute and block lists not loaded: %s", sign_in_error->message);
+
+          am_daemon_log (msg);
+          g_free (msg);
+          g_clear_error (&sign_in_error);
+        }
     }
 
   links_urls (cfg, &web_client);
@@ -1657,6 +1690,9 @@ cmd_daemon (const CliGlobal *g, GVariant *cfg)
               p->cfg = g_variant_ref (cfg);
               dc.poll = daemon_poll;
               dc.poll_data = p;
+              dc.refresh = daemon_refresh;
+              dc.refresh_data = p;
+              dc.refresh_seconds = AM_NOTIFY_ACCOUNTS_REFRESH_SECONDS;
             }
         }
     }

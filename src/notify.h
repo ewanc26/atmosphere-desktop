@@ -110,6 +110,15 @@ gboolean am_notify_accounts_loaded (const AmNotifyAccounts *accounts);
 gboolean am_notify_accounts_refresh_if_due (AmNotifyAccounts *accounts, AmSession *session, gint64 now_us,
                                             GError **error);
 
+/* Fetch both lists now, whatever their age (sign-in, and the daemon's timer). Same
+ * rules as am_notify_accounts_refresh_if_due: a failure keeps the last good lists. */
+gboolean am_notify_accounts_refresh (AmNotifyAccounts *accounts, AmSession *session, gint64 now_us,
+                                     GError **error);
+
+/* Forget the lists (another account is signed in): they are unloaded until the next
+ * fetch, so one account's lists never filter another's notifications. */
+void am_notify_accounts_reset (AmNotifyAccounts *accounts);
+
 /* Fetch, show what is new through show, and advance the cursor (poll). muted is a
  * NULL-terminated list of reasons never shown, or NULL. accounts, or NULL, drops the
  * notifications of muted and blocked accounts before they are shown or held; the

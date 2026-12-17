@@ -1219,8 +1219,19 @@ fetch_dids (AmSession *session, const gchar *nsid, const gchar *key, GError **er
   return NULL;
 }
 
+void
+am_notify_accounts_reset (AmNotifyAccounts *accounts)
+{
+  if (accounts == NULL)
+    return;
+  g_hash_table_remove_all (accounts->mutes);
+  g_hash_table_remove_all (accounts->blocks);
+  accounts->fetched_us = 0;
+  accounts->loaded = FALSE;
+}
+
 gboolean
-am_notify_accounts_refresh_if_due (AmNotifyAccounts *accounts, AmSession *session, gint64 now_us, GError **error)
+am_notify_accounts_refresh (AmNotifyAccounts *accounts, AmSession *session, gint64 now_us, GError **error)
 {
   GHashTable *mutes, *blocks;
 
@@ -1229,8 +1240,6 @@ am_notify_accounts_refresh_if_due (AmNotifyAccounts *accounts, AmSession *sessio
       set_invalid (error, "accounts refresh needs an account list and a session");
       return FALSE;
     }
-  if (accounts->loaded && now_us - accounts->fetched_us < (gint64) AM_NOTIFY_ACCOUNTS_REFRESH_SECONDS * G_USEC_PER_SEC)
-    return TRUE;
 
   mutes = fetch_dids (session, "app.bsky.graph.getMutes", "mutes", error);
   if (mutes == NULL)
@@ -1249,6 +1258,19 @@ am_notify_accounts_refresh_if_due (AmNotifyAccounts *accounts, AmSession *sessio
   accounts->fetched_us = now_us;
   accounts->loaded = TRUE;
   return TRUE;
+}
+
+gboolean
+am_notify_accounts_refresh_if_due (AmNotifyAccounts *accounts, AmSession *session, gint64 now_us, GError **error)
+{
+  if (accounts == NULL || session == NULL)
+    {
+      set_invalid (error, "accounts refresh needs an account list and a session");
+      return FALSE;
+    }
+  if (accounts->loaded && now_us - accounts->fetched_us < (gint64) AM_NOTIFY_ACCOUNTS_REFRESH_SECONDS * G_USEC_PER_SEC)
+    return TRUE;
+  return am_notify_accounts_refresh (accounts, session, now_us, error);
 }
 
 /* A flag in the author's viewer state: a true boolean, or a non-empty URI (blocking). */
