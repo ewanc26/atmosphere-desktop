@@ -309,7 +309,7 @@ test_delegate_child (void)
   /* Stands in for the Python launcher: echo prints its arguments, which must be
    * the original command. */
   g_setenv ("ATMOSPHERE_DESKTOP_PYTHON", echo, TRUE);
-  g_assert_cmpint (cli ("status", NULL), ==, 0);
+  g_assert_cmpint (cli ("compose", NULL), ==, 0);
 }
 
 static void
@@ -317,7 +317,43 @@ test_delegates_to_python (void)
 {
   g_test_trap_subprocess ("/cli/delegates-to-python/child", 0, 0);
   g_test_trap_assert_passed ();
-  g_test_trap_assert_stdout ("status\n");
+  g_test_trap_assert_stdout ("compose\n");
+}
+
+/* sync and status are in C: without a linked account sync refuses (78), and both take no
+ * positional arguments. */
+static void
+test_sync_needs_a_linked_account (void)
+{
+  gchar *root = fresh_home ();
+
+  g_assert_cmpint (cli ("sync", NULL), ==, 78);
+  g_assert_cmpint (cli ("sync", "-n", NULL), ==, 78);
+  g_assert_cmpint (cli ("sync", "extra", NULL), ==, 2);
+  g_assert_cmpint (cli ("status", "extra", NULL), ==, 2);
+  g_free (root);
+}
+
+static void
+test_status_child (void)
+{
+  if (!g_test_subprocess ())
+    return;
+  gchar *root = fresh_home ();
+
+  g_assert_cmpint (cli ("status", NULL), ==, 0);
+  g_free (root);
+}
+
+/* status with no account: the config path, "(none)", and "-" for what was never synced. */
+static void
+test_status_reports_no_account (void)
+{
+  g_test_trap_subprocess ("/cli/status/child", 0, 0);
+  g_test_trap_assert_passed ();
+  g_test_trap_assert_stdout ("config: *\nlinked DID: (none)\n"
+                             "last synced handle: -\nlast synced display name: -\n"
+                             "last synced avatar cid: -\n");
 }
 
 int
@@ -334,6 +370,9 @@ main (int argc, char **argv)
   g_test_add_func ("/cli/unlink/clears-notification-state", test_unlink_clears_notification_state);
   g_test_add_func ("/cli/set/refuses-unsupported-did", test_set_refuses_unsupported_did);
   g_test_add_func ("/cli/accounts/need-a-linked-account", test_accounts_need_a_linked_account);
+  g_test_add_func ("/cli/sync/needs-a-linked-account", test_sync_needs_a_linked_account);
+  g_test_add_func ("/cli/status/reports-no-account", test_status_reports_no_account);
+  g_test_add_func ("/cli/status/child", test_status_child);
   g_test_add_func ("/cli/usage", test_usage);
   g_test_add_func ("/cli/open-prints-web-address/child", test_open_child);
   g_test_add_func ("/cli/open-prints-web-address", test_open_prints_web_address);

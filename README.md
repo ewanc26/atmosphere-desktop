@@ -76,10 +76,11 @@ Everything that only reads public data works without signing in.
   Protocol that makes every network request. It needs Wolfram 0.59.0 or
   later. See "Install".
 - To build the program: meson, ninja, gcc, and the development files for GLib, GIO,
-  libsecret-1 and json-glib-1.0 (Debian/Ubuntu: `sudo apt install meson ninja-build gcc
-  pkg-config libglib2.0-dev libsecret-1-dev libjson-glib-dev`)
-  - Fedora: `sudo dnf install meson ninja-build gcc pkgconfig glib2-devel libsecret-devel json-glib-devel`
-  - Arch: `sudo pacman -S meson ninja gcc pkgconfig glib2 libsecret json-glib`
+  libsecret-1 and json-glib-1.0, and glib-networking for the TLS backend that GIO uses
+  (Debian/Ubuntu: `sudo apt install meson ninja-build gcc pkg-config libglib2.0-dev
+  libsecret-1-dev libjson-glib-dev glib-networking`)
+  - Fedora: `sudo dnf install meson ninja-build gcc pkgconfig glib2-devel libsecret-devel json-glib-devel glib-networking`
+  - Arch: `sudo pacman -S meson ninja gcc pkgconfig glib2 libsecret json-glib glib-networking`
 - systemd, for the timer and background service (optional)
 
 No pip packages, and no root access, except for one file if you want GNOME

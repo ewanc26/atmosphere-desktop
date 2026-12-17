@@ -21,7 +21,7 @@ jobs:
       - uses: ./.github/actions/libwolfram
         with:
           ref: ${{ env.WOLFRAM_REF }}
-      - run: sudo apt-get update && sudo apt-get install -y python3-gi gir1.2-gdkpixbuf-2.0 meson ninja-build libglib2.0-dev libsecret-1-dev libjson-glib-dev libgdk-pixbuf-2.0-dev dbus-daemon gnome-keyring
+      - run: sudo apt-get update && sudo apt-get install -y python3-gi gir1.2-gdkpixbuf-2.0 meson ninja-build libglib2.0-dev libsecret-1-dev libjson-glib-dev libgdk-pixbuf-2.0-dev glib-networking dbus-daemon gnome-keyring
       - run: make check PYTHON=/usr/bin/python3
 
   oldest-python:
@@ -37,5 +37,5 @@ jobs:
       - uses: ./.github/actions/libwolfram
         with:
           ref: ${{ env.WOLFRAM_REF }}
-      - run: sudo apt-get update && sudo apt-get install -y meson ninja-build libglib2.0-dev libsecret-1-dev libjson-glib-dev libgdk-pixbuf-2.0-dev dbus-daemon gnome-keyring
+      - run: sudo apt-get update && sudo apt-get install -y meson ninja-build libglib2.0-dev libsecret-1-dev libjson-glib-dev libgdk-pixbuf-2.0-dev glib-networking dbus-daemon gnome-keyring
       - run: make check

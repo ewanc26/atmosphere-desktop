@@ -133,13 +133,20 @@ The `cli`, the launcher and the systemd units are ported last, in E.
   `daemon.py` stays until `cli.py` and `tests/test_cli.py` no longer import it.
   The GNOME and KRunner on-screen check needs the C entry point (Group E) and a
   session on each desktop.
+- Group D, `sync`: ported to `src/sync.c`, tested by `tests/c/test_sync.c` against a
+  local HTTPS fake PDS (a throwaway certificate per run) and a fake AccountsService on
+  the private bus. One-way by construction: the module takes the read side of the
+  atproto client, and `atproto.h` has no write call. The test checks that every request
+  to the PDS is a GET, and that a dry run calls no AccountsService setter. The
+  handle check is not covered offline: libwolfram resolves handles over DNS.
+  `sync.py` stays until `cli.py` (`post` and `compose`) and `tests/test_sync.py` no
+  longer import it.
 - Group E, `cli` and `main`: ported to `src/cli.c`, `src/main.c` and the program
   `src/atmosphere-desktop.c`, tested by `tests/c/test_cli.c` and `tests/c/test_main.c`.
-  `set`, `unlink`, `login`, `logout`, `open` and `notifications` are in C. `sync`,
-  `status`, `post`, `compose` and `daemon` still run in Python through
-  `scripts/atmosphere-desktop-python.in`, because `sync.c` and `composer.c`
-  are not ported yet. `cli.py` and the Python launcher stay
-  until those are ported. The systemd units point at the C binary. The GNOME and KDE
+  `set`, `unlink`, `login`, `logout`, `open`, `notifications`, `sync` and `status` are
+  in C. `post` and `compose` still run in Python through
+  `scripts/atmosphere-desktop-python.in`, because `composer.c` (the GTK post window)
+  is not ported yet. `cli.py` and the Python launcher stay until those are ported. The systemd units point at the C binary. The GNOME and KDE
   on-screen checks (notifications, search providers) are not done yet: they need
   the C daemon running in a desktop session, which the `daemon` cut-over provides.
 - Group A, `media`: ported to `src/media.c`, tested by `tests/c/test_media.c`
