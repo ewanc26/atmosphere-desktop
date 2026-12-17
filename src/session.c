@@ -4,6 +4,8 @@
 #include <gio/gio.h>
 #include <json-glib/json-glib.h>
 
+#include <wolfram/agent.h>
+#include <wolfram/moderation.h>
 #include <wolfram/session.h>
 #include <wolfram/xrpc.h>
 
@@ -539,6 +541,70 @@ am_session_logout (AmSession *session, GError **error)
       wf_session_delete (session->wolfram);
     }
   return am_keyring_clear (session->store, session->did, error);
+}
+
+gboolean
+am_session_moderation_load (AmSession *session, wf_mod_opts *opts, GError **error)
+{
+  wf_agent *agent;
+  wf_session_data rotated;
+  wf_status status;
+
+  memset (opts, 0, sizeof *opts);
+  memset (&rotated, 0, sizeof rotated);
+  if (session->oauth != NULL)
+    {
+      g_set_error (error, AM_ERROR, AM_ERROR_AUTH, "label moderation needs an app-password session");
+      return FALSE;
+    }
+  agent = wf_agent_new (session->pds);
+  if (agent == NULL)
+    {
+      g_set_error (error, AM_ERROR, AM_ERROR_UNAVAILABLE, "could not start the moderation agent");
+      return FALSE;
+    }
+  if (session->ca_file != NULL)
+    wf_agent_set_ca_bundle (agent, session->ca_file);
+
+  /* wf_agent_restore checks the access token and refreshes only when it is refused,
+   * so a read here does not rotate the refresh token on every poll. A refresh does
+   * rotate it, so the tokens the agent now holds are taken back below. */
+  status = wf_agent_restore (agent, &session->wolfram->data);
+  if (status == WF_OK)
+    status = wf_agent_moderate_init_opts (agent, opts);
+  if (status == WF_OK && wf_agent_get_session_data (agent, &rotated) == WF_OK &&
+      rotated.refresh_jwt != NULL && g_strcmp0 (rotated.refresh_jwt, session->refresh) != 0)
+    {
+      free (session->wolfram->data.access_jwt);
+      free (session->wolfram->data.refresh_jwt);
+      session->wolfram->data.access_jwt = rotated.access_jwt;
+      session->wolfram->data.refresh_jwt = rotated.refresh_jwt;
+      rotated.access_jwt = NULL;
+      rotated.refresh_jwt = NULL;
+      take_tokens (session);
+      save_tokens (session, NULL);
+    }
+  wf_agent_session_data_free (&rotated);
+  wf_agent_free (agent);
+
+  if (status != WF_OK)
+    {
+      wf_mod_prefs_free (&opts->prefs);
+      wf_mod_label_defs_free (opts->label_defs, opts->label_def_count);
+      memset (opts, 0, sizeof *opts);
+      g_set_error (error, AM_ERROR, AM_ERROR_PROFILE, "could not load the moderation preferences (%d)",
+                   (int) status);
+      return FALSE;
+    }
+  return TRUE;
+}
+
+void
+am_moderation_opts_free (wf_mod_opts *opts)
+{
+  wf_mod_prefs_free (&opts->prefs);
+  wf_mod_label_defs_free (opts->label_defs, opts->label_def_count);
+  memset (opts, 0, sizeof *opts);
 }
 
 void

@@ -735,7 +735,12 @@ test_reads_only (Fixture *f, gconstpointer data)
           g_assert_cmpstr (g_hash_table_lookup (req->headers, "atproto-proxy"), ==, AM_SESSION_DEFAULT_APPVIEW);
         }
       else if (g_str_has_prefix (req->target, "/xrpc/app.bsky.graph.get") ||
-               g_str_has_prefix (req->target, "/xrpc/app.bsky.actor.getPreferences"))
+               g_str_has_prefix (req->target, "/xrpc/app.bsky.actor.getPreferences") ||
+               /* label moderation (am_session_moderation_load): reads only */
+               g_str_has_prefix (req->target, "/xrpc/com.atproto.server.getSession") ||
+               g_str_has_prefix (req->target, "/xrpc/app.bsky.labeler.getServices") ||
+               g_str_has_prefix (req->target, "/xrpc/com.atproto.repo.getRecord") ||
+               g_str_has_prefix (req->target, "/xrpc/com.atproto.label.queryLabels"))
         {
           g_assert_cmpstr (req->method, ==, "GET");
         }
@@ -1780,6 +1785,33 @@ test_sign_in_loads_and_reset_unloads (Fixture *f, gconstpointer data)
   g_assert_cmpuint (list_requests (f), >=, 6);
 }
 
+/* One reply whose author carries a content label (graphic-media), as listNotifications
+ * sends a labelled profile. */
+static gchar *
+note_labelled_author (guint at)
+{
+  return g_strdup_printf ("{\"uri\":\"at://%s/app.bsky.feed.post/l%u\",\"reason\":\"reply\","
+                          "\"indexedAt\":\"2026-12-15T10:00:%02uZ\",\"author\":{\"did\":\"%s\","
+                          "\"handle\":\"bob.test\",\"labels\":[{\"src\":\"did:plc:ar7c4by46qjdydhdevvrndac\","
+                          "\"uri\":\"at://%s\",\"val\":\"graphic-media\","
+                          "\"cts\":\"2026-12-15T09:00:00Z\"}]},\"record\":{\"text\":\"hello there\"}}",
+                          OTHER, at, at, OTHER, OTHER);
+}
+
+/* Label moderation: with the default preferences, graphic-media is a warning, and a
+ * warned author is left out of a notification (its text may sit on the lock screen).
+ * The unlabelled author in the same poll still shows. */
+static void
+test_warned_author_is_hidden_plain_author_shown (Fixture *f, gconstpointer data)
+{
+  (void) data;
+  g_assert_cmpint (poll_notes (f, g_strdup (""), FALSE, FALSE, NULL, NULL), ==, 0);
+  /* poll_notes takes the string; notes_join frees its parts and joins them with commas. */
+  g_assert_cmpint (poll_notes (f, notes_join (note_labelled_author (1), note ("reply", 2), NULL),
+                               FALSE, FALSE, NULL, NULL), ==, 1);
+  g_assert_cmpuint (f->shown->len, ==, 1);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -1858,6 +1890,8 @@ main (int argc, char **argv)
               test_muted_word_ignores_a_notification_without_text, fixture_teardown);
   g_test_add ("/notify/muted-words/unreadable-fails-closed", Fixture, NULL, fixture_setup,
               test_unreadable_preferences_fail_closed, fixture_teardown);
+  g_test_add ("/notify/labels/warned-author-hidden", Fixture, NULL, fixture_setup,
+              test_warned_author_is_hidden_plain_author_shown, fixture_teardown);
   g_test_add_func ("/notify/quiet-hours/window", test_quiet_hours);
   g_test_add_func ("/notify/quiet-hours/unusable-is-off", test_unusable_quiet_hours_are_off);
   g_test_add_func ("/notify/dnd/detection", test_desktop_dnd_detection);

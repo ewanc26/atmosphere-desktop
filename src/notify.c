@@ -5,6 +5,7 @@
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <signal.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
 #include <unistd.h>
@@ -220,6 +221,21 @@ dget (GVariant *dict, const gchar *key, const GVariantType *type)
   if (dict == NULL)
     return NULL;
   return g_variant_lookup_value (dict, key, type);
+}
+
+/* A boolean member; FALSE when missing or not a boolean. */
+static gboolean
+dbool (GVariant *dict, const gchar *key)
+{
+  GVariant *value = dget (dict, key, G_VARIANT_TYPE_BOOLEAN);
+  gboolean out = FALSE;
+
+  if (value != NULL)
+    {
+      out = g_variant_get_boolean (value);
+      g_variant_unref (value);
+    }
+  return out;
 }
 
 /* A string member, as a new string; NULL when missing or not a string (isinstance str). */
@@ -1366,8 +1382,68 @@ viewer_flag (GVariant *viewer, const gchar *key)
  * author's viewer state, or the lists). libwolfram decides it: the author is a
  * notification subject, and only its mute and block causes are read. Labels and muted
  * words are not passed, so they play no part here (#7). */
+/* A malloc'd copy: libwolfram frees label strings with free(). */
+static char *
+label_dup (const char *text)
+{
+  size_t len = strlen (text) + 1;
+  char *copy = malloc (len);
+
+  if (copy != NULL)
+    memcpy (copy, text, len);
+  return copy;
+}
+
+/* The labels on the author's profile view, as libwolfram labels (strings are
+ * malloc'd; free the array with wf_mod_labels_free). A missing or odd list gives none. */
+static void
+author_labels (GVariant *author, wf_mod_label **labels, size_t *count)
+{
+  GVariant *list = dget (author, "labels", G_VARIANT_TYPE ("av"));
+  size_t n = 0;
+  guint i;
+
+  *labels = NULL;
+  *count = 0;
+  if (list == NULL)
+    return;
+  *labels = calloc (g_variant_n_children (list) + 1, sizeof **labels);
+  if (*labels == NULL)
+    {
+      g_variant_unref (list);
+      return;
+    }
+  for (i = 0; i < g_variant_n_children (list); i++)
+    {
+      GVariant *child = g_variant_get_child_value (list, i);
+      GVariant *item = g_variant_get_variant (child);
+      gchar *src = dstr (item, "src");
+      gchar *uri = dstr (item, "uri");
+      gchar *val = dstr (item, "val");
+      gchar *cts = dstr (item, "cts");
+
+      if (val != NULL)
+        {
+          wf_mod_label *label = &(*labels)[n++];
+          label->src = src ? label_dup (src) : label_dup ("");
+          label->uri = uri ? label_dup (uri) : label_dup ("");
+          label->val = label_dup (val);
+          label->cts = cts ? label_dup (cts) : label_dup ("");
+          label->neg = dbool (item, "neg");
+        }
+      g_free (src);
+      g_free (uri);
+      g_free (val);
+      g_free (cts);
+      g_variant_unref (item);
+      g_variant_unref (child);
+    }
+  *count = n;
+  g_variant_unref (list);
+}
+
 static gboolean
-author_hidden (GVariant *notification, const AmNotifyAccounts *accounts)
+author_hidden (GVariant *notification, const AmNotifyAccounts *accounts, const wf_mod_opts *moderation)
 {
   GVariant *author = dget (notification, "author", G_VARIANT_TYPE_VARDICT);
   GVariant *viewer = dget (author, "viewer", G_VARIANT_TYPE_VARDICT);
@@ -1375,18 +1451,21 @@ author_hidden (GVariant *notification, const AmNotifyAccounts *accounts)
   gchar *handle = dstr (author, "handle");
   gboolean listed_mute = FALSE, listed_block = FALSE, hidden = FALSE;
   wf_mod_subject_post subject;
-  wf_mod_opts opts;
   wf_mod_decision decision;
+  wf_mod_opts none;
+  wf_mod_label *labels = NULL;
+  size_t label_count = 0;
 
-  if (did != NULL)
+  if (did != NULL && accounts != NULL)
     {
       listed_mute = g_hash_table_contains (accounts->mutes, did);
       listed_block = g_hash_table_contains (accounts->blocks, did);
     }
+  author_labels (author, &labels, &label_count);
 
   memset (&subject, 0, sizeof subject);
-  memset (&opts, 0, sizeof opts);
   memset (&decision, 0, sizeof decision);
+  memset (&none, 0, sizeof none);
   subject.uri = "";
   subject.author.did = did != NULL ? did : "";
   subject.author.handle = handle;
@@ -1396,9 +1475,32 @@ author_hidden (GVariant *notification, const AmNotifyAccounts *accounts)
   subject.author.viewer.blocking = (listed_block || viewer_flag (viewer, "blocking")) ? "block" : NULL;
   subject.author.viewer.blocked_by = viewer_flag (viewer, "blockedBy") ? "true" : NULL;
 
-  if (wf_mod_decide_notification (&decision, &subject, &opts) == WF_OK)
-    hidden = wf_mod_decision_muted (&decision) || wf_mod_decision_blocked (&decision);
+  subject.author.labels = labels;
+  subject.author.label_count = label_count;
+
+  /* Mutes and blocks need no preferences, so they apply even without them (zeroed
+   * options). Without preferences, an author with labels is left out, since a warned
+   * label must never reach the lock screen; unlabelled authors still show. */
+  if (wf_mod_decide_notification (&decision, &subject, moderation != NULL ? moderation : &none) == WF_OK)
+    {
+      wf_mod_ui ui;
+
+      hidden = wf_mod_decision_muted (&decision) || wf_mod_decision_blocked (&decision);
+      if (moderation == NULL)
+        hidden = hidden || label_count > 0;
+      else if (wf_mod_decision_ui (&decision, WF_MOD_CTX_CONTENT_LIST, &ui) == WF_OK)
+        {
+          /* A blur or a filter drops the item: warned text is never shown in a notification. */
+          hidden = hidden || ui.filter_count > 0 || ui.blur_count > 0;
+          wf_mod_ui_free (&ui);
+        }
+      else
+        hidden = hidden || label_count > 0;
+    }
+  else
+    hidden = label_count > 0;
   wf_mod_decision_free (&decision);
+  wf_mod_labels_free (labels, label_count);
 
   g_free (did);
   g_free (handle);
@@ -1472,7 +1574,7 @@ plugins_keep (AmPlugins *plugins, GVariant *notification, const AmNotifyItem *it
  * can be shown or held. Enabled plugins may drop more (plugins_keep). */
 static GPtrArray *
 new_items (GPtrArray *notes, const gchar *cursor, const gchar *web_client, const gchar * const *muted,
-           const AmNotifyAccounts *accounts, AmPlugins *plugins)
+           const AmNotifyAccounts *accounts, const wf_mod_opts *moderation, AmPlugins *plugins)
 {
   GPtrArray *items = g_ptr_array_new_with_free_func (item_free);
   guint i;
@@ -1481,8 +1583,8 @@ new_items (GPtrArray *notes, const gchar *cursor, const gchar *web_client, const
     {
       AmNotifyItem *item = item_new ();
 
-      if (accounts != NULL && (author_hidden (notes->pdata[i], accounts) ||
-                               muted_word_hidden (notes->pdata[i], accounts)))
+      if (author_hidden (notes->pdata[i], accounts, moderation) ||
+          (accounts != NULL && muted_word_hidden (notes->pdata[i], accounts)))
         {
           item_free (item);
           continue;
@@ -1574,7 +1676,8 @@ hold_merge (GPtrArray *waiting, GPtrArray *items)
 static gint
 poll_with_notes (GPtrArray *notes, AmNotifyCursor *cursor, const gchar *web_client,
                  AmNotifyShowFunc show, gpointer show_data, const gchar * const *muted,
-                 const AmNotifyAccounts *accounts, gboolean hold, gboolean drop, GError **error)
+                 const AmNotifyAccounts *accounts, const wf_mod_opts *moderation, gboolean hold,
+                 gboolean drop, GError **error)
 {
   gchar *last = am_notify_cursor_load (cursor, error);
   gchar *top = newest_of (notes);
@@ -1597,7 +1700,7 @@ poll_with_notes (GPtrArray *notes, AmNotifyCursor *cursor, const gchar *web_clie
       goto out;
     }
 
-  items = new_items (notes, last, web_client, muted, accounts, cursor->plugins);
+  items = new_items (notes, last, web_client, muted, accounts, moderation, cursor->plugins);
   newest_seen = (top != NULL && strcmp (top, last) > 0) ? g_strdup (top) : g_strdup (last);
   am_notify_cursor_load_held (cursor, &counts, &waiting, &since, NULL);
   /* A type may have been turned off since it was held. */
@@ -1738,6 +1841,8 @@ am_notify_poll (AmSession *session, AmNotifyCursor *cursor, const gchar *web_cli
   gchar *account;
   gint result;
   GError *refresh_error = NULL;
+  wf_mod_opts moderation;
+  gboolean have_moderation = FALSE;
 
   if (session == NULL || cursor == NULL || show == NULL)
     {
@@ -1814,7 +1919,19 @@ am_notify_poll (AmSession *session, AmNotifyCursor *cursor, const gchar *web_cli
       return 0;
     }
   g_free (account);
-  result = poll_with_notes (notes, cursor, web_client, show, show_data, muted, accounts, hold, drop, error);
+  /* The label moderation options: a failure is not a poll failure. The poll goes on
+   * with no preferences, and new_items then leaves out authors that carry labels. */
+  if (am_session_moderation_load (session, &moderation, &refresh_error))
+    have_moderation = TRUE;
+  else
+    {
+      g_message ("label moderation preferences unavailable: %s", refresh_error->message);
+      g_clear_error (&refresh_error);
+    }
+  result = poll_with_notes (notes, cursor, web_client, show, show_data, muted, accounts,
+                            have_moderation ? &moderation : NULL, hold, drop, error);
+  if (have_moderation)
+    am_moderation_opts_free (&moderation);
   lock_release (fd);
   g_ptr_array_unref (notes);
   return result;
