@@ -1,5 +1,5 @@
 /*
- * Ported from the Links class and the link tests in tests/test_desktop.py.
+ * Ported from the Links class and the link tests in the Python desktop tests.
  * Covers at:// and at:space/ parsing through libwolfram, the web URLs, and
  * the refusal of non-HTTPS links. The browser is never launched.
  */

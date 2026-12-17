@@ -1,4 +1,4 @@
-/* Replaces atmosphere_desktop/sync.py: one-way account sync of the display name
+/* Replaces the Python sync module: one-way account sync of the display name
  * and profile picture into AccountsService and ~/.face. Never writes to the
  * profile record, never pushes local changes back and never writes to the
  * account. The module is given only the read side of the client (atproto.h has

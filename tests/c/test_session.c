@@ -1,5 +1,5 @@
-/* Ports the Session tests of tests/test_desktop.py and the session dispatch
- * tests of tests/test_oauth.py. Real libwolfram sessions against a local fake PDS
+/* Ports the Session tests of the Python desktop tests and the session dispatch
+ * tests of the Python oauth tests. Real libwolfram sessions against a local fake PDS
  * on 127.0.0.1. Never a real PDS or account. The main-password explanation
  * (AuthFactorTokenRequired) is not ported: libwolfram does not return the error
  * code of a 401 from wf_session_login. */

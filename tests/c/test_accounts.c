@@ -1,4 +1,4 @@
-/* Ports the AccountsService behaviour of atmosphere_desktop/accounts.py. The
+/* Ports the AccountsService behaviour of the Python accounts module. The
  * D-Bus cases need a private bus: tests/c/private-bus.sh sets it up, with the
  * system bus address pointed at the private session bus. A fake
  * org.freedesktop.Accounts serves the current uid there, so no real account

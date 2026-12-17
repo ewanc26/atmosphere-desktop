@@ -1,5 +1,5 @@
 /* Tests for src/wolfram.c and the libwolfram behaviour the C code relies on, ported from
- * the Python IdentifierSyntax and WolframAbsence cases in tests/test_wolfram.py. The
+ * the Python IdentifierSyntax and WolframAbsence cases in the Python wolfram tests. The
  * Python ctypes binding (WolframBinding: PKCE, DPoP, server and client metadata) is
  * covered by tests/c/test_oauth.c, which calls libwolfram directly. */
 #include <glib.h>

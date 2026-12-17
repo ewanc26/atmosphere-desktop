@@ -1,4 +1,4 @@
-/* Replaces atmosphere_desktop/session.py: signed-in XRPC calls with an app
+/* Replaces the Python session module: signed-in XRPC calls with an app
  * password, and the choice between that and an OAuth session (open_session).
  * The app-password session is a libwolfram session (wf_session). OAuth is in
  * oauth.h. */

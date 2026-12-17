@@ -1,11 +1,11 @@
-/* Ports tests/test_oauth.py: loopback IDs, the callback listener, DPoP calls and
+/* Ports the Python oauth tests: loopback IDs, the callback listener, DPoP calls and
  * logout, plus the libwolfram steps sign-in relies on (PKCE, the authorisation
  * server metadata fixture, the loopback client metadata and the DPoP proof).
  * Real libwolfram against a local fake PDS on 127.0.0.1. No browser is
  * opened and no network is used beyond loopback. The live sign-in is run in the
  * VMs (tests/e2e/README.md), as it was for the Python version.
  *
- * argv[1] is the authorisation server metadata fixture (tests/fixtures/
+ * argv[1] is the authorisation server metadata fixture (tests/c/fixtures/
  * oauth-authorization-server.json), passed by meson. */
 #include <string.h>
 #include <gio/gio.h>

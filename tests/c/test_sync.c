@@ -1,4 +1,4 @@
-/* Tests for the C sync module (src/sync.c), ported from tests/test_sync.py.
+/* Tests for the C sync module (src/sync.c), ported from the Python sync tests.
  *
  * Nothing real is contacted. The PLC directory and the PDS are one local HTTPS fake on
  * 127.0.0.1 (am-fake-server, with a throwaway self-signed certificate made for each run).

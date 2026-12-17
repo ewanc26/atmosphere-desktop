@@ -1,4 +1,4 @@
-/* Replaces atmosphere_desktop/post.py: post text, facets, the 300-grapheme check
+/* Replaces the Python post module: post text, facets, the 300-grapheme check
  * and publishing an app.bsky.feed.post. Grapheme counting comes from libwolfram. */
 #pragma once
 

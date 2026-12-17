@@ -1,4 +1,4 @@
-/* Tests for the C atproto module (src/atproto.c), ported from tests/test_atproto.py.
+/* Tests for the C atproto module (src/atproto.c), ported from the Python atproto tests.
  * No real PDS or PLC is contacted: the PLC directory and the PDS are a local fake on
  * 127.0.0.1 (am-fake-server). Handle lookups are not covered here: libwolfram's
  * handle resolution goes to DNS and the well-known file, which the fake cannot stand

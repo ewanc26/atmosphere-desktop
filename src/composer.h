@@ -1,4 +1,4 @@
-/* Replaces atmosphere_desktop/composer.py: the post window. This header has no
+/* Replaces the Python composer module: the post window. This header has no
  * GTK include; the GTK 4 types stay in composer.c so that the module can be
  * built on systems without GTK (am_composer_run then reports that the window
  * is unavailable). */

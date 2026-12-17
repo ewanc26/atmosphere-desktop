@@ -1,4 +1,4 @@
-/* Replaces atmosphere_desktop/oauth.py: OAuth sign-in through libwolfram with a
+/* Replaces the Python oauth module: OAuth sign-in through libwolfram with a
  * loopback redirect listener on 127.0.0.1, and DPoP-bound XRPC calls. Wolfram
  * does the protocol work; this module drives it and runs the callback listener. */
 #pragma once

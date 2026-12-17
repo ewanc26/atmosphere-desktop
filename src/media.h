@@ -1,4 +1,4 @@
-/* Replaces atmosphere_desktop/media.py: image metadata stripping, dimensions,
+/* Replaces the Python media module: image metadata stripping, dimensions,
  * EXIF orientation and re-encoding for posts. */
 #pragma once
 

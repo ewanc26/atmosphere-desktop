@@ -1,4 +1,4 @@
-/* Replaces atmosphere_desktop/cli.py: the subcommands set, unlink, login, logout, open,
+/* Replaces the Python cli module: the subcommands set, unlink, login, logout, open,
  * notifications, sync, status, compose, daemon and the config they keep. The subcommand
  * post still runs in Python: am_cli_main hands it to the Python launcher with the original
  * arguments (see cli.c). */

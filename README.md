@@ -64,7 +64,7 @@ Everything that only reads public data works without signing in.
 - Linux with a mainstream desktop (anything with AccountsService and a
   notification server, which is all of them)
 - Runtime libraries from your distribution: libsecret, GTK 4 and AccountsService.
-  Python is not needed to run the program; every subcommand is in C.
+  The program is C and needs no Python.
   - Debian/Ubuntu: `sudo apt install libsecret-1-0 libgtk-4-1 accountsservice`
   - Fedora: `sudo dnf install libsecret gtk4 mesa-libGLES accountsservice`
   - Arch: `sudo pacman -S libsecret gtk4 accountsservice`
@@ -105,12 +105,11 @@ cmake --build build -j4 && cmake --install build
 cd ..
 ```
 
-`make install` below records where the library is (`~/.local` or
-`/usr/local`), so the timer and desktop actions find it too. For anywhere
-else, pass `WOLFRAM_LIB=/path/to/libwolfram.so` to `make install`.
 The program is built with Meson, which finds libwolfram through its pkg-config
 file. If libwolfram is in `~/.local`, set
 `PKG_CONFIG_PATH=$HOME/.local/lib/pkgconfig` (or `lib64/pkgconfig`) before `make install`.
+The installed binary keeps libwolfram's directory as its RUNPATH, so the timer and
+desktop actions find it without your shell's environment.
 
 ```sh
 git clone https://github.com/ewanc26/atmosphere-desktop
@@ -356,22 +355,21 @@ When several things go wrong at once, the most serious code wins.
 
 ## Design notes
 
-- **Why Python.** The desktop side is all D-Bus, GTK and libsecret, which
-  PyGObject reaches directly and which every distribution already ships. The
-  whole tool needs only the standard library on top, with no build step.
+- **Why C.** The desktop side is all D-Bus, GTK and libsecret, which GLib, GIO
+  and GTK 4 reach directly and which every distribution already ships. The
+  program is one binary built with Meson, with no interpreter to install.
 - **Why OAuth, through Wolfram.** OAuth for AT Protocol needs DPoP-bound tokens
   and pushed authorisation requests. That protocol code lives in
   [Wolfram](https://github.com/ewanc26/wolfram), a C SDK for the AT Protocol,
-  and this app calls it through a small ctypes binding
-  (`atmosphere_desktop/wolfram.py`). The app itself only runs the browser
+  and this app calls it directly from C (`src/oauth.c`). The app itself only runs the browser
   redirect. Signed-in requests use Wolfram's authenticated client, which
   builds each DPoP proof, keeps the server's nonce and refreshes the tokens.
 - **Wolfram is the protocol layer.** libwolfram is required. Every request to
-  your PDS and to the PLC directory goes through Wolfram's HTTP transport
-  (`atmosphere_desktop/xrpc.py`), handles and DIDs are resolved by Wolfram
+  your PDS and to the PLC directory goes through Wolfram's HTTP transport,
+  handles and DIDs are resolved by Wolfram
   (DNS TXT, the HTTPS well-known file, did:plc and did:web), and an avatar is
-  checked against its CID with Wolfram's hashing. The Python standard library
-  makes no network requests of its own. A response over the size limit is
+  checked against its CID with Wolfram's hashing. The app makes no network
+  requests of its own. A response over the size limit is
   reported by Wolfram as a network failure, so the app treats it as temporary
   and changes nothing.
 - **Sign-in.** The public client is a loopback client, the form the AT Protocol
@@ -429,8 +427,7 @@ Not yet tested:
   but the app's default `appview` points at production, which the sandbox can't
   reach, so proxied notification calls return HTTP 500. Setting `appview` to
   `did:web:appview.atmosbox.test#bsky_appview` fixes it. Live notifications
-  through the GNOME desktop are not tested, so the stand-in
-  (`tests/e2e/fake_appview.py`) is still used for the pop-up path.
+  through the GNOME desktop are not tested.
 
 Account sync was tested earlier on GDM, LightDM, the GNOME lock screen, GNOME
 Settings and KDE Plasma 6.8.
@@ -438,12 +435,12 @@ Settings and KDE Plasma 6.8.
 ## Development
 
 ```sh
-make check            # unit tests (no network, no D-Bus)
+make check            # the C unit tests (no network; D-Bus cases run on a private bus)
 ```
 
 `tests/e2e/` holds the end-to-end setup: `seed_profile.py` creates a throwaway
-sandbox account, and `fake_appview.py` stands in for an AppView. See
-`tests/e2e/README.md`.
+sandbox account, and `interact.py` makes one sandbox account notify another.
+See `tests/e2e/README.md`.
 
 ## Support
 

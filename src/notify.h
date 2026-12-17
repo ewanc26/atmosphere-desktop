@@ -1,4 +1,4 @@
-/* Replaces atmosphere_desktop/notify.py: new AT Protocol notifications shown as
+/* Replaces the Python notify module: new AT Protocol notifications shown as
  * freedesktop notifications, the poll cursor and the held state, quiet hours
  * and Do Not Disturb. Reads only: nothing is marked read on the account. The
  * notification server is org.freedesktop.Notifications on the session bus. */
@@ -14,7 +14,7 @@ G_BEGIN_DECLS
 #define AM_NOTIFY_MAX_INDIVIDUAL 4
 #define AM_NOTIFY_EPOCH "1970-01-01T00:00:00.000Z"
 #define AM_NOTIFY_HOLD_FRESH_SECONDS 3600
-#define AM_NOTIFY_STATE_FILE "notifications.json"  /* in the state directory (cli.py) */
+#define AM_NOTIFY_STATE_FILE "notifications.json"  /* in the state directory (the Python cli module) */
 #define AM_NOTIFY_BODY_MAX 300                    /* code points, as Python's body[:300] */
 #define AM_NOTIFY_APP_NAME "AT Protocol"
 #define AM_NOTIFY_DESKTOP_ENTRY "uk.ewancroft.AtmosphereDesktop"

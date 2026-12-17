@@ -1,4 +1,4 @@
-/* One-way sync: the public AT Protocol profile to the local account. See sync.py's
+/* One-way sync: the public AT Protocol profile to the local account. See the Python sync module's
  * module comment for the rules; the C port keeps them. The module is handed only the
  * read side of the atproto client and the AccountsService setters, so nothing here
  * can write to a repository. */

@@ -1,4 +1,4 @@
-/* Replaces atmosphere_desktop/daemon.py: the background service on a GMainLoop,
+/* Replaces the Python daemon module: the background service on a GMainLoop,
  * exporting the GNOME search provider and KRunner interfaces on the session bus,
  * and polling notifications when they are on. Search only sends queries the user
  * marked with @. The daemon reads and notifies only: it never writes to an account. */

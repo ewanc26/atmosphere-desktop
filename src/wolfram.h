@@ -1,6 +1,6 @@
-/* Replaces atmosphere_desktop/wolfram.py. The C code links libwolfram directly
+/* Replaces the Python wolfram module. The C code links libwolfram directly
  * (the wolfram headers), so this header declares only the availability check. Every
- * other binding in wolfram.py is a ctypes wrapper that the port drops. */
+ * other binding in the Python wolfram module is a ctypes wrapper that the port drops. */
 #pragma once
 
 #include <glib.h>

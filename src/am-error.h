@@ -1,7 +1,7 @@
 /* Shared GError domain for the C port (docs/c-rewrite-plan.md). Each code
  * stands for one Python exception class, so a ported module reports the same
  * failure the Python version raised. Replaces the exception classes in every
- * atmosphere_desktop Python module. */
+ * Python module. */
 #pragma once
 
 #include <glib.h>

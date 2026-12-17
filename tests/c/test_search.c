@@ -1,4 +1,4 @@
-/* Tests for the C search module (src/search.c), ported from tests/test_desktop.py
+/* Tests for the C search module (src/search.c), ported from the Python desktop tests
  * (class Search). The AppView is a local fake on 127.0.0.1 (am-fake-server), never
  * the public one. The D-Bus cases need the private bus (tests/c/private-bus.sh) and
  * skip without it. */

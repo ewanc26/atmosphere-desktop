@@ -1,5 +1,5 @@
-/* Replaces atmosphere_desktop/__main__.py (the module entry point). The package
- * version in atmosphere_desktop/__init__.py is already provided by version.h. */
+/* Replaces the Python __main__ module (the module entry point). The package
+ * version in the Python __init__ module is already provided by version.h. */
 #pragma once
 
 #include <glib.h>

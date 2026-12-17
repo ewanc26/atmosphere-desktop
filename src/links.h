@@ -1,4 +1,4 @@
-/* Replaces atmosphere_desktop/links.py: at:// and at:space/ links, web URLs
+/* Replaces the Python links module: at:// and at:space/ links, web URLs
  * and opening https links. Parsing goes through libwolfram. */
 #pragma once
 
