@@ -30,6 +30,7 @@ struct _AmSession
 static gboolean is_network (wf_status status);
 static gboolean is_temporary_http (long http_status);
 static gboolean renew (AmSession *session, GError **error);
+static const gchar *secret_string (GVariant *secret, const gchar *key);
 
 static AmSession *
 session_new (const AmAtprotoIdentity *ident, AmKeyring *store, const gchar *ca_file,
@@ -250,14 +251,60 @@ ensure_access (AmSession *session, GError **error)
   return TRUE;
 }
 
+/* Another process (the CLI or the daemon) may have rotated this account's tokens
+ * since this session loaded them. The keyring holds the newest pair, so take it
+ * before a refresh spends the refresh token. Returns TRUE when the refresh token
+ * changed. A missing or unreadable entry keeps the tokens held here (wolfram#368,
+ * atmosphere-desktop#40). */
+static gboolean
+adopt_stored_tokens (AmSession *session)
+{
+  GError *error = NULL;
+  GVariant *secret;
+  const gchar *access, *refresh;
+  gboolean changed = FALSE;
+
+  secret = am_keyring_load (session->store, session->did, &error);
+  if (secret == NULL)
+    {
+      g_clear_error (&error);
+      return FALSE;
+    }
+  refresh = secret_string (secret, "refreshJwt");
+  access = secret_string (secret, "accessJwt");
+  if (refresh != NULL && *refresh != '\0' && g_strcmp0 (refresh, session->refresh) != 0)
+    {
+      g_free (session->access);
+      g_free (session->refresh);
+      session->access = g_strdup (access ? access : "");
+      session->refresh = g_strdup (refresh);
+      changed = TRUE;
+    }
+  g_variant_unref (secret);
+  return changed;
+}
+
 /* Refresh the tokens, or create a new session with the password when the refresh
- * token is dead (_renew). A network failure is not a reason to fall back. */
+ * token is dead (_renew). A network failure is not a reason to fall back.
+ *
+ * A refused refresh is retried once with the keyring's tokens, when another
+ * process has rotated them in the meantime. Only then does the password sign-in
+ * run, so a stale copy cannot replace the account's newer tokens (#40). */
 static gboolean
 renew (AmSession *session, GError **error)
 {
-  if (session->refresh != NULL && *session->refresh != '\0')
+  guint attempt;
+
+  for (attempt = 0; attempt < 2; attempt++)
     {
       wf_status status;
+
+      if (attempt == 0)
+        adopt_stored_tokens (session);
+      else if (!adopt_stored_tokens (session))
+        break;
+      if (session->refresh == NULL || *session->refresh == '\0')
+        break;
 
       install_tokens (session);
       status = wf_session_refresh (session->wolfram);
@@ -267,8 +314,8 @@ renew (AmSession *session, GError **error)
           return save_tokens (session, error);
         }
       /* WF_ERR_AUTH means libwolfram has dropped the session: the refresh token
-       * is dead, so sign in again with the password. Any other failure keeps the
-       * session and must not send the password again. */
+       * is refused. Any other failure keeps the session and must not send the
+       * password again. */
       if (status != WF_ERR_AUTH)
         {
           long http = wf_session_last_http_status (session->wolfram);

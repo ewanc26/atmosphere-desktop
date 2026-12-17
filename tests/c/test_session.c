@@ -26,6 +26,7 @@ typedef struct
   const gchar *refresh_error;
   guint login_status;    /* when set, createSession fails with this status and login_error */
   const gchar *login_error;
+  AmKeyring *rotate_store; /* when set, a refused refresh saves the newest tokens here, as another process would */
 } FakePds;
 
 /* base64url without padding, as JWTs use it. */
@@ -122,6 +123,26 @@ handle_pds (const AmFakeRequest *request, AmFakeReply *reply, gpointer user_data
         {
           reply->status = 400;
           reply->body = g_strdup ("{\"error\":\"ExpiredToken\"}");
+          if (fake->rotate_store != NULL)
+            {
+              /* The other process rotated the tokens while this request was in
+               * flight: its newer pair is in the keyring now. */
+              GVariantBuilder builder;
+              GVariant *secret;
+              gchar *access = g_strdup_printf ("access%u", fake->tokens);
+              gchar *refresh = g_strdup_printf ("refresh%u", fake->tokens);
+
+              g_variant_builder_init (&builder, G_VARIANT_TYPE ("a{sv}"));
+              g_variant_builder_add (&builder, "{sv}", "password", g_variant_new_string (PASSWORD));
+              g_variant_builder_add (&builder, "{sv}", "accessJwt", g_variant_new_string (access));
+              g_variant_builder_add (&builder, "{sv}", "refreshJwt", g_variant_new_string (refresh));
+              secret = g_variant_ref_sink (g_variant_builder_end (&builder));
+              g_assert_true (am_keyring_save (fake->rotate_store, DID, secret, NULL));
+              g_variant_unref (secret);
+              g_free (access);
+              g_free (refresh);
+              fake->rotate_store = NULL;
+            }
         }
       else
         {
@@ -355,6 +376,107 @@ test_dead_refresh_token_falls_back_to_password (SessionFixture *f, gconstpointer
   g_variant_unref (result);
   g_free (expired);
   am_session_free (session);
+}
+
+/* Two processes hold one account's tokens (#40). The first renews, which rotates
+ * the refresh token. The second still holds the old one, so its refresh is
+ * refused. It must take the keyring's newer tokens and refresh again, not sign
+ * in with the password and overwrite them. */
+static void
+test_stale_copy_takes_the_keyring_tokens (SessionFixture *f, gconstpointer unused)
+{
+  GError *error = NULL;
+  AmSession *login, *cli, *daemon;
+  GVariant *body, *result;
+  gchar *record, *refresh;
+
+  (void) unused;
+  login = am_session_login (&f->ident, f->store, PASSWORD, NULL, AM_SESSION_DEFAULT_APPVIEW, &error);
+  g_assert_no_error (error);
+  am_session_free (login);
+  cli = am_session_open (&f->ident, f->store, AM_ATPROTO_DEFAULT_PLC_URL, NULL,
+                         AM_SESSION_DEFAULT_APPVIEW, &error);
+  g_assert_no_error (error);
+  daemon = am_session_open (&f->ident, f->store, AM_ATPROTO_DEFAULT_PLC_URL, NULL,
+                            AM_SESSION_DEFAULT_APPVIEW, &error);
+  g_assert_no_error (error);
+
+  record = g_strdup_printf ("{'repo': <'%s'>, 'collection': <'x.y'>, 'record': <@a{sv} {}>}", DID);
+  body = g_variant_parse (G_VARIANT_TYPE ("a{sv}"), record, NULL, NULL, &error);
+  g_assert_no_error (error);
+
+  /* The CLI renews first, so the keyring moves to refresh2. */
+  f->fake.expire_access = TRUE;
+  result = am_session_call (cli, "com.atproto.repo.createRecord", NULL, body, NULL, &error);
+  g_assert_no_error (error);
+  g_variant_unref (result);
+
+  /* The daemon's access token has expired too. Its copy holds refresh1. */
+  f->fake.expire_access = TRUE;
+  result = am_session_call (daemon, "com.atproto.repo.createRecord", NULL, body, NULL, &error);
+  g_assert_no_error (error);
+  g_variant_unref (result);
+
+  /* One sign-in in total: the password was not sent again. */
+  g_assert_cmpuint (count_calls (f->server, "com.atproto.server.createSession"), ==, 1);
+  /* One refresh each. The daemon takes refresh2 from the keyring before it
+   * refreshes, so it never sends the stale refresh1. */
+  g_assert_cmpuint (count_calls (f->server, "com.atproto.server.refreshSession"), ==, 2);
+  refresh = stored_string (f->store, "refreshJwt");
+  g_assert_cmpstr (refresh, ==, "refresh3");
+  g_free (refresh);
+  g_assert_cmpuint (f->fake.records, ==, 2);
+
+  g_variant_unref (body);
+  g_free (record);
+  am_session_free (cli);
+  am_session_free (daemon);
+}
+
+/* The other process rotates the tokens while this refresh is in flight: the
+ * first refresh is refused, but the keyring now holds newer tokens. The retry
+ * takes them and succeeds, without a password sign-in (#40). */
+static void
+test_refused_refresh_retries_with_the_keyring_tokens (SessionFixture *f, gconstpointer unused)
+{
+  GError *error = NULL;
+  AmSession *login, *daemon;
+  GVariant *body, *result;
+  gchar *record, *refresh;
+
+  (void) unused;
+  login = am_session_login (&f->ident, f->store, PASSWORD, NULL, AM_SESSION_DEFAULT_APPVIEW, &error);
+  g_assert_no_error (error);
+  am_session_free (login);
+  daemon = am_session_open (&f->ident, f->store, AM_ATPROTO_DEFAULT_PLC_URL, NULL,
+                            AM_SESSION_DEFAULT_APPVIEW, &error);
+  g_assert_no_error (error);
+
+  /* Server-side: refresh2 is valid now, and the keyring gets it only when the
+   * daemon's first refresh is refused. */
+  f->fake.tokens = 2;
+  f->fake.rotate_store = f->store;
+  f->fake.expire_access = TRUE;
+
+  record = g_strdup_printf ("{'repo': <'%s'>, 'collection': <'x.y'>, 'record': <@a{sv} {}>}", DID);
+  body = g_variant_parse (G_VARIANT_TYPE ("a{sv}"), record, NULL, NULL, &error);
+  g_assert_no_error (error);
+  result = am_session_call (daemon, "com.atproto.repo.createRecord", NULL, body, NULL, &error);
+  g_assert_no_error (error);
+  g_assert_nonnull (result);
+
+  g_assert_cmpuint (count_calls (f->server, "com.atproto.server.createSession"), ==, 1);
+  /* The refused refresh with refresh1, then the retry with refresh2. */
+  g_assert_cmpuint (count_calls (f->server, "com.atproto.server.refreshSession"), ==, 2);
+  refresh = stored_string (f->store, "refreshJwt");
+  g_assert_cmpstr (refresh, ==, "refresh3");
+  g_free (refresh);
+  g_assert_cmpuint (f->fake.records, ==, 1);
+
+  g_variant_unref (result);
+  g_variant_unref (body);
+  g_free (record);
+  am_session_free (daemon);
 }
 
 /* A transient refresh failure keeps the session and must not send the password again. */
@@ -608,6 +730,10 @@ main (int argc, char **argv)
               test_expired_token_is_refreshed_once, fixture_teardown);
   g_test_add ("/session/call/dead-refresh-token-falls-back-to-password", SessionFixture, NULL,
               fixture_setup, test_dead_refresh_token_falls_back_to_password, fixture_teardown);
+  g_test_add ("/session/call/stale-copy-takes-the-keyring-tokens", SessionFixture, NULL, fixture_setup,
+              test_stale_copy_takes_the_keyring_tokens, fixture_teardown);
+  g_test_add ("/session/call/refused-refresh-retries-with-the-keyring-tokens", SessionFixture, NULL,
+              fixture_setup, test_refused_refresh_retries_with_the_keyring_tokens, fixture_teardown);
   g_test_add ("/session/call/rate-limited-refresh-does-not-fall-back", SessionFixture, NULL, fixture_setup,
               test_rate_limited_refresh_does_not_fall_back, fixture_teardown);
   g_test_add ("/session/call/server-error-refresh-does-not-fall-back", SessionFixture, NULL, fixture_setup,

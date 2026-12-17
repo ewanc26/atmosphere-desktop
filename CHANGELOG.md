@@ -302,6 +302,14 @@ is in `meson.build` and printed by
 
 ### Fixed
 
+- The CLI and the daemon no longer break each other's app-password session (#40).
+  Before refreshing, a session reads the newest tokens from the keyring, so a
+  process with a stale copy uses the tokens another process rotated. A refused
+  refresh is retried once with the keyring's tokens before the password is used
+  again. Until now a stale copy could refresh with a dead token and sign in
+  again, which replaced the account's tokens. Libwolfram's non-rotating
+  `wf_session_restore` (wolfram#368) is available for a later move of the app
+  onto `wf_session`.
 - The C tests no longer depend on the umask or on running as a non-root user.
   Plugin manifests the tests write are set to mode 0644, and the root-only skips
   in the sync tests return after skipping instead of running the test.
