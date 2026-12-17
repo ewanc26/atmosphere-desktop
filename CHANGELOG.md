@@ -8,6 +8,22 @@ is in `meson.build` and printed by
 
 ### Added
 
+- Plugins (#89, the loader and protocol 1). A plugin is an executable in
+  `$XDG_DATA_HOME/atmosphere-desktop/plugins` with a `NAME.json` manifest,
+  enabled by name with `"plugins"` in the config. It runs as a separate process
+  with an empty environment, so it never sees credentials, tokens, DIDs or the
+  session, and it has no network of its own. Protocol 1 has one hook: a
+  notification decision (`kind`, `author` handle and `text` in; `keep` or `drop`
+  out). A plugin can only drop a notification, and the check runs after the
+  mute, block and muted-word checks. The loader refuses a missing manifest, an
+  unknown protocol, a symlink out of the directory, a file that is not
+  executable, and a group- or world-writable file. A plugin that times out
+  (2 seconds), crashes, exits non-zero or replies badly is disabled for the
+  session and the notification is kept. The example plugin in
+  `examples/plugins/word-filter` is built only for the tests. Tests are in
+  `tests/c/test_plugin.c` and `/notify/poll/plugin-drop-not-shown`. See
+  `docs/plugins.md`.
+
 - Muted and blocked accounts (#51). The daemon loads the mute and block lists
   when it opens your session, and refreshes them every 15 minutes on a timer
   (`AM_NOTIFY_ACCOUNTS_REFRESH_SECONDS`). A failed refresh keeps the last good
