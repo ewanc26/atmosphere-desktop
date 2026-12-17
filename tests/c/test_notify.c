@@ -1632,8 +1632,8 @@ static const MutedWordCase MUTED_WORD_CASES[] = {
 
 /* Muted words drop mentions, replies and quotes before they are shown, as the mute and
  * block lists do, and the cursor still moves past them. The post text is "hello
- * <b>there</b>" as the fake sends it, so the word is "there" with punctuation at its
- * ends. */
+ * there, friend": the word "there" is followed by a comma, which is punctuation at
+ * its end and does not stop it matching. */
 static void
 test_muted_words_drop_matching_notifications (void)
 {
@@ -1655,7 +1655,8 @@ test_muted_words_drop_matching_notifications (void)
 
         /* The first poll only sets the cursor; then one post arrives. */
         g_assert_cmpint (poll_notes (&f, g_strdup (""), FALSE, FALSE, NULL, NULL), ==, 0);
-        note_json = note_text (REASONS[r], 1, OTHER, viewer, "hello <b>there</b>");
+        note_json = note_text (REASONS[r], 1, OTHER, viewer, "hello there, friend");
+        g_test_message ("%s, %s", REASONS[r], k->name);
         g_assert_cmpint (poll_notes (&f, note_json, FALSE, FALSE, NULL, NULL), ==, k->hidden ? 0 : 1);
         g_assert_cmpuint (f.shown->len, ==, k->hidden ? 0 : 1);
 
