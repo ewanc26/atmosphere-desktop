@@ -4,9 +4,12 @@
  * The bus cases need the private bus (tests/c/private-bus.sh) and skip without it. */
 #include <string.h>
 #include <glib.h>
+#include <glib/gstdio.h>
 #include <gio/gio.h>
 
 #include "daemon.h"
+#include "links.h"
+#include "plugin.h"
 #include "search.h"
 #include "am-error.h"
 #include "am-fake-server.h"
@@ -15,6 +18,7 @@
 #define DID "did:plc:aaaaaaaaaaaaaaaaaaaaaaaa"
 #define WEB_CLIENT "https://bsky.app"
 #define PROFILE_URL WEB_CLIENT "/profile/" DID
+#define PLUGIN_URI "at://alice.test/app.bsky.feed.post/3kabc"
 
 /* A realistic AppView reply, with one entry that must be dropped (no handle). */
 #define TYPEAHEAD_JSON "{\"actors\":[" \
@@ -33,6 +37,7 @@ typedef struct
   gint overlaps;        /* times a job started while another was in flight */
   GMutex lock;
   GPtrArray *opened;    /* URLs the daemon asked to open, guarded by lock */
+  AmPlugins *plugins;   /* borrowed by the daemon: NULL unless a case loads some */
 } Fixture;
 
 static gboolean
@@ -317,6 +322,7 @@ run_fixture_refresh (Fixture *f, AmDaemonPollFunc poll, AmDaemonRefreshFunc refr
   config.open = record_open;
   config.open_data = f;
   config.idle_exit_seconds = idle_exit_seconds;
+  config.plugins = f->plugins;
   f->daemon = am_daemon_new (&config, &error);
   g_assert_no_error (error);
   g_assert_nonnull (f->daemon);
@@ -350,6 +356,116 @@ test_bus_search_and_open (void)
   if (!have_private_bus ())
     g_test_skip ("needs the private session bus (tests/c/private-bus.sh)");
   run_fixture (&f, NULL, 600, bus_body);
+}
+
+/* The plugin writes this file each time it runs, so a case can tell whether it was asked. */
+static gchar *plugin_ran;
+
+/* The search hook on the bus: a plugin's rows come after the built-in ones, a plugin's broken
+ * row is dropped, an unmarked query runs no plugin, and a plugin row opens its record. */
+static void
+plugin_bus_body (gpointer user_data)
+{
+  Fixture *f = user_data;
+  g_autoptr (GDBusConnection) conn = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, NULL);
+  g_autoptr (GError) error = NULL;
+  g_autofree gchar *expected = NULL;
+  g_auto (GStrv) ids = NULL;
+  const gchar *none[] = { NULL };
+  const gchar *plugin_ids[] = { PLUGIN_URI, NULL };
+
+  g_assert_nonnull (conn);
+  wait_for_daemon (conn);
+
+  ids = gnome_ids (conn, "GetInitialResultSet", "alice");
+  expect_ids (ids, NULL);
+  g_clear_pointer (&ids, g_strfreev);
+  g_assert_false (g_file_test (plugin_ran, G_FILE_TEST_EXISTS));
+
+  ids = gnome_ids (conn, "GetInitialResultSet", "@alice");
+  g_assert_cmpuint (g_strv_length (ids), ==, 2);
+  g_assert_cmpstr (ids[0], ==, DID);
+  g_assert_cmpstr (ids[1], ==, PLUGIN_URI);
+  g_clear_pointer (&ids, g_strfreev);
+
+  {
+    g_autoptr (GVariant) reply = call (conn, AM_DAEMON_GNOME_PATH, GNOME_IFACE, "GetResultMetas",
+                                       g_variant_new ("(^as)", plugin_ids), "(aa{sv})");
+    g_autoptr (GVariant) metas = g_variant_get_child_value (reply, 0);
+    g_autoptr (GVariant) meta = NULL;
+    const gchar *name = NULL, *description = NULL;
+
+    g_assert_cmpuint (g_variant_n_children (metas), ==, 1);
+    meta = g_variant_get_child_value (metas, 0);
+    g_assert_true (g_variant_lookup (meta, "name", "&s", &name));
+    g_assert_true (g_variant_lookup (meta, "description", "&s", &description));
+    g_assert_cmpstr (name, ==, "Plugin row");
+    g_assert_cmpstr (description, ==, "from a plugin");
+  }
+
+  {
+    g_autoptr (GVariant) reply = call (conn, AM_DAEMON_KRUNNER_PATH, KRUNNER_IFACE, "Match",
+                                       g_variant_new ("(s)", "@alice"), "(a(sssida{sv}))");
+    g_autoptr (GVariant) rows = g_variant_get_child_value (reply, 0);
+    g_autoptr (GVariant) first = NULL;
+    g_autoptr (GVariant) second = NULL;
+    const gchar *id = NULL;
+    gdouble first_rank = 0, second_rank = 0;
+
+    g_assert_cmpuint (g_variant_n_children (rows), ==, 2);
+    first = g_variant_get_child_value (rows, 0);
+    second = g_variant_get_child_value (rows, 1);
+    g_variant_get_child (first, 4, "d", &first_rank);
+    g_variant_get_child (second, 4, "d", &second_rank);
+    g_variant_get_child (second, 0, "&s", &id);
+    g_assert_cmpstr (id, ==, PLUGIN_URI);
+    g_assert_cmpfloat (first_rank, >, second_rank);
+  }
+
+  g_variant_unref (call (conn, AM_DAEMON_GNOME_PATH, GNOME_IFACE, "ActivateResult",
+                         g_variant_new ("(s^asu)", PLUGIN_URI, none, 0u), "()"));
+  expected = am_links_web_url (PLUGIN_URI, WEB_CLIENT, &error);
+  g_assert_no_error (error);
+  g_mutex_lock (&f->lock);
+  g_assert_cmpuint (f->opened->len, ==, 1);
+  g_assert_cmpstr (g_ptr_array_index (f->opened, 0), ==, expected);
+  g_mutex_unlock (&f->lock);
+}
+
+static void
+test_bus_plugin_rows (void)
+{
+  Fixture f = { 0 };
+  g_autofree gchar *dir = g_dir_make_tmp ("am-daemon-plugin-XXXXXX", NULL);
+  g_autofree gchar *path = g_build_filename (dir, "finder", NULL);
+  g_autofree gchar *manifest = g_strconcat (path, ".json", NULL);
+  g_autofree gchar *script = NULL;
+  const gchar *enabled[] = { "finder", NULL };
+
+  if (!have_private_bus ())
+    {
+      g_test_skip ("needs the private session bus (tests/c/private-bus.sh)");
+      return;
+    }
+  plugin_ran = g_build_filename (dir, "ran", NULL);
+  script = g_strdup_printf ("#!/bin/sh\necho x >> '%s'\nread line\necho '{\"protocol\":1,\"results\":["
+                            "{\"title\":\"Plugin row\",\"subtitle\":\"from a plugin\",\"uri\":\"%s\"},"
+                            "{\"title\":\"Broken\",\"subtitle\":\"x\",\"uri\":\"not-a-uri\"}]}'\n",
+                            plugin_ran, PLUGIN_URI);
+  g_assert_true (g_file_set_contents (path, script, -1, NULL));
+  g_assert_cmpint (g_chmod (path, 0755), ==, 0);
+  g_assert_true (g_file_set_contents (manifest, "{\"name\":\"finder\",\"protocol\":1,\"hooks\":[\"search\"]}", -1, NULL));
+  f.plugins = am_plugins_load (dir, enabled, 0);
+  g_assert_true (am_plugins_is_active (f.plugins, "finder"));
+
+  run_fixture (&f, NULL, 600, plugin_bus_body);
+  am_plugins_free (f.plugins);
+  g_assert_true (g_file_test (plugin_ran, G_FILE_TEST_EXISTS));
+  g_remove (plugin_ran);
+  g_clear_pointer (&plugin_ran, g_free);
+  g_remove (path);
+  g_remove (manifest);
+  g_rmdir (dir);
 }
 
 static void
@@ -515,6 +631,7 @@ main (int argc, char **argv)
   g_test_init (&argc, &argv, NULL);
   g_test_add_func ("/daemon/config-and-retry", test_config_and_retry);
   g_test_add_func ("/daemon/bus-search-and-open", test_bus_search_and_open);
+  g_test_add_func ("/daemon/bus-plugin-rows", test_bus_plugin_rows);
   g_test_add_func ("/daemon/notifications-poll", test_notifications_poll);
   g_test_add_func ("/daemon/idle-quit", test_idle_quit_without_notifications);
   g_test_add_func ("/daemon/name-taken-exits", test_name_taken_exits);

@@ -242,7 +242,7 @@ example_word_filter = executable('word-filter', 'examples/plugins/word-filter/wo
 test_plugin = executable('test_plugin', 'tests/c/test_plugin.c',
   link_with: am_core,
   include_directories: src_inc,
-  dependencies: [glib_dep, gio_dep, json_glib_dep])
+  dependencies: [glib_dep, gio_dep, json_glib_dep, wolfram_dep])
 test('C plugin', test_plugin,
   args: [example_word_filter.full_path(),
          meson.project_source_root() / 'examples' / 'plugins' / 'word-filter' / 'word-filter.json'],

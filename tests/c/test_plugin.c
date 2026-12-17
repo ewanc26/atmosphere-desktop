@@ -473,6 +473,250 @@ test_payload_has_no_credential_keys (void)
   g_free (dir);
 }
 
+/* ----- the search hook --------------------------------------------------- */
+
+#define SEARCH_MANIFEST "{\"name\":\"finder\",\"protocol\":1,\"hooks\":[\"search\"]}"
+#define GOOD_URI "at://alice.test/app.bsky.feed.post/3kabc"
+
+/* Without an @ the query never reaches a plugin: no process is started, so the plugin's
+ * request file is never written. With an @ it is, and the query is the text after it. */
+static void
+test_search_without_at_never_reaches_plugin (void)
+{
+  gchar *dir = make_tmp ();
+  gchar *request_path = g_build_filename (dir, "request", NULL);
+  gchar *script = g_strdup_printf ("#!/bin/sh\ncat > '%s'\necho '{\"protocol\":1,\"results\":[]}'\n", request_path);
+  AmPlugins *plugins;
+  GPtrArray *rows;
+  gchar *contents = NULL;
+  JsonParser *parser;
+  JsonObject *obj;
+
+  write_plugin (dir, "finder", script, SEARCH_MANIFEST, 0755);
+  plugins = load_one (dir, "finder", 0);
+
+  rows = am_plugins_search (plugins, "alice");
+  g_assert_cmpuint (rows->len, ==, 0);
+  g_ptr_array_unref (rows);
+  rows = am_plugins_search (plugins, "  alice  ");
+  g_assert_cmpuint (rows->len, ==, 0);
+  g_ptr_array_unref (rows);
+  rows = am_plugins_search (plugins, "@");
+  g_assert_cmpuint (rows->len, ==, 0);
+  g_ptr_array_unref (rows);
+  g_assert_false (g_file_test (request_path, G_FILE_TEST_EXISTS));
+  g_assert_true (am_plugins_is_active (plugins, "finder"));
+
+  /* The positive control: the same plugin is reached by a marked query. */
+  rows = am_plugins_search (plugins, "@alice");
+  g_assert_cmpuint (rows->len, ==, 0);
+  g_ptr_array_unref (rows);
+  g_assert_true (g_file_get_contents (request_path, &contents, NULL, NULL));
+  parser = json_parser_new ();
+  g_assert_true (json_parser_load_from_data (parser, contents, -1, NULL));
+  obj = json_node_get_object (json_parser_get_root (parser));
+  g_assert_cmpint ((gint) json_object_get_size (obj), ==, 3);
+  g_assert_cmpstr (json_object_get_string_member (obj, "hook"), ==, AM_PLUGIN_HOOK_SEARCH);
+  g_assert_cmpstr (json_object_get_string_member (obj, "query"), ==, "alice");
+  g_object_unref (parser);
+  g_free (contents);
+
+  am_plugins_free (plugins);
+  g_free (script);
+  g_free (request_path);
+  remove_tree (dir);
+  g_free (dir);
+}
+
+/* A row whose URI does not parse as at:// is dropped; the valid row is kept, and the plugin
+ * stays active (a bad row is not a bad reply). */
+static void
+test_search_drops_invalid_uri_rows (void)
+{
+  gchar *dir = make_tmp ();
+  gchar *script = g_strdup_printf ("#!/bin/sh\nread line\necho '{\"protocol\":1,\"results\":["
+                                   "{\"title\":\"Good\",\"subtitle\":\"kept\",\"uri\":\"%s\"},"
+                                   "{\"title\":\"Not a URI\",\"subtitle\":\"x\",\"uri\":\"not-a-uri\"},"
+                                   "{\"title\":\"Web\",\"subtitle\":\"x\",\"uri\":\"https://example.com/x\"},"
+                                   "{\"subtitle\":\"no title\",\"uri\":\"%s\"}]}'\n",
+                                   GOOD_URI, GOOD_URI);
+  AmPlugins *plugins;
+  GPtrArray *rows;
+  AmPluginRow *row;
+
+  write_plugin (dir, "finder", script, SEARCH_MANIFEST, 0755);
+  plugins = load_one (dir, "finder", 0);
+  rows = am_plugins_search (plugins, "@alice");
+  g_assert_cmpuint (rows->len, ==, 1);
+  row = g_ptr_array_index (rows, 0);
+  g_assert_cmpstr (row->uri, ==, GOOD_URI);
+  g_assert_cmpstr (row->title, ==, "Good");
+  g_assert_cmpstr (row->subtitle, ==, "kept");
+  g_ptr_array_unref (rows);
+  g_assert_true (am_plugins_is_active (plugins, "finder"));
+
+  am_plugins_free (plugins);
+  g_free (script);
+  remove_tree (dir);
+  g_free (dir);
+}
+
+/* A search plugin that times out is disabled, and its rows are not added; the next search
+ * does not start it again. */
+static void
+test_search_timeout_disables_plugin (void)
+{
+  gchar *dir = make_tmp ();
+  gchar *count = g_build_filename (dir, "count", NULL);
+  gchar *script = g_strdup_printf ("#!/bin/sh\necho x >> '%s'\nsleep 10\n", count);
+  AmPlugins *plugins;
+  GPtrArray *rows;
+  gint64 start;
+  gchar *contents = NULL;
+
+  write_plugin (dir, "slow", script, "{\"name\":\"slow\",\"protocol\":1,\"hooks\":[\"search\"]}", 0755);
+  plugins = load_one (dir, "slow", 200);
+  start = g_get_monotonic_time ();
+  rows = am_plugins_search (plugins, "@hello");
+  g_assert_cmpuint (rows->len, ==, 0);
+  g_ptr_array_unref (rows);
+  g_assert_cmpint (g_get_monotonic_time () - start, <, 5 * G_USEC_PER_SEC);
+  g_assert_false (am_plugins_is_active (plugins, "slow"));
+
+  rows = am_plugins_search (plugins, "@again");
+  g_assert_cmpuint (rows->len, ==, 0);
+  g_ptr_array_unref (rows);
+  g_assert_true (g_file_get_contents (count, &contents, NULL, NULL));
+  g_assert_cmpstr (contents, ==, "x\n");
+  g_free (contents);
+
+  am_plugins_free (plugins);
+  g_free (script);
+  g_free (count);
+  remove_tree (dir);
+  g_free (dir);
+}
+
+/* ----- the post hook ----------------------------------------------------- */
+
+#define POST_MANIFEST "{\"name\":\"poster\",\"protocol\":1,\"hooks\":[\"post\"]}"
+
+/* The post request has exactly kind, text and uri (with protocol and hook), and none of the
+ * session's credentials: the plugin's environment does not hold the secret either. */
+static void
+test_post_payload_has_no_credential_keys (void)
+{
+  gchar *dir = make_tmp ();
+  gchar *payload_path = g_build_filename (dir, "payload.json", NULL);
+  gchar *env_path = g_build_filename (dir, "env.txt", NULL);
+  gchar *script = g_strdup_printf ("#!/bin/sh\ncat > '%s'\nenv > '%s'\necho '{\"protocol\":1,\"status\":\"ok\"}'\n",
+                                   payload_path, env_path);
+  const gchar *allowed[] = { "protocol", "hook", "kind", "text", "uri", NULL };
+  const gchar *banned[] = { "token", "jwt", "password", "secret", "credential", "did", "session",
+                            "refresh", "access", "dpop", "key", "handle", NULL };
+  AmPluginPost post = { "post", "hello from the app", GOOD_URI };
+  AmPlugins *plugins;
+  gchar *payload = NULL, *env = NULL;
+  JsonParser *parser;
+  JsonObject *obj;
+  GList *members, *l;
+  gsize j;
+
+  g_setenv (SECRET_ENV, SECRET_VALUE, TRUE);
+  write_plugin (dir, "poster", script, POST_MANIFEST, 0755);
+  plugins = load_one (dir, "poster", 0);
+  am_plugins_post (plugins, &post);
+  am_plugins_free (plugins);
+  g_unsetenv (SECRET_ENV);
+
+  g_assert_true (g_file_get_contents (payload_path, &payload, NULL, NULL));
+  parser = json_parser_new ();
+  g_assert_true (json_parser_load_from_data (parser, payload, -1, NULL));
+  obj = json_node_get_object (json_parser_get_root (parser));
+  g_assert_cmpint ((gint) json_object_get_size (obj), ==, 5);
+  members = json_object_get_members (obj);
+  for (l = members; l != NULL; l = l->next)
+    {
+      const gchar *key = l->data;
+      gboolean known = FALSE;
+
+      for (j = 0; allowed[j] != NULL; j++)
+        if (strcmp (key, allowed[j]) == 0)
+          known = TRUE;
+      g_assert_true (known);
+      for (j = 0; banned[j] != NULL; j++)
+        g_assert_null (strstr (key, banned[j]));
+    }
+  g_list_free (members);
+  g_assert_cmpint ((gint) json_object_get_int_member (obj, "protocol"), ==, AM_PLUGIN_PROTOCOL);
+  g_assert_cmpstr (json_object_get_string_member (obj, "hook"), ==, AM_PLUGIN_HOOK_POST);
+  g_assert_cmpstr (json_object_get_string_member (obj, "kind"), ==, "post");
+  g_assert_cmpstr (json_object_get_string_member (obj, "text"), ==, "hello from the app");
+  g_assert_cmpstr (json_object_get_string_member (obj, "uri"), ==, GOOD_URI);
+  g_object_unref (parser);
+
+  g_assert_true (g_file_get_contents (env_path, &env, NULL, NULL));
+  g_assert_null (strstr (env, SECRET_VALUE));
+  g_assert_null (strstr (payload, SECRET_VALUE));
+
+  g_free (env);
+  g_free (payload);
+  g_free (script);
+  g_free (env_path);
+  g_free (payload_path);
+  remove_tree (dir);
+  g_free (dir);
+}
+
+/* The hook is read-only: a reply that tries to change the post (another URI, new text,
+ * a cancel) changes nothing, the event the host passed is untouched, and an "error" status
+ * keeps the plugin active. */
+static void
+test_post_reply_cannot_change_post (void)
+{
+  gchar *dir = make_tmp ();
+  gchar *script = g_strdup_printf ("#!/bin/sh\nread line\necho '{\"protocol\":1,\"status\":\"error\","
+                                   "\"uri\":\"at://mallory.test/app.bsky.feed.post/x\",\"text\":\"changed\","
+                                   "\"cancel\":true,\"delete\":true}'\n");
+  gchar *text = g_strdup ("the original text");
+  gchar *uri = g_strdup (GOOD_URI);
+  AmPluginPost post = { "post", text, uri };
+  AmPlugins *plugins;
+
+  write_plugin (dir, "poster", script, POST_MANIFEST, 0755);
+  plugins = load_one (dir, "poster", 0);
+  am_plugins_post (plugins, &post);
+  g_assert_cmpstr (post.uri, ==, GOOD_URI);
+  g_assert_cmpstr (post.text, ==, "the original text");
+  g_assert_cmpstr (post.kind, ==, "post");
+  g_assert_true (am_plugins_is_active (plugins, "poster"));
+
+  am_plugins_free (plugins);
+  g_free (uri);
+  g_free (text);
+  g_free (script);
+  remove_tree (dir);
+  g_free (dir);
+}
+
+/* A post reply without a status of ok or error is a bad reply: the plugin is disabled. */
+static void
+test_post_bad_reply_disables_plugin (void)
+{
+  gchar *dir = make_tmp ();
+  AmPluginPost post = { "post", "hello", GOOD_URI };
+  AmPlugins *plugins;
+
+  write_plugin (dir, "poster", "#!/bin/sh\nread line\necho '{\"protocol\":1,\"status\":\"maybe\"}'\n", POST_MANIFEST, 0755);
+  plugins = load_one (dir, "poster", 0);
+  am_plugins_post (plugins, &post);
+  g_assert_false (am_plugins_is_active (plugins, "poster"));
+
+  am_plugins_free (plugins);
+  remove_tree (dir);
+  g_free (dir);
+}
+
 /* ----- the example plugin ------------------------------------------------ */
 
 static void
@@ -545,6 +789,12 @@ main (int argc, char **argv)
   g_test_add_func ("/plugin/failure/crash-does-not-crash-host", test_crashing_plugin_does_not_crash_host);
   g_test_add_func ("/plugin/failure/bad-replies-disable", test_bad_replies_disable_plugin);
   g_test_add_func ("/plugin/payload/no-credential-keys", test_payload_has_no_credential_keys);
+  g_test_add_func ("/plugin/search/without-at-never-reaches-plugin", test_search_without_at_never_reaches_plugin);
+  g_test_add_func ("/plugin/search/drops-invalid-uri-rows", test_search_drops_invalid_uri_rows);
+  g_test_add_func ("/plugin/search/timeout-disables", test_search_timeout_disables_plugin);
+  g_test_add_func ("/plugin/post/payload-has-no-credential-keys", test_post_payload_has_no_credential_keys);
+  g_test_add_func ("/plugin/post/reply-cannot-change-post", test_post_reply_cannot_change_post);
+  g_test_add_func ("/plugin/post/bad-reply-disables", test_post_bad_reply_disables_plugin);
   g_test_add_func ("/plugin/example/drops-the-matching-case", test_example_plugin_drops_the_matching_case);
   g_test_add_func ("/plugin/paths/default-dir", test_default_dir_is_under_the_data_dir);
 

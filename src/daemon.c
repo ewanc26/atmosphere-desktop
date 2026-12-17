@@ -5,11 +5,13 @@
 
 #include "atproto.h"
 #include "links.h"
+#include "plugin.h"
 #include "search.h"
 
 /* The searcher is not thread-safe, so searches run one at a time on a single worker,
  * and the daemon keeps its own actor cache on the main thread (Python's Daemon used
- * the searcher's cache directly, under the GIL). */
+ * the searcher's cache directly, under the GIL). Plugin rows (plugin.h) are kept the
+ * same way, by their at:// URI, in plugin_rows. */
 
 typedef enum
 {
@@ -23,7 +25,9 @@ typedef struct
   GDBusMethodInvocation *invocation;  /* owned */
   SearchKind kind;
   gchar *text;                        /* owned: the query, already gated by @ */
+  gchar *terms;                       /* owned: the terms as typed, gated by the plugins */
   GPtrArray *actors;                  /* the worker's result */
+  GPtrArray *rows;                    /* the plugins' rows (AmPluginRow *) */
   GError *error;                      /* the worker's failure */
 } SearchJob;
 
@@ -50,7 +54,9 @@ struct _AmDaemon
   gpointer open_data;
   guint idle_exit_seconds;
 
+  AmPlugins *plugins;                 /* borrowed: the search hook; NULL: none */
   GHashTable *cache;                  /* DID -> a{sv} actor (GVariant, owned); main thread only */
+  GHashTable *plugin_rows;            /* at:// URI -> (ss) title and subtitle (GVariant, owned); main thread only */
   GMainContext *context;
   GMainLoop *loop;
   GThreadPool *search_pool;
@@ -121,7 +127,9 @@ am_daemon_new (const AmDaemonConfig *config, GError **error)
   d->open = config->open;
   d->open_data = config->open_data;
   d->idle_exit_seconds = config->idle_exit_seconds != 0 ? config->idle_exit_seconds : AM_DAEMON_IDLE_EXIT_SECONDS;
+  d->plugins = config->plugins;
   d->cache = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, (GDestroyNotify) g_variant_unref);
+  d->plugin_rows = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, (GDestroyNotify) g_variant_unref);
   d->context = g_main_context_new ();
   d->loop = g_main_loop_new (d->context, FALSE);
   d->gnome_iface = interface_from_xml (am_search_gnome_xml (), "org.gnome.Shell.SearchProvider2", error);
@@ -149,6 +157,7 @@ am_daemon_free (AmDaemon *d)
   if (d->krunner_iface != NULL)
     g_dbus_interface_info_unref (d->krunner_iface);
   g_hash_table_destroy (d->cache);
+  g_hash_table_destroy (d->plugin_rows);
   am_searcher_free (d->searcher);
   g_free (d->web_client);
   g_main_loop_unref (d->loop);
@@ -288,6 +297,7 @@ search_worker (gpointer data, gpointer user_data)
   AmDaemon *d = user_data;
 
   job->actors = am_searcher_search (d->searcher, job->text, &job->error);
+  job->rows = am_plugins_search (d->plugins, job->terms);
   g_main_context_invoke_full (d->context, G_PRIORITY_DEFAULT, search_done, job, NULL);
 }
 
@@ -325,7 +335,23 @@ actor_text_or_empty (gchar *text)
   return value;
 }
 
-/* The search finished on the main context: cache the actors, then answer the call. */
+/* Keep the plugin rows by URI, so GetResultMetas can name them, as the actors are kept. */
+static void
+remember_rows (AmDaemon *d, GPtrArray *rows)
+{
+  if (rows == NULL)
+    return;
+  for (guint i = 0; i < rows->len; i++)
+    {
+      AmPluginRow *row = g_ptr_array_index (rows, i);
+
+      g_hash_table_replace (d->plugin_rows, g_strdup (row->uri),
+                            g_variant_ref_sink (g_variant_new ("(ss)", row->title, row->subtitle)));
+    }
+}
+
+/* The search finished on the main context: cache the actors, then answer the call. The
+ * plugin rows come after the built-in ones. */
 static gboolean
 search_done (gpointer data)
 {
@@ -342,6 +368,7 @@ search_done (gpointer data)
       guint n = job->actors != NULL ? job->actors->len : 0;
 
       remember_actors (d, job->actors);
+      remember_rows (d, job->rows);
       if (job->kind == SEARCH_GNOME_IDS)
         {
           g_variant_builder_init (&builder, G_VARIANT_TYPE ("as"));
@@ -352,6 +379,8 @@ search_done (gpointer data)
               if (g_variant_lookup (g_ptr_array_index (job->actors, i), "did", "&s", &did))
                 g_variant_builder_add (&builder, "s", did);
             }
+          for (guint i = 0; job->rows != NULL && i < job->rows->len; i++)
+            g_variant_builder_add (&builder, "s", ((AmPluginRow *) g_ptr_array_index (job->rows, i))->uri);
           g_dbus_method_invocation_return_value (job->invocation,
                                                  g_variant_new ("(@as)", g_variant_builder_end (&builder)));
         }
@@ -380,6 +409,18 @@ search_done (gpointer data)
               g_free (title);
               g_free (subtitle);
             }
+          for (guint i = 0; job->rows != NULL && i < job->rows->len; i++)
+            {
+              AmPluginRow *row = g_ptr_array_index (job->rows, i);
+              GVariantBuilder extra;
+
+              g_variant_builder_init (&extra, G_VARIANT_TYPE_VARDICT);
+              g_variant_builder_add (&extra, "{sv}", "subtext", g_variant_new_string (row->subtitle));
+              g_variant_builder_add_value (&builder,
+                                           g_variant_new ("(sssid@a{sv})", row->uri, row->title, "text-x-generic",
+                                                          (gint32) 30, 0.5 - (gdouble) i * 0.05,
+                                                          g_variant_builder_end (&extra)));
+            }
           g_dbus_method_invocation_return_value (job->invocation,
                                                  g_variant_new ("(@a(sssida{sv}))", g_variant_builder_end (&builder)));
         }
@@ -387,14 +428,19 @@ search_done (gpointer data)
   g_object_unref (job->invocation);
   if (job->actors != NULL)
     g_ptr_array_unref (job->actors);
+  if (job->rows != NULL)
+    g_ptr_array_unref (job->rows);
   g_clear_error (&job->error);
   g_free (job->text);
+  g_free (job->terms);
   g_free (job);
   return G_SOURCE_REMOVE;
 }
 
+/* text is the query after the @ prefix (already gated); terms are the words as typed, for
+ * the plugins, which gate them the same way. Both are taken. */
 static void
-start_search (AmDaemon *d, GDBusMethodInvocation *invocation, SearchKind kind, gchar *text)
+start_search (AmDaemon *d, GDBusMethodInvocation *invocation, SearchKind kind, gchar *text, gchar *terms)
 {
   SearchJob *job = g_new0 (SearchJob, 1);
 
@@ -402,6 +448,7 @@ start_search (AmDaemon *d, GDBusMethodInvocation *invocation, SearchKind kind, g
   job->invocation = g_object_ref (invocation);
   job->kind = kind;
   job->text = text;
+  job->terms = terms;
   g_thread_pool_push (d->search_pool, job, NULL);
 }
 
@@ -552,6 +599,21 @@ open_profile (AmDaemon *d, const gchar *actor, GError **error)
   return open_link (d, url, error);
 }
 
+/* Opens a result: a plugin row's at:// URI opens its record's web page, anything else is
+ * an actor's DID and opens its profile. */
+static gboolean
+open_result (AmDaemon *d, const gchar *id, GError **error)
+{
+  g_autofree gchar *url = NULL;
+
+  if (!g_str_has_prefix (id, "at://"))
+    return open_profile (d, id, error);
+  url = am_links_web_url (id, d->web_client, error);
+  if (url == NULL)
+    return FALSE;
+  return open_link (d, url, error);
+}
+
 /* The web client without trailing slashes, for the search page (rstrip('/')). */
 static gchar *
 web_base (AmDaemon *d)
@@ -597,7 +659,8 @@ gnome_method_call (GDBusConnection *connection, const gchar *sender, const gchar
       if (text == NULL)
         g_dbus_method_invocation_return_value (invocation, g_variant_new ("(@as)", g_variant_new_strv (NULL, 0)));
       else
-        start_search (d, invocation, SEARCH_GNOME_IDS, g_steal_pointer (&text));
+        start_search (d, invocation, SEARCH_GNOME_IDS, g_steal_pointer (&text),
+                      terms != NULL ? g_strjoinv (" ", terms) : g_strdup (""));
     }
   else if (g_strcmp0 (method_name, "GetResultMetas") == 0)
     {
@@ -611,6 +674,21 @@ gnome_method_call (GDBusConnection *connection, const gchar *sender, const gchar
           GVariant *actor = g_hash_table_lookup (d->cache, *did);
           GVariantBuilder meta;
 
+          if (g_str_has_prefix (*did, "at://"))
+            {
+              GVariant *row = g_hash_table_lookup (d->plugin_rows, *did);
+              const gchar *title = NULL, *subtitle = NULL;
+
+              if (row == NULL)
+                continue;
+              g_variant_get (row, "(&s&s)", &title, &subtitle);
+              g_variant_builder_init (&meta, G_VARIANT_TYPE_VARDICT);
+              g_variant_builder_add (&meta, "{sv}", "id", g_variant_new_string (*did));
+              g_variant_builder_add (&meta, "{sv}", "name", g_variant_new_string (title));
+              g_variant_builder_add (&meta, "{sv}", "description", g_variant_new_string (subtitle));
+              g_variant_builder_add_value (&metas, g_variant_builder_end (&meta));
+              continue;
+            }
           if (actor == NULL)
             continue;
           g_variant_builder_init (&meta, G_VARIANT_TYPE_VARDICT);
@@ -627,7 +705,7 @@ gnome_method_call (GDBusConnection *connection, const gchar *sender, const gchar
       GError *error = NULL;
 
       g_variant_get_child (parameters, 0, "&s", &did);
-      if (open_profile (d, did, &error))
+      if (open_result (d, did, &error))
         g_dbus_method_invocation_return_value (invocation, NULL);
       else
         {
@@ -702,7 +780,7 @@ krunner_method_call (GDBusConnection *connection, const gchar *sender, const gch
           g_dbus_method_invocation_return_value (invocation, g_variant_new ("(@a(sssida{sv}))", g_variant_builder_end (&rows)));
         }
       else
-        start_search (d, invocation, SEARCH_KRUNNER_MATCH, g_steal_pointer (&text));
+        start_search (d, invocation, SEARCH_KRUNNER_MATCH, g_steal_pointer (&text), g_strdup (query));
     }
   else if (g_strcmp0 (method_name, "Run") == 0)
     {
@@ -711,7 +789,7 @@ krunner_method_call (GDBusConnection *connection, const gchar *sender, const gch
       GError *error = NULL;
 
       g_variant_get (parameters, "(&s&s)", &did, &action);
-      if (open_profile (d, did, &error))
+      if (open_result (d, did, &error))
         g_dbus_method_invocation_return_value (invocation, NULL);
       else
         {

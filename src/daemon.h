@@ -6,6 +6,7 @@
 
 #include <glib.h>
 #include "am-error.h"
+#include "plugin.h"
 #include "search.h"
 
 G_BEGIN_DECLS
@@ -43,6 +44,7 @@ typedef struct {
   AmDaemonOpenFunc open;      /* NULL: am_links_open_url */
   gpointer open_data;
   guint idle_exit_seconds;    /* 0: AM_DAEMON_IDLE_EXIT_SECONDS (tests shorten it) */
+  AmPlugins *plugins;         /* borrowed: the search hook (plugin.h); the caller keeps them alive while the daemon runs. NULL: none */
 } AmDaemonConfig;
 
 /* Create the service (Daemon.__init__). The config is copied; the searcher is taken. */

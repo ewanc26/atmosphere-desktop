@@ -292,11 +292,13 @@ Further settings live in `~/.config/atmosphere-desktop/config.json`:
   accounts you follow. Hashtag words are not matched on notifications yet. The
   words are loaded with the mute and block lists, from your preferences.
 - **Plugins (optional).** An executable you install in
-  `~/.local/share/atmosphere-desktop/plugins` and enable by name in the config
-  can drop a notification, and only that. It runs as a separate program with
-  no credentials and an empty environment. A plugin that times out, crashes or
-  replies badly is turned off for the session, and its notification is kept.
-  See [docs/plugins.md](docs/plugins.md) for the protocol and the security model.
+  `~/.local/share/atmosphere-desktop/plugins` and enable by name in the config.
+  It runs as a separate program with no credentials and an empty environment.
+  It can drop a notification, add rows to a desktop search you type with `@`,
+  and be told of a post you publish (read-only). A plugin that times out,
+  crashes or replies badly is turned off for the session; the notification,
+  search or post it was asked about is unaffected. See
+  [docs/plugins.md](docs/plugins.md) for the protocol and the security model.
 - Offline or server trouble: the service waits longer between tries (up to 30
   minutes) and catches up when it can.
 

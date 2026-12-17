@@ -22,16 +22,24 @@
 #include <glib.h>
 #include <json-glib/json-glib.h>
 
+#include <wolfram/syntax.h>
+
 #include "am-error.h"
 #include "plugin.h"
+#include "search.h"
 
 #define MANIFEST_SUFFIX ".json"
+
+/* The hooks a manifest lists, as bits. */
+#define HOOK_NOTIFICATION (1u << 0)
+#define HOOK_SEARCH (1u << 1)
+#define HOOK_POST (1u << 2)
 
 typedef struct
 {
   gchar *name;
   gchar *path;
-  gboolean notification;  /* the manifest lists the notification hook */
+  guint hooks;            /* HOOK_* the manifest lists */
   gboolean disabled;      /* failed once: not asked again this session */
 } AmPluginEntry;
 
@@ -39,6 +47,7 @@ struct _AmPlugins
 {
   GPtrArray *entries;     /* AmPluginEntry *, in config order */
   guint timeout_ms;
+  GMutex lock;            /* one hook at a time: the notification poll and the search share plugins */
 };
 
 static void
@@ -148,7 +157,7 @@ is_protocol_one (JsonNode *node)
 /* Reads the manifest of name: it must name the plugin, declare protocol 1 and list
  * its hooks. Hooks this host does not know are ignored; so are other fields. */
 static gboolean
-read_manifest (const gchar *path, const gchar *name, gboolean *notification, GError **error)
+read_manifest (const gchar *path, const gchar *name, guint *hooks_out, GError **error)
 {
   gchar *contents = NULL;
   gsize len = 0;
@@ -159,7 +168,7 @@ read_manifest (const gchar *path, const gchar *name, gboolean *notification, GEr
   gboolean ok = FALSE;
   guint i;
 
-  *notification = FALSE;
+  *hooks_out = 0;
   if (!g_file_get_contents (path, &contents, &len, error))
     return FALSE;
   if (len > AM_PLUGIN_MANIFEST_MAX)
@@ -199,10 +208,17 @@ read_manifest (const gchar *path, const gchar *name, gboolean *notification, GEr
   for (i = 0; i < json_array_get_length (hooks); i++)
     {
       JsonNode *hook = json_array_get_element (hooks, i);
+      const gchar *hook_name;
 
-      if (hook != NULL && JSON_NODE_HOLDS_VALUE (hook) && json_node_get_value_type (hook) == G_TYPE_STRING &&
-          strcmp (json_node_get_string (hook), AM_PLUGIN_HOOK_NOTIFICATION) == 0)
-        *notification = TRUE;
+      if (hook == NULL || !JSON_NODE_HOLDS_VALUE (hook) || json_node_get_value_type (hook) != G_TYPE_STRING)
+        continue;
+      hook_name = json_node_get_string (hook);
+      if (strcmp (hook_name, AM_PLUGIN_HOOK_NOTIFICATION) == 0)
+        *hooks_out |= HOOK_NOTIFICATION;
+      else if (strcmp (hook_name, AM_PLUGIN_HOOK_SEARCH) == 0)
+        *hooks_out |= HOOK_SEARCH;
+      else if (strcmp (hook_name, AM_PLUGIN_HOOK_POST) == 0)
+        *hooks_out |= HOOK_POST;
     }
   ok = TRUE;
 
@@ -218,7 +234,7 @@ load_entry (const gchar *dir, const gchar *name, GError **error)
 {
   gchar *path, *manifest;
   AmPluginEntry *entry = NULL;
-  gboolean notification = FALSE;
+  guint hooks = 0;
 
   if (!valid_name (name))
     {
@@ -228,12 +244,12 @@ load_entry (const gchar *dir, const gchar *name, GError **error)
   path = g_build_filename (dir, name, NULL);
   manifest = g_strconcat (path, MANIFEST_SUFFIX, NULL);
   if (check_file (dir, path, TRUE, error) && check_file (dir, manifest, FALSE, error) &&
-      read_manifest (manifest, name, &notification, error))
+      read_manifest (manifest, name, &hooks, error))
     {
       entry = g_new0 (AmPluginEntry, 1);
       entry->name = g_strdup (name);
       entry->path = g_strdup (path);
-      entry->notification = notification;
+      entry->hooks = hooks;
     }
   g_free (manifest);
   g_free (path);
@@ -263,6 +279,7 @@ am_plugins_load (const gchar *dir, const gchar * const *enabled, guint timeout_m
 
   plugins->entries = g_ptr_array_new_with_free_func (entry_free);
   plugins->timeout_ms = timeout_ms > 0 ? timeout_ms : AM_PLUGIN_TIMEOUT_MS;
+  g_mutex_init (&plugins->lock);
   for (i = 0; enabled != NULL && enabled[i] != NULL; i++)
     {
       GError *error = NULL;
@@ -287,56 +304,73 @@ am_plugins_free (AmPlugins *plugins)
 {
   if (plugins == NULL)
     return;
+  g_mutex_clear (&plugins->lock);
   g_ptr_array_unref (plugins->entries);
   g_free (plugins);
 }
 
 guint
-am_plugins_active (const AmPlugins *plugins)
+am_plugins_active (AmPlugins *plugins)
 {
   guint i, n = 0;
 
   if (plugins == NULL)
     return 0;
+  g_mutex_lock (&plugins->lock);
   for (i = 0; i < plugins->entries->len; i++)
     if (!((AmPluginEntry *) plugins->entries->pdata[i])->disabled)
       n++;
+  g_mutex_unlock (&plugins->lock);
   return n;
 }
 
 gboolean
-am_plugins_is_active (const AmPlugins *plugins, const gchar *name)
+am_plugins_is_active (AmPlugins *plugins, const gchar *name)
 {
-  AmPluginEntry *entry = plugins != NULL ? find_entry (plugins, name) : NULL;
+  AmPluginEntry *entry;
+  gboolean active;
 
-  return entry != NULL && !entry->disabled;
+  if (plugins == NULL)
+    return FALSE;
+  g_mutex_lock (&plugins->lock);
+  entry = find_entry (plugins, name);
+  active = entry != NULL && !entry->disabled;
+  g_mutex_unlock (&plugins->lock);
+  return active;
+}
+
+void
+am_plugin_row_free (gpointer data)
+{
+  AmPluginRow *row = data;
+
+  if (row == NULL)
+    return;
+  g_free (row->title);
+  g_free (row->subtitle);
+  g_free (row->uri);
+  g_free (row);
 }
 
 /* ----- the protocol ----------------------------------------------------- */
 
-/* The request: one JSON object and a newline. Only these members are ever sent. */
-static gchar *
-encode_notification (const AmPluginNotification *notification)
+/* Sets a string member, or null for NULL. */
+static void
+set_string_or_null (JsonObject *obj, const gchar *member, const gchar *value)
 {
-  JsonObject *obj = json_object_new ();
+  if (value != NULL)
+    json_object_set_string_member (obj, member, value);
+  else
+    json_object_set_null_member (obj, member);
+}
+
+/* Serialises obj (taken) as one JSON line with its newline. */
+static gchar *
+encode_line (JsonObject *obj)
+{
   JsonNode *root = json_node_new (JSON_NODE_OBJECT);
   JsonGenerator *gen = json_generator_new ();
   gchar *data, *line;
-
-  json_object_set_int_member (obj, "protocol", AM_PLUGIN_PROTOCOL);
-  json_object_set_string_member (obj, "hook", AM_PLUGIN_HOOK_NOTIFICATION);
-  if (notification->kind != NULL)
-    json_object_set_string_member (obj, "kind", notification->kind);
-  else
-    json_object_set_null_member (obj, "kind");
-  if (notification->author != NULL)
-    json_object_set_string_member (obj, "author", notification->author);
-  else
-    json_object_set_null_member (obj, "author");
-  if (notification->text != NULL)
-    json_object_set_string_member (obj, "text", notification->text);
-  else
-    json_object_set_null_member (obj, "text");
 
   json_node_take_object (root, obj);
   json_generator_set_root (gen, root);
@@ -349,42 +383,197 @@ encode_notification (const AmPluginNotification *notification)
   return line;
 }
 
-/* The reply: "protocol": 1 and "decision": "keep" or "drop". Other members are ignored. */
+/* The request: one JSON object and a newline. Only these members are ever sent. */
+static gchar *
+encode_notification (const AmPluginNotification *notification)
+{
+  JsonObject *obj = json_object_new ();
+
+  json_object_set_int_member (obj, "protocol", AM_PLUGIN_PROTOCOL);
+  json_object_set_string_member (obj, "hook", AM_PLUGIN_HOOK_NOTIFICATION);
+  set_string_or_null (obj, "kind", notification->kind);
+  set_string_or_null (obj, "author", notification->author);
+  set_string_or_null (obj, "text", notification->text);
+  return encode_line (obj);
+}
+
+/* The request for the search hook: the query after the @ prefix, and nothing else. */
+static gchar *
+encode_search (const gchar *query)
+{
+  JsonObject *obj = json_object_new ();
+
+  json_object_set_int_member (obj, "protocol", AM_PLUGIN_PROTOCOL);
+  json_object_set_string_member (obj, "hook", AM_PLUGIN_HOOK_SEARCH);
+  json_object_set_string_member (obj, "query", query);
+  return encode_line (obj);
+}
+
+/* The request for the post hook: the kind, the record's text and its URI. Nothing else:
+ * no DID of the session account, no token, no session. */
+static gchar *
+encode_post (const AmPluginPost *post)
+{
+  JsonObject *obj = json_object_new ();
+
+  json_object_set_int_member (obj, "protocol", AM_PLUGIN_PROTOCOL);
+  json_object_set_string_member (obj, "hook", AM_PLUGIN_HOOK_POST);
+  set_string_or_null (obj, "kind", post->kind);
+  set_string_or_null (obj, "text", post->text);
+  set_string_or_null (obj, "uri", post->uri);
+  return encode_line (obj);
+}
+
+/* Parses a reply line as a JSON object with "protocol": 1. Returns the object, borrowed from
+ * parser (which the caller frees), or NULL with error set. */
+static JsonObject *
+parse_reply (JsonParser *parser, const gchar *line, GError **error)
+{
+  JsonNode *root;
+  JsonObject *obj;
+
+  if (!json_parser_load_from_data (parser, line, (gssize) strlen (line), error))
+    return NULL;
+  root = json_parser_get_root (parser);
+  if (root == NULL || !JSON_NODE_HOLDS_OBJECT (root))
+    {
+      g_set_error (error, AM_ERROR, AM_ERROR_FAILED, "the reply is not a JSON object");
+      return NULL;
+    }
+  obj = json_node_get_object (root);
+  if (!is_protocol_one (json_object_get_member (obj, "protocol")))
+    {
+      g_set_error (error, AM_ERROR, AM_ERROR_FAILED, "the reply has an unsupported protocol version");
+      return NULL;
+    }
+  return obj;
+}
+
+/* The member name as a string, or NULL if it is missing or not a string. */
+static const gchar *
+string_member (JsonObject *obj, const gchar *name)
+{
+  JsonNode *node = json_object_get_member (obj, name);
+
+  if (node == NULL || !JSON_NODE_HOLDS_VALUE (node) || json_node_get_value_type (node) != G_TYPE_STRING)
+    return NULL;
+  return json_node_get_string (node);
+}
+
+/* The reply to the notification hook: "decision" is "keep" or "drop". */
 static gboolean
-parse_decision (const gchar *line, gsize len, gboolean *keep, GError **error)
+parse_decision (const gchar *line, gboolean *keep, GError **error)
+{
+  JsonParser *parser = json_parser_new ();
+  JsonObject *obj;
+  const gchar *decision;
+  gboolean ok = FALSE;
+
+  obj = parse_reply (parser, line, error);
+  if (obj == NULL)
+    goto out;
+  decision = string_member (obj, "decision");
+  if (decision != NULL && strcmp (decision, "keep") == 0)
+    {
+      *keep = TRUE;
+      ok = TRUE;
+    }
+  else if (decision != NULL && strcmp (decision, "drop") == 0)
+    {
+      *keep = FALSE;
+      ok = TRUE;
+    }
+  else if (decision == NULL)
+    g_set_error (error, AM_ERROR, AM_ERROR_FAILED, "the reply has no decision");
+  else
+    g_set_error (error, AM_ERROR, AM_ERROR_FAILED, "the decision is neither keep nor drop");
+
+out:
+  g_object_unref (parser);
+  return ok;
+}
+
+/* The reply to the post hook: "status" is "ok" or "error". An "error" is a valid answer
+ * (logged by the caller); anything else is a failure. */
+static gboolean
+parse_status (const gchar *line, gboolean *ok_status, GError **error)
+{
+  JsonParser *parser = json_parser_new ();
+  JsonObject *obj;
+  const gchar *status;
+  gboolean ok = FALSE;
+
+  obj = parse_reply (parser, line, error);
+  if (obj == NULL)
+    goto out;
+  status = string_member (obj, "status");
+  if (status != NULL && strcmp (status, "ok") == 0)
+    {
+      *ok_status = TRUE;
+      ok = TRUE;
+    }
+  else if (status != NULL && strcmp (status, "error") == 0)
+    {
+      *ok_status = FALSE;
+      ok = TRUE;
+    }
+  else
+    g_set_error (error, AM_ERROR, AM_ERROR_FAILED, "the reply has no status of ok or error");
+
+out:
+  g_object_unref (parser);
+  return ok;
+}
+
+/* The reply to the search hook: "results", an array of rows. A row with no usable title
+ * or URI is dropped; a reply that is not an object with a results array is a failure. Rows
+ * are appended to rows (AmPluginRow *). */
+static gboolean
+parse_search (const gchar *line, GPtrArray *rows, GError **error)
 {
   JsonParser *parser = json_parser_new ();
   JsonObject *obj;
   JsonNode *node;
+  JsonArray *results;
   gboolean ok = FALSE;
+  guint i;
 
-  if (!json_parser_load_from_data (parser, line, (gssize) len, error))
+  obj = parse_reply (parser, line, error);
+  if (obj == NULL)
     goto out;
-  if (json_parser_get_root (parser) == NULL || !JSON_NODE_HOLDS_OBJECT (json_parser_get_root (parser)))
+  node = json_object_get_member (obj, "results");
+  if (node == NULL || !JSON_NODE_HOLDS_ARRAY (node))
     {
-      g_set_error (error, AM_ERROR, AM_ERROR_FAILED, "the reply is not a JSON object");
+      g_set_error (error, AM_ERROR, AM_ERROR_FAILED, "the reply has no results array");
       goto out;
     }
-  obj = json_node_get_object (json_parser_get_root (parser));
-  if (!is_protocol_one (json_object_get_member (obj, "protocol")))
+  results = json_node_get_array (node);
+  for (i = 0; i < json_array_get_length (results); i++)
     {
-      g_set_error (error, AM_ERROR, AM_ERROR_FAILED, "the reply has an unsupported protocol version");
-      goto out;
-    }
-  node = json_object_get_member (obj, "decision");
-  if (node == NULL || !JSON_NODE_HOLDS_VALUE (node) || json_node_get_value_type (node) != G_TYPE_STRING)
-    {
-      g_set_error (error, AM_ERROR, AM_ERROR_FAILED, "the reply has no decision");
-      goto out;
-    }
-  if (strcmp (json_node_get_string (node), "keep") == 0)
-    *keep = TRUE;
-  else if (strcmp (json_node_get_string (node), "drop") == 0)
-    *keep = FALSE;
-  else
-    {
-      g_set_error (error, AM_ERROR, AM_ERROR_FAILED, "the decision is neither keep nor drop");
-      goto out;
+      JsonNode *item = json_array_get_element (results, i);
+      JsonObject *row_obj;
+      const gchar *title, *subtitle, *uri;
+      AmPluginRow *row;
+      wf_syntax_aturi parsed;
+
+      if (item == NULL || !JSON_NODE_HOLDS_OBJECT (item))
+        continue;
+      row_obj = json_node_get_object (item);
+      title = string_member (row_obj, "title");
+      subtitle = string_member (row_obj, "subtitle");
+      uri = string_member (row_obj, "uri");
+      if (title == NULL || *title == '\0' || uri == NULL || !g_utf8_validate (title, -1, NULL) ||
+          !g_utf8_validate (uri, -1, NULL) || (subtitle != NULL && !g_utf8_validate (subtitle, -1, NULL)))
+        continue;
+      if (!wf_syntax_aturi_parse (uri, &parsed))
+        continue;
+      wf_syntax_aturi_free (&parsed);
+
+      row = g_new0 (AmPluginRow, 1);
+      row->title = g_strdup (title);
+      row->subtitle = g_strdup (subtitle != NULL ? subtitle : "");
+      row->uri = g_strdup (uri);
+      g_ptr_array_add (rows, row);
     }
   ok = TRUE;
 
@@ -593,6 +782,30 @@ out:
   return ok;
 }
 
+/* A plugin that failed is disabled for the session, and the failure is logged with the
+ * plugin's name only: a plugin never writes to the daemon's log. */
+static void
+disable_entry (AmPluginEntry *entry, GError *error)
+{
+  g_message ("atmosphere-desktop: plugin %s disabled for this session: %s", entry->name, error->message);
+  g_clear_error (&error);
+  entry->disabled = TRUE;
+}
+
+/* Runs entry once with request and returns its reply line, or NULL after disabling the
+ * plugin. The reply is checked by the caller, which disables the plugin on a bad one. */
+static gchar *
+ask (AmPlugins *plugins, AmPluginEntry *entry, const gchar *request)
+{
+  gchar *reply = NULL;
+  GError *error = NULL;
+
+  if (run_event (entry->path, request, plugins->timeout_ms, &reply, &error))
+    return reply;
+  disable_entry (entry, error);
+  return NULL;
+}
+
 gboolean
 am_plugins_notification_keep (AmPlugins *plugins, const AmPluginNotification *notification)
 {
@@ -603,24 +816,110 @@ am_plugins_notification_keep (AmPlugins *plugins, const AmPluginNotification *no
   if (plugins == NULL || notification == NULL)
     return TRUE;
   request = encode_notification (notification);
+  g_mutex_lock (&plugins->lock);
   for (i = 0; i < plugins->entries->len && keep; i++)
     {
       AmPluginEntry *entry = plugins->entries->pdata[i];
-      gchar *reply = NULL;
+      gchar *reply;
       GError *error = NULL;
 
-      if (entry->disabled || !entry->notification)
+      if (entry->disabled || !(entry->hooks & HOOK_NOTIFICATION))
         continue;
-      if (!run_event (entry->path, request, plugins->timeout_ms, &reply, &error) ||
-          !parse_decision (reply, strlen (reply), &keep, &error))
+      reply = ask (plugins, entry, request);
+      if (reply == NULL)
         {
-          g_message ("atmosphere-desktop: plugin %s disabled for this session: %s", entry->name, error->message);
-          g_clear_error (&error);
-          entry->disabled = TRUE;
+          keep = TRUE;
+          continue;
+        }
+      if (!parse_decision (reply, &keep, &error))
+        {
+          disable_entry (entry, error);
           keep = TRUE;
         }
       g_free (reply);
     }
+  g_mutex_unlock (&plugins->lock);
   g_free (request);
   return keep;
+}
+
+GPtrArray *
+am_plugins_search (AmPlugins *plugins, const gchar *terms)
+{
+  GPtrArray *rows = g_ptr_array_new_with_free_func (am_plugin_row_free);
+  g_autofree gchar *query = am_search_query_from (terms);
+  guint i;
+
+  /* Only a query the user marked with @ reaches a plugin: with no query, none is run. */
+  if (plugins == NULL || query == NULL)
+    return rows;
+  g_mutex_lock (&plugins->lock);
+  for (i = 0; i < plugins->entries->len && rows->len < AM_SEARCH_LIMIT; i++)
+    {
+      AmPluginEntry *entry = plugins->entries->pdata[i];
+      g_autofree gchar *request = NULL;
+      g_autofree gchar *reply = NULL;
+      g_autoptr (GPtrArray) found = NULL;
+      GError *error = NULL;
+      guint j;
+
+      if (entry->disabled || !(entry->hooks & HOOK_SEARCH))
+        continue;
+      request = encode_search (query);
+      reply = ask (plugins, entry, request);
+      if (reply == NULL)
+        continue;
+      found = g_ptr_array_new_with_free_func (am_plugin_row_free);
+      if (!parse_search (reply, found, &error))
+        {
+          disable_entry (entry, error);
+          continue;
+        }
+      /* Config order, the first row for a URI wins, and the total is AM_SEARCH_LIMIT. */
+      for (j = 0; j < found->len && rows->len < AM_SEARCH_LIMIT; j++)
+        {
+          AmPluginRow *row = g_ptr_array_index (found, j);
+          guint k, dup = 0;
+
+          for (k = 0; k < rows->len; k++)
+            if (g_strcmp0 (((AmPluginRow *) g_ptr_array_index (rows, k))->uri, row->uri) == 0)
+              dup = 1;
+          if (!dup)
+            g_ptr_array_add (rows, g_steal_pointer (&g_ptr_array_index (found, j)));
+        }
+    }
+  g_mutex_unlock (&plugins->lock);
+  return rows;
+}
+
+void
+am_plugins_post (AmPlugins *plugins, const AmPluginPost *post)
+{
+  gchar *request;
+  guint i;
+
+  if (plugins == NULL || post == NULL)
+    return;
+  request = encode_post (post);
+  g_mutex_lock (&plugins->lock);
+  for (i = 0; i < plugins->entries->len; i++)
+    {
+      AmPluginEntry *entry = plugins->entries->pdata[i];
+      gchar *reply;
+      gboolean ok = FALSE;
+      GError *error = NULL;
+
+      if (entry->disabled || !(entry->hooks & HOOK_POST))
+        continue;
+      reply = ask (plugins, entry, request);
+      if (reply == NULL)
+        continue;
+      if (!parse_status (reply, &ok, &error))
+        disable_entry (entry, error);
+      else if (!ok)
+        g_message ("atmosphere-desktop: plugin %s reported an error after a post", entry->name);
+      g_free (reply);
+    }
+  g_mutex_unlock (&plugins->lock);
+  g_free (request);
 }
