@@ -97,7 +97,7 @@ pkgconf-pkg-config gcc gcc-c++ libcurl-devel openssl-devel`).
 ```sh
 git clone https://github.com/ewanc26/wolfram
 cd wolfram
-git checkout 049d5032d053e39ce4e305890cf27332bffa33c9   # main after #374: needs 0.59.0 or later
+git checkout d3d1e0ebfa269f175c749eee47dcbab79b06081b   # main after #378 (wf_agent_restore): needs 0.59.0 or later
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON \
   -DWOLFRAM_BUILD_TESTS=OFF -DWOLFRAM_BUILD_EXAMPLES=OFF \
   -DCMAKE_INSTALL_PREFIX="$HOME/.local"
@@ -292,6 +292,12 @@ Further settings live in `~/.config/atmosphere-desktop/config.json`:
   people you do not follow only (`exclude-following`) is not applied to
   accounts you follow. Hashtag words are not matched on notifications yet. The
   words are loaded with the mute and block lists, from your preferences.
+- **Labels.** A notification whose author carries a label you hide, blur or
+  warn about is not shown, so warned text never reaches the desktop or the lock
+  screen. Labels come from the labelers you subscribe to, with the preferences
+  libwolfram loads once per poll. If the preferences cannot be read, an author
+  with labels is left out and an unlabelled author still shows. Offline use of
+  the last-known preferences is not done yet (#7).
 - **Plugins (optional).** An executable you install in
   `~/.local/share/atmosphere-desktop/plugins` and enable by name in the config.
   It runs as a separate program with no credentials and an empty environment.

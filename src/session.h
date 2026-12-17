@@ -35,6 +35,16 @@ const gchar *am_session_did (const AmSession *session);
 /* Revoke or delete the session on the server if possible, then forget it locally (Session.logout). */
 gboolean am_session_logout (AmSession *session, GError **error);
 
+/* libwolfram's wf_mod_opts, declared by tag here so this header needs no wolfram include. */
+struct wf_mod_opts;
+
+/* The label moderation options for the signed-in account: preferences and labeler
+ * definitions, loaded through libwolfram (wf_agent_moderate_init_opts). App-password
+ * sessions only; an OAuth session fails with AM_ERROR_AUTH. On failure *opts is zeroed.
+ * Free with am_moderation_opts_free. */
+gboolean am_session_moderation_load (AmSession *session, struct wf_mod_opts *opts, GError **error);
+void am_moderation_opts_free (struct wf_mod_opts *opts);
+
 /* An XRPC call. params and body are a{sv} or NULL (Session.call). */
 GVariant *am_session_call (AmSession *session, const gchar *nsid, GVariant *params, GVariant *body,
                            const AmCallOptions *options, GError **error);
