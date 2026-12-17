@@ -1309,7 +1309,7 @@ test_check_valid_session_passes (void)
   gchar *printed = NULL;
   gint rc;
 
-  if (!poll_setup (&f, 'h', '7'))
+  if (!poll_setup (&f, 'k', 'a'))
     {
       g_test_skip ("needs openssl to make the test certificate");
       return;
