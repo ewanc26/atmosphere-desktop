@@ -74,15 +74,29 @@ GStrv
 am_plugins_enabled (GVariant *config)
 {
   GVariant *value = NULL;
-  GStrv names;
+  GPtrArray *names = g_ptr_array_new ();
+  gsize i;
 
   if (config != NULL)
-    value = g_variant_lookup_value (config, "plugins", G_VARIANT_TYPE_STRING_ARRAY);
-  if (value == NULL)
-    return g_new0 (gchar *, 1);
-  names = g_variant_dup_strv (value, NULL);
-  g_variant_unref (value);
-  return names;
+    value = g_variant_lookup_value (config, "plugins", NULL);
+  /* A config read from JSON holds the list as "av" (json_gvariant_deserialize makes every
+   * array untyped), not "as": so each item is unboxed and the strings are taken from it. */
+  if (value != NULL && g_variant_is_of_type (value, G_VARIANT_TYPE_ARRAY))
+    for (i = 0; i < g_variant_n_children (value); i++)
+      {
+        GVariant *child = g_variant_get_child_value (value, i);
+        GVariant *item = g_variant_is_of_type (child, G_VARIANT_TYPE_VARIANT)
+          ? g_variant_get_variant (child) : g_variant_ref (child);
+
+        if (g_variant_is_of_type (item, G_VARIANT_TYPE_STRING))
+          g_ptr_array_add (names, g_strdup (g_variant_get_string (item, NULL)));
+        g_variant_unref (item);
+        g_variant_unref (child);
+      }
+  if (value != NULL)
+    g_variant_unref (value);
+  g_ptr_array_add (names, NULL);
+  return (GStrv) g_ptr_array_free (names, FALSE);
 }
 
 /* A plain file name: letters, digits, '-', '_' and '.', not starting with '.', so it
@@ -92,7 +106,7 @@ valid_name (const gchar *name)
 {
   const gchar *p;
 
-  if (name == NULL || *name == '\0' || *name == '.')
+  if (name == NULL || *name == '\0' || *name == '.' || strstr (name, "..") != NULL)
     return FALSE;
   for (p = name; *p != '\0'; p++)
     if (!g_ascii_isalnum (*p) && *p != '-' && *p != '_' && *p != '.')
@@ -254,6 +268,163 @@ load_entry (const gchar *dir, const gchar *name, GError **error)
   g_free (manifest);
   g_free (path);
   return entry;
+}
+
+gboolean
+am_plugin_name_valid (const gchar *name)
+{
+  return valid_name (name);
+}
+
+gboolean
+am_plugins_has (const gchar *dir, const gchar *name)
+{
+  gchar *path, *manifest;
+  gboolean found;
+
+  if (!valid_name (name))
+    return FALSE;
+  path = g_build_filename (dir, name, NULL);
+  manifest = g_strconcat (path, MANIFEST_SUFFIX, NULL);
+  found = g_file_test (path, G_FILE_TEST_EXISTS) && g_file_test (manifest, G_FILE_TEST_EXISTS);
+  g_free (manifest);
+  g_free (path);
+  return found;
+}
+
+void
+am_plugin_info_free (gpointer data)
+{
+  AmPluginInfo *info = data;
+
+  if (info == NULL)
+    return;
+  g_free (info->file);
+  g_free (info->name);
+  g_free (info->hooks);
+  g_free (info->refusal);
+  g_free (info);
+}
+
+/* The manifest's name and protocol, for display. Only parsed: nothing in it is trusted. */
+static void
+read_summary (const gchar *manifest, AmPluginInfo *info)
+{
+  gchar *contents = NULL;
+  gsize len = 0;
+  JsonParser *parser;
+  JsonNode *root, *node;
+
+  if (!g_file_get_contents (manifest, &contents, &len, NULL) || len > AM_PLUGIN_MANIFEST_MAX)
+    {
+      g_free (contents);
+      return;
+    }
+  parser = json_parser_new ();
+  if (json_parser_load_from_data (parser, contents, (gssize) len, NULL))
+    {
+      root = json_parser_get_root (parser);
+      if (root != NULL && JSON_NODE_HOLDS_OBJECT (root))
+        {
+          node = json_object_get_member (json_node_get_object (root), "name");
+          if (node != NULL && JSON_NODE_HOLDS_VALUE (node) && json_node_get_value_type (node) == G_TYPE_STRING)
+            {
+              g_free (info->name);
+              info->name = g_strdup (json_node_get_string (node));
+            }
+          node = json_object_get_member (json_node_get_object (root), "protocol");
+          if (node != NULL && JSON_NODE_HOLDS_VALUE (node) && json_node_get_value_type (node) == G_TYPE_INT64)
+            info->protocol = (gint) json_node_get_int (node);
+        }
+    }
+  g_object_unref (parser);
+  g_free (contents);
+}
+
+static gchar *
+hook_names (guint hooks)
+{
+  GString *out = g_string_new (NULL);
+  const gchar *names[] = { AM_PLUGIN_HOOK_NOTIFICATION, AM_PLUGIN_HOOK_SEARCH, AM_PLUGIN_HOOK_POST };
+  guint bits[] = { HOOK_NOTIFICATION, HOOK_SEARCH, HOOK_POST };
+  guint i;
+
+  for (i = 0; i < G_N_ELEMENTS (names); i++)
+    if (hooks & bits[i])
+      {
+        if (out->len > 0)
+          g_string_append (out, ", ");
+        g_string_append (out, names[i]);
+      }
+  return g_string_free (out, FALSE);
+}
+
+static AmPluginInfo *
+inspect_one (const gchar *dir, const gchar *stem)
+{
+  AmPluginInfo *info = g_new0 (AmPluginInfo, 1);
+  gchar *path = g_build_filename (dir, stem, NULL);
+  gchar *manifest = g_strconcat (path, MANIFEST_SUFFIX, NULL);
+  GError *error = NULL;
+  guint hooks = 0;
+
+  info->file = g_strdup (stem);
+  info->name = g_strdup (stem);
+  info->protocol = -1;
+  info->hooks = g_strdup ("");
+  if (!valid_name (stem))
+    info->refusal = g_strdup ("not a plugin file name");
+  else
+    {
+      read_summary (manifest, info);
+      if (!check_file (dir, path, TRUE, &error) || !check_file (dir, manifest, FALSE, &error) ||
+          !read_manifest (manifest, stem, &hooks, &error))
+        {
+          info->refusal = g_strdup (error->message);
+          g_clear_error (&error);
+        }
+      else
+        {
+          g_free (info->hooks);
+          info->hooks = hook_names (hooks);
+        }
+    }
+  g_free (manifest);
+  g_free (path);
+  return info;
+}
+
+static gint
+compare_stems (gconstpointer a, gconstpointer b)
+{
+  return strcmp (*(gchar * const *) a, *(gchar * const *) b);
+}
+
+GPtrArray *
+am_plugins_inspect (const gchar *dir)
+{
+  GPtrArray *infos = g_ptr_array_new_with_free_func (am_plugin_info_free);
+  GPtrArray *stems = g_ptr_array_new_with_free_func (g_free);
+  GDir *handle;
+  const gchar *file;
+  guint i;
+
+  handle = g_dir_open (dir, 0, NULL);
+  if (handle == NULL)
+    {
+      g_ptr_array_unref (stems);
+      return infos;
+    }
+  while ((file = g_dir_read_name (handle)) != NULL)
+    if (g_str_has_suffix (file, MANIFEST_SUFFIX))
+      g_ptr_array_add (stems, g_strndup (file, strlen (file) - strlen (MANIFEST_SUFFIX)));
+  g_dir_close (handle);
+
+  g_ptr_array_sort (stems, compare_stems);
+  for (i = 0; i < stems->len; i++)
+    g_ptr_array_add (infos, inspect_one (dir, stems->pdata[i]));
+  g_ptr_array_unref (stems);
+  return infos;
 }
 
 static AmPluginEntry *

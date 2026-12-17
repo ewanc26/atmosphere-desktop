@@ -64,6 +64,9 @@ The example plugin is built with the tests only (see below). To install it by ha
 copy the built `word-filter` and `examples/plugins/word-filter/word-filter.json`
 (renamed to `word-filter.json`) into the plugins directory.
 
+Installing is a trust decision, so the program has no install command. Once
+a plugin is in the directory, the `plugin` commands below manage it.
+
 ### Manifest
 
 ```json
@@ -92,6 +95,28 @@ List the plugin names in your config (`~/.config/atmosphere-desktop/config.json`
 Plugins are loaded when the daemon starts, when a one-shot `notifications`
 check runs, and when a post is published. Editing the list needs a restart of
 the daemon (`systemctl --user restart atmosphere-desktop-daemon.service`).
+
+### Listing and enabling
+
+```sh
+atmosphere-desktop plugin list
+atmosphere-desktop plugin enable word-filter
+atmosphere-desktop plugin disable word-filter
+```
+
+- `plugin list` prints each `NAME.json` in the plugins directory with its
+  manifest name, protocol, hooks and whether it is enabled. A plugin the loader
+  would refuse is shown with the reason. `list` reads the manifests and checks
+  the files' permissions and links, but it never runs a plugin.
+- `plugin enable NAME` and `plugin disable NAME` only edit the `"plugins"` list
+  in the config. They take a name, never a path: a name with a `/`, a `..` or a
+  leading `.` is refused. `enable` also checks that `NAME` and `NAME.json` exist
+  in the plugins directory, and an unknown name fails without the config being
+  touched. `disable` removes the name; disabling a name that is not listed does
+  nothing.
+- The config is written to a temporary file in the same directory, which is then
+  renamed over `config.json`, so a crash never leaves it half-written.
+- A change applies after the daemon restarts, and each command says so.
 
 ## What the loader refuses
 
@@ -263,6 +288,12 @@ test (`build_by_default: false`, so a plain build does not make it). It covers:
 - a post reply cannot change the post, and an `error` status keeps the plugin on;
 - a post reply that is not `ok` or `error` disables the plugin.
 
+`tests/c/test_plugin_cli.c` runs the `plugin` commands in a scratch home and
+data directory. A marker plugin, which would write a file if it ran, must not run
+under `list`, `enable` or `disable`. Names with a `/` or `..` are refused, an
+unknown name leaves the config alone, `disable` removes the name, and the config
+is replaced by a rename.
+
 `tests/c/test_notify.c` (`/notify/poll/plugin-drop-not-shown`) checks that the
 hook is on the poll path: a dropped notification is not shown, and the cursor
 moves past it.
@@ -281,6 +312,7 @@ its record.
 - Reply and quote posts reaching the post hook as anything but `post`: the app
   does not post replies or quotes from its own commands yet.
 - A plugin that stays running between events. Each event starts a fresh process.
-- Install, update or list commands. Plugins are copied in by hand.
+- An install or update command. Plugins are copied in by hand; see the note
+  under "Where plugins live".
 - A signature or hash check on plugins. The permission checks are the only guard
   on what runs.
