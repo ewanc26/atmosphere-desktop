@@ -120,6 +120,7 @@ static void
 test_loader_rejects_bad_permissions (void)
 {
   gchar *dir = make_tmp ();
+  gchar *manifest;
   AmPlugins *plugins;
   const gchar *script = "#!/bin/sh\nread line\necho '" KEEP_JSON "'\n";
 
@@ -137,7 +138,9 @@ test_loader_rejects_bad_permissions (void)
 
   /* A group-writable manifest refuses the plugin too. */
   write_plugin (dir, "writable-manifest", script, NULL, 0755);
-  g_assert_cmpint (g_chmod (g_build_filename (dir, "writable-manifest.json", NULL), 0664), ==, 0);
+  manifest = g_build_filename (dir, "writable-manifest.json", NULL);
+  g_assert_cmpint (g_chmod (manifest, 0664), ==, 0);
+  g_free (manifest);
   plugins = load_one (dir, "writable-manifest", 0);
   g_assert_false (am_plugins_is_active (plugins, "writable-manifest"));
   am_plugins_free (plugins);
