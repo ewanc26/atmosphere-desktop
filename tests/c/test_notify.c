@@ -683,7 +683,8 @@ test_reads_only (Fixture *f, gconstpointer data)
           g_assert_true (g_str_has_suffix (req->target, "?limit=50"));
           g_assert_cmpstr (g_hash_table_lookup (req->headers, "atproto-proxy"), ==, AM_SESSION_DEFAULT_APPVIEW);
         }
-      else if (g_str_has_prefix (req->target, "/xrpc/app.bsky.graph.get"))
+      else if (g_str_has_prefix (req->target, "/xrpc/app.bsky.graph.get") ||
+               g_str_has_prefix (req->target, "/xrpc/app.bsky.actor.getPreferences"))
         {
           g_assert_cmpstr (req->method, ==, "GET");
         }
