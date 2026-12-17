@@ -1360,6 +1360,19 @@ test_check_missing_credential_writes_nothing (void)
 /* (c) The credential is never written to a file, a log line or the command line. The
  * fixture's password and tokens are searched for in the output, in every file under the
  * fresh HOME, and in this process's argv. */
+/* True when needle occurs in the haystack of len bytes (a plain byte search). */
+static gboolean
+bytes_contain (const gchar *haystack, gsize len, const gchar *needle)
+{
+  gsize n = strlen (needle);
+  gsize i;
+
+  for (i = 0; n <= len && i <= len - n; i++)
+    if (memcmp (haystack + i, needle, n) == 0)
+      return TRUE;
+  return FALSE;
+}
+
 static void
 test_check_never_writes_the_secret (void)
 {
@@ -1391,8 +1404,8 @@ test_check_never_writes_the_secret (void)
 
   if (g_file_get_contents ("/proc/self/cmdline", &cmdline, &cmdline_len, NULL))
     {
-      g_assert_null (memmem (cmdline, cmdline_len, POLL_PASSWORD, strlen (POLL_PASSWORD)));
-      g_assert_null (memmem (cmdline, cmdline_len, "access1", strlen ("access1")));
+      g_assert_false (bytes_contain (cmdline, cmdline_len, POLL_PASSWORD));
+      g_assert_false (bytes_contain (cmdline, cmdline_len, "access1"));
       g_free (cmdline);
     }
 
