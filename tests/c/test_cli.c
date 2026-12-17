@@ -23,31 +23,42 @@ static gchar *
 fresh_home (void)
 {
   gchar *root = g_dir_make_tmp ("am-cli-XXXXXX", NULL);
+  gchar *config = g_build_filename (root, "config", NULL);
+  gchar *state = g_build_filename (root, "state", NULL);
 
   g_assert_nonnull (root);
   g_setenv ("HOME", root, TRUE);
-  g_setenv ("XDG_CONFIG_HOME", g_build_filename (root, "config", NULL), TRUE);
-  g_setenv ("XDG_STATE_HOME", g_build_filename (root, "state", NULL), TRUE);
+  g_setenv ("XDG_CONFIG_HOME", config, TRUE);
+  g_setenv ("XDG_STATE_HOME", state, TRUE);
+  g_free (config);
+  g_free (state);
   return root;
 }
 
-/* Run the CLI with the given arguments (NULL-terminated, after the program name). */
+/* Run the CLI with the given arguments (NULL-terminated, after the program name).
+ * The strings are owned by args; argv only borrows them, because the CLI's option
+ * parser rearranges argv in place and would otherwise drop one of the owned pointers. */
 static gint
 cli (const gchar *first, ...)
 {
-  GPtrArray *argv = g_ptr_array_new_with_free_func (g_free);
+  g_autoptr (GPtrArray) args = g_ptr_array_new_with_free_func (g_free);
+  g_autofree gchar **argv = NULL;
   const gchar *arg;
   va_list ap;
   gint rc;
+  guint i;
 
-  g_ptr_array_add (argv, g_strdup ("atmosphere-desktop"));
+  g_ptr_array_add (args, g_strdup ("atmosphere-desktop"));
   va_start (ap, first);
   for (arg = first; arg != NULL; arg = va_arg (ap, const gchar *))
-    g_ptr_array_add (argv, g_strdup (arg));
+    g_ptr_array_add (args, g_strdup (arg));
   va_end (ap);
-  g_ptr_array_add (argv, NULL);
-  rc = am_cli_main ((gint) argv->len - 1, (gchar **) argv->pdata);
-  g_ptr_array_unref (argv);
+
+  argv = g_new (gchar *, args->len + 1);
+  for (i = 0; i < args->len; i++)
+    argv[i] = g_ptr_array_index (args, i);
+  argv[args->len] = NULL;
+  rc = am_cli_main ((gint) args->len, argv);
   return rc;
 }
 
@@ -60,6 +71,15 @@ config_now (void)
   g_assert_no_error (error);
   g_assert_nonnull (cfg);
   return cfg;
+}
+
+/* Create the directory that will hold path. */
+static void
+make_parent_dir (const gchar *path)
+{
+  g_autofree gchar *dir = g_path_get_dirname (path);
+
+  g_mkdir_with_parents (dir, 0755);
 }
 
 static void
@@ -108,7 +128,7 @@ test_config_path (void)
   g_free (path);
 
   /* Once the current file exists it wins. */
-  g_mkdir_with_parents (g_path_get_dirname (current), 0755);
+  make_parent_dir (current);
   g_file_set_contents (current, "{}", -1, NULL);
   path = am_cli_config_path ();
   g_assert_cmpstr (path, ==, current);
@@ -150,8 +170,13 @@ test_config_round_trip_is_sorted (void)
   g_free (path);
 
   loaded = config_now ();
-  g_assert_nonnull (g_variant_lookup_value (loaded, "alpha", G_VARIANT_TYPE_BOOLEAN));
-  g_assert_cmpstr (g_variant_get_string (g_variant_lookup_value (loaded, "zeta", G_VARIANT_TYPE_STRING), NULL), ==, "last");
+  {
+    g_autoptr (GVariant) alpha = g_variant_lookup_value (loaded, "alpha", G_VARIANT_TYPE_BOOLEAN);
+    g_autoptr (GVariant) zeta = g_variant_lookup_value (loaded, "zeta", G_VARIANT_TYPE_STRING);
+
+    g_assert_nonnull (alpha);
+    g_assert_cmpstr (g_variant_get_string (zeta, NULL), ==, "last");
+  }
   g_variant_unref (loaded);
   g_free (root);
 }
@@ -164,7 +189,7 @@ test_config_invalid_json (void)
   GError *error = NULL;
   GVariant *cfg;
 
-  g_mkdir_with_parents (g_path_get_dirname (path), 0755);
+  make_parent_dir (path);
   g_file_set_contents (path, "{ not json", -1, NULL);
   cfg = am_cli_load_config (&error);
   g_assert_null (cfg);
@@ -186,7 +211,11 @@ test_notification_types (void)
   cfg = config_now ();
   types = g_variant_lookup_value (cfg, "notification_types", G_VARIANT_TYPE_VARDICT);
   g_assert_nonnull (types);
-  g_assert_nonnull (g_variant_lookup_value (types, "replies", G_VARIANT_TYPE_BOOLEAN));
+  {
+    g_autoptr (GVariant) replies = g_variant_lookup_value (types, "replies", G_VARIANT_TYPE_BOOLEAN);
+
+    g_assert_nonnull (replies);
+  }
   g_variant_lookup (types, "replies", "b", &value);
   g_assert_false (value);
   g_variant_unref (types);
@@ -317,7 +346,7 @@ test_unlink_removes_config (void)
   gchar *root = fresh_home ();
   gchar *path = am_cli_config_path ();
 
-  g_mkdir_with_parents (g_path_get_dirname (path), 0755);
+  make_parent_dir (path);
   g_file_set_contents (path, "{\"did\": \"did:plc:abc\"}", -1, NULL);
   g_assert_cmpint (cli ("unlink", NULL), ==, 0);
   g_assert_false (g_file_test (path, G_FILE_TEST_EXISTS));
@@ -341,7 +370,7 @@ test_set_did_needs_no_handle_lookup (void)
   const gchar *did = NULL;
 
   am_fake_server_queue (plc, 200, NULL, DID_DOC);
-  g_mkdir_with_parents (g_path_get_dirname (path), 0755);
+  make_parent_dir (path);
   g_file_set_contents (path, config, -1, NULL);
 
   g_assert_cmpint (cli ("set", DID, NULL), ==, 0);

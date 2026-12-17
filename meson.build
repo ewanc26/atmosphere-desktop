@@ -152,9 +152,12 @@ test_search = executable('test_search', 'tests/c/test_search.c',
   link_with: [am_core, am_fake_server],
   include_directories: src_inc,
   dependencies: [glib_dep, gio_dep, wolfram_dep, json_glib_dep])
+# The GIO leak in the D-Bus gate case is suppressed here only, and only under sanitisers
+# (LSAN_OPTIONS is ignored otherwise). See tests/c/lsan.supp.
 test('C search', find_program('tests/c/private-bus.sh'),
   args: [test_search],
   depends: [test_search],
+  env: {'LSAN_OPTIONS': 'suppressions=' + meson.current_source_dir() / 'tests/c/lsan.supp'},
   timeout: 120)
 
 # The daemon cases run on the private bus, with the search provider and KRunner

@@ -16,6 +16,18 @@ is in `meson.build` and printed by
   `tests/c/test_notify.c` (sign-in load, reset) and `tests/c/test_daemon.c`
   (the refresh timer, a failing refresh, and no overlap with a poll).
 
+- Muted words filter notifications (#52). The daemon reads your muted words
+  from `app.bsky.actor.getPreferences` (through the AppView, with libwolfram's
+  `wf_actor_parse_preferences` and `wf_muted_list_from_prefs`) at the same
+  times as the mute and block lists, and every 15 minutes. A mention, reply or
+  quote whose text matches a muted word is never shown or held. Matching is
+  case-insensitive; a single word matches whole words only, ignoring
+  punctuation at its ends, and a phrase or a word with punctuation matches as a
+  substring. Words with `exclude-following` do not apply to accounts you
+  follow. Hashtag (`tag`) words are not matched on notifications yet. A poll
+  waits, as it does for the lists, until the preferences have loaded once.
+  Tests are in `tests/c/test_notify.c` (`/notify/muted-words/*`).
+
 - `compose` is in C. `src/cli.c` opens the linked account's session, then runs
   the post window (`am_composer_run`) with the files and the `--text` option, as
   the Python command did. The session opens before the window, so with no linked

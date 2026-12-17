@@ -121,7 +121,8 @@ void am_notify_accounts_reset (AmNotifyAccounts *accounts);
 
 /* Fetch, show what is new through show, and advance the cursor (poll). muted is a
  * NULL-terminated list of reasons never shown, or NULL. accounts, or NULL, drops the
- * notifications of muted and blocked accounts before they are shown or held; the
+ * notifications of muted and blocked accounts, and those matching the user's muted
+ * words, before they are shown or held; the
  * cursor still moves past them. The lists are refreshed first when due: if they have
  * never loaded and cannot, the poll fails and nothing is shown. With hold, nothing is
  * shown: new items wait in the state (or are discarded, with drop). did is the

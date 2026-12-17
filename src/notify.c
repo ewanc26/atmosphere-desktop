@@ -10,7 +10,9 @@
 #include <unistd.h>
 #include <gio/gio.h>
 #include <json-glib/json-glib.h>
+#include <wolfram/actor_prefs_typed.h>
 #include <wolfram/moderation.h>
+#include <wolfram/muted_words.h>
 
 #include "links.h"
 
@@ -1118,6 +1120,7 @@ struct _AmNotifyAccounts
 {
   GHashTable *mutes;   /* DIDs the user mutes (keys) */
   GHashTable *blocks;  /* DIDs the user blocks (keys) */
+  wf_muted_list words; /* the user's muted words (mutedWordsPref) */
   gint64 fetched_us;   /* monotonic time of the last complete fetch */
   gboolean loaded;     /* a complete fetch has succeeded at least once */
 };
@@ -1219,6 +1222,51 @@ fetch_dids (AmSession *session, const gchar *nsid, const gchar *key, GError **er
   return NULL;
 }
 
+/* The user's muted words, read from app.bsky.actor.getPreferences through the AppView
+ * and parsed by libwolfram (wf_actor_parse_preferences, then wf_muted_list_from_prefs).
+ * The response is a GVariant here, so it is serialised back to JSON for the parser.
+ * FALSE with error set when the call or the parse fails. */
+static gboolean
+fetch_muted_words (AmSession *session, wf_muted_list *list, GError **error)
+{
+  GVariantBuilder builder;
+  AmCallOptions options = {0};
+  GVariant *params, *res;
+  gchar *json;
+  gsize len = 0;
+  wf_actor_preferences prefs;
+  wf_status status;
+
+  g_variant_builder_init (&builder, G_VARIANT_TYPE ("a{sv}"));
+  params = g_variant_ref_sink (g_variant_builder_end (&builder));
+  options.appview = TRUE;
+  res = am_session_call (session, "app.bsky.actor.getPreferences", params, NULL, &options, error);
+  g_variant_unref (params);
+  if (res == NULL)
+    return FALSE;
+
+  json = json_gvariant_serialize_data (res, &len);
+  g_variant_unref (res);
+  if (json == NULL)
+    {
+      g_set_error (error, AM_ERROR, AM_ERROR_FAILED, "app.bsky.actor.getPreferences: unreadable reply");
+      return FALSE;
+    }
+
+  memset (&prefs, 0, sizeof prefs);
+  status = wf_actor_parse_preferences (json, len, &prefs);
+  g_free (json);
+  if (status != WF_OK)
+    {
+      g_set_error (error, AM_ERROR, AM_ERROR_FAILED, "app.bsky.actor.getPreferences: unreadable preferences");
+      return FALSE;
+    }
+
+  wf_muted_list_from_prefs (list, &prefs, g_get_real_time () / G_USEC_PER_SEC);
+  wf_actor_preferences_free (&prefs);
+  return TRUE;
+}
+
 void
 am_notify_accounts_reset (AmNotifyAccounts *accounts)
 {
@@ -1226,6 +1274,7 @@ am_notify_accounts_reset (AmNotifyAccounts *accounts)
     return;
   g_hash_table_remove_all (accounts->mutes);
   g_hash_table_remove_all (accounts->blocks);
+  wf_muted_list_clear (&accounts->words);
   accounts->fetched_us = 0;
   accounts->loaded = FALSE;
 }
@@ -1234,6 +1283,7 @@ gboolean
 am_notify_accounts_refresh (AmNotifyAccounts *accounts, AmSession *session, gint64 now_us, GError **error)
 {
   GHashTable *mutes, *blocks;
+  wf_muted_list words;
 
   if (accounts == NULL || session == NULL)
     {
@@ -1250,11 +1300,18 @@ am_notify_accounts_refresh (AmNotifyAccounts *accounts, AmSession *session, gint
       g_hash_table_unref (mutes);
       return FALSE;
     }
+  if (!fetch_muted_words (session, &words, error))
+    {
+      g_hash_table_unref (mutes);
+      g_hash_table_unref (blocks);
+      return FALSE;
+    }
 
   g_hash_table_unref (accounts->mutes);
   g_hash_table_unref (accounts->blocks);
   accounts->mutes = mutes;
   accounts->blocks = blocks;
+  accounts->words = words;
   accounts->fetched_us = now_us;
   accounts->loaded = TRUE;
   return TRUE;
@@ -1343,8 +1400,36 @@ author_hidden (GVariant *notification, const AmNotifyAccounts *accounts)
   return hidden;
 }
 
+/* Whether the notification's record text matches one of the user's muted words
+ * (wf_muted_list_match, rules in muted_words.h: case-insensitive; a single word
+ * matches whole words only). Only the record text is matched, so a notification
+ * without one (like, repost, follow) is never hidden this way. Hashtag (tag)
+ * words are not matched: the facets are not read here. An author the viewer follows
+ * is exempt from exclude-following words (viewer.following). */
+static gboolean
+muted_word_hidden (GVariant *notification, const AmNotifyAccounts *accounts)
+{
+  GVariant *record = dget (notification, "record", G_VARIANT_TYPE_VARDICT);
+  GVariant *author = dget (notification, "author", G_VARIANT_TYPE_VARDICT);
+  GVariant *viewer = dget (author, "viewer", G_VARIANT_TYPE_VARDICT);
+  gchar *text = dstr (record, "text");
+  gboolean hidden;
+
+  hidden = wf_muted_list_match (&accounts->words, text, NULL, 0, viewer_flag (viewer, "following"));
+
+  g_free (text);
+  if (viewer != NULL)
+    g_variant_unref (viewer);
+  if (author != NULL)
+    g_variant_unref (author);
+  if (record != NULL)
+    g_variant_unref (record);
+  return hidden;
+}
+
 /* Notifications newer than the cursor, oldest first (new_items). Those of muted or
- * blocked accounts are left out here, before they can be shown or held. */
+ * blocked accounts, and those matching a muted word, are left out here, before they
+ * can be shown or held. */
 static GPtrArray *
 new_items (GPtrArray *notes, const gchar *cursor, const gchar *web_client, const gchar * const *muted,
            const AmNotifyAccounts *accounts)
@@ -1356,7 +1441,8 @@ new_items (GPtrArray *notes, const gchar *cursor, const gchar *web_client, const
     {
       AmNotifyItem *item = item_new ();
 
-      if (accounts != NULL && author_hidden (notes->pdata[i], accounts))
+      if (accounts != NULL && (author_hidden (notes->pdata[i], accounts) ||
+                               muted_word_hidden (notes->pdata[i], accounts)))
         {
           item_free (item);
           continue;

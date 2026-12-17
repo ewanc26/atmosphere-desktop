@@ -44,6 +44,8 @@ typedef struct
   gchar *blocks;                /* getBlocks "blocks" members, without brackets */
   gchar *mutes_page2;           /* when set, getMutes is paged: this is the second page */
   guint list_status;            /* getMutes and getBlocks answer with this (200 when 0) */
+  gchar *prefs;                 /* getPreferences body (an empty preferences list when NULL) */
+  guint prefs_status;           /* getPreferences answers with this (200 when 0) */
 } FakePds;
 
 static void
@@ -82,6 +84,11 @@ handle_pds (const AmFakeRequest *request, AmFakeReply *reply, gpointer user_data
     {
       reply->status = fake->list_status != 0 ? fake->list_status : 200;
       reply->body = g_strdup_printf ("{\"blocks\":[%s]}", fake->blocks != NULL ? fake->blocks : "");
+    }
+  else if (g_str_has_prefix (request->target, "/xrpc/app.bsky.actor.getPreferences"))
+    {
+      reply->status = fake->prefs_status != 0 ? fake->prefs_status : 200;
+      reply->body = g_strdup (fake->prefs != NULL ? fake->prefs : "{\"preferences\":[]}");
     }
   else
     {
@@ -229,6 +236,7 @@ fixture_teardown (Fixture *f, gconstpointer data)
   g_free (f->pds.mutes);
   g_free (f->pds.blocks);
   g_free (f->pds.mutes_page2);
+  g_free (f->pds.prefs);
   g_ptr_array_unref (f->shown);
   g_unlink (f->state_path);
   g_unlink (f->lock_path);
@@ -675,7 +683,8 @@ test_reads_only (Fixture *f, gconstpointer data)
           g_assert_true (g_str_has_suffix (req->target, "?limit=50"));
           g_assert_cmpstr (g_hash_table_lookup (req->headers, "atproto-proxy"), ==, AM_SESSION_DEFAULT_APPVIEW);
         }
-      else if (g_str_has_prefix (req->target, "/xrpc/app.bsky.graph.get"))
+      else if (g_str_has_prefix (req->target, "/xrpc/app.bsky.graph.get") ||
+               g_str_has_prefix (req->target, "/xrpc/app.bsky.actor.getPreferences"))
         {
           g_assert_cmpstr (req->method, ==, "GET");
         }
@@ -1575,6 +1584,122 @@ test_unloaded_lists_fail_closed (Fixture *f, gconstpointer data)
   g_free (cur);
 }
 
+/* A notification whose record text is text, from author, with the author's viewer
+ * state (a JSON object, or NULL). */
+static gchar *
+note_text (const gchar *reason, guint at, const gchar *author, const gchar *viewer, const gchar *text)
+{
+  gchar *extra = viewer != NULL ? g_strconcat (",\"viewer\":", viewer, NULL) : g_strdup ("");
+  gchar *json = g_strdup_printf ("{\"uri\":\"at://%s/app.bsky.feed.post/r%u\",\"reason\":\"%s\","
+                                 "\"indexedAt\":\"2026-12-15T10:00:%02uZ\",\"author\":{\"did\":\"%s\","
+                                 "\"handle\":\"bob.test\",\"displayName\":\"Bob\"%s},\"record\":{\"text\":\"%s\"}}",
+                                 author, at, reason, at, author, extra, text);
+
+  g_free (extra);
+  return json;
+}
+
+/* The preferences reply with one mutedWordsPref. actor_target may be NULL. */
+static gchar *
+muted_words_pref (const gchar *value, const gchar *actor_target)
+{
+  return g_strdup_printf ("{\"preferences\":[{\"$type\":\"app.bsky.actor.defs#mutedWordsPref\",\"items\":["
+                          "{\"value\":\"%s\",\"targets\":[\"content\"]%s%s%s}]}]}",
+                          value, actor_target != NULL ? ",\"actorTarget\":\"" : "",
+                          actor_target != NULL ? actor_target : "", actor_target != NULL ? "\"" : "");
+}
+
+/* One muted-word case: the word, its actorTarget, whether the author is followed, and
+ * whether the reply to the post containing "there" is dropped. */
+typedef struct
+{
+  const gchar *name;
+  const gchar *value;
+  const gchar *actor_target; /* NULL for the default, "all" */
+  gboolean following;
+  gboolean hidden;
+} MutedWordCase;
+
+static const MutedWordCase MUTED_WORD_CASES[] = {
+  {"whole word", "there", NULL, FALSE, TRUE},
+  {"case-insensitive", "THERE", NULL, FALSE, TRUE},
+  {"not a part of a word", "ther", NULL, FALSE, FALSE},
+  {"not the end of a word", "here", NULL, FALSE, FALSE},
+  {"all targets an unfollowed author", "there", "all", FALSE, TRUE},
+  {"exclude-following spares a followed author", "there", "exclude-following", TRUE, FALSE},
+  {"exclude-following hides an unfollowed author", "there", "exclude-following", FALSE, TRUE},
+};
+
+/* Muted words drop mentions, replies and quotes before they are shown, as the mute and
+ * block lists do, and the cursor still moves past them. The post text is "hello
+ * there, friend": the word "there" is followed by a comma, which is punctuation at
+ * its end and does not stop it matching. */
+static void
+test_muted_words_drop_matching_notifications (void)
+{
+  static const gchar *const REASONS[] = {"mention", "reply", "quote"};
+  guint r, c;
+
+  for (r = 0; r < G_N_ELEMENTS (REASONS); r++)
+    for (c = 0; c < G_N_ELEMENTS (MUTED_WORD_CASES); c++)
+      {
+        const MutedWordCase *k = &MUTED_WORD_CASES[c];
+        Fixture f = {0};
+        gchar *note_json, *cur, *viewer = NULL, *prefs;
+
+        fixture_setup (&f, NULL);
+        prefs = muted_words_pref (k->value, k->actor_target);
+        f.pds.prefs = prefs;
+        if (k->following)
+          viewer = g_strdup ("{\"following\":\"at://did:plc:me/app.bsky.graph.follow/3k\"}");
+
+        /* The first poll only sets the cursor; then one post arrives. */
+        g_assert_cmpint (poll_notes (&f, g_strdup (""), FALSE, FALSE, NULL, NULL), ==, 0);
+        note_json = note_text (REASONS[r], 1, OTHER, viewer, "hello there, friend");
+        g_test_message ("%s, %s", REASONS[r], k->name);
+        g_assert_cmpint (poll_notes (&f, note_json, FALSE, FALSE, NULL, NULL), ==, k->hidden ? 0 : 1);
+        g_assert_cmpuint (f.shown->len, ==, k->hidden ? 0 : 1);
+
+        cur = cursor_value (&f);
+        g_assert_cmpstr (cur, ==, "2026-12-15T10:00:01Z");
+        g_free (cur);
+        g_free (viewer);
+        fixture_teardown (&f, NULL);
+      }
+}
+
+/* A notification with no record text (a like) is not hidden by a muted word. */
+static void
+test_muted_word_ignores_a_notification_without_text (Fixture *f, gconstpointer data)
+{
+  gchar *like;
+
+  (void) data;
+  f->pds.prefs = muted_words_pref ("there", NULL);
+  g_assert_cmpint (poll_notes (f, g_strdup (""), FALSE, FALSE, NULL, NULL), ==, 0);
+  like = g_strdup_printf ("{\"uri\":\"at://%s/app.bsky.feed.like/r1\",\"reason\":\"like\","
+                          "\"indexedAt\":\"2026-12-15T10:00:01Z\",\"author\":{\"did\":\"%s\",\"handle\":\"bob.test\","
+                          "\"displayName\":\"Bob\"},\"record\":{\"$type\":\"app.bsky.feed.like\"}}", OTHER, OTHER);
+  g_assert_cmpint (poll_notes (f, like, FALSE, FALSE, NULL, NULL), ==, 1);
+  g_assert_cmpuint (f->shown->len, ==, 1);
+}
+
+/* Preferences that cannot be read fail the poll while the lists have never loaded:
+ * nothing is shown and the cursor does not move (the same rule as the mute lists). */
+static void
+test_unreadable_preferences_fail_closed (Fixture *f, gconstpointer data)
+{
+  gchar *cur;
+
+  (void) data;
+  f->pds.prefs_status = 500;
+  g_assert_cmpint (poll_notes (f, g_strdup (""), FALSE, FALSE, NULL, NULL), ==, -1);
+  g_assert_false (am_notify_accounts_loaded (f->accounts));
+  cur = cursor_value (f);
+  g_assert_null (cur);
+  g_free (cur);
+}
+
 /* Sign-in loads the lists whatever their age, and a reset (another account) unloads
  * them, so the next poll fetches again rather than filtering with the old lists. */
 static void
@@ -1675,6 +1800,11 @@ main (int argc, char **argv)
               test_failed_refresh_keeps_the_last_good_lists, fixture_teardown);
   g_test_add ("/notify/accounts/unloaded-lists-fail-closed", Fixture, NULL, fixture_setup,
               test_unloaded_lists_fail_closed, fixture_teardown);
+  g_test_add_func ("/notify/muted-words/drop-matching", test_muted_words_drop_matching_notifications);
+  g_test_add ("/notify/muted-words/no-text-not-hidden", Fixture, NULL, fixture_setup,
+              test_muted_word_ignores_a_notification_without_text, fixture_teardown);
+  g_test_add ("/notify/muted-words/unreadable-fails-closed", Fixture, NULL, fixture_setup,
+              test_unreadable_preferences_fail_closed, fixture_teardown);
   g_test_add_func ("/notify/quiet-hours/window", test_quiet_hours);
   g_test_add_func ("/notify/quiet-hours/unusable-is-off", test_unusable_quiet_hours_are_off);
   g_test_add_func ("/notify/dnd/detection", test_desktop_dnd_detection);
