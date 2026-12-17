@@ -6,17 +6,6 @@ is in `meson.build` and printed by
 
 ## Unreleased
 
-### Changed
-
-- `make check` also runs the C tests under AddressSanitizer and UBSan
-  (`builddir-asan`). The LeakSanitizer suppressions stay in `tests/c/lsan.supp`.
-
-### Fixed
-
-- The C tests no longer depend on the umask or on running as a non-root user.
-  Plugin manifests the tests write are set to mode 0644, and the root-only skips
-  in the sync tests return after skipping instead of running the test.
-
 ### Added
 
 - Plugin list, enable and disable (#89). `atmosphere-desktop plugin list` shows
@@ -207,102 +196,6 @@ is in `meson.build` and printed by
   a local fake AppView. Not yet checked on a real GNOME or KDE session: the
   desktop behaviour is still to be checked. Nothing a user runs has changed.
 
-### Removed
-
-- The Python implementation is gone: `atmosphere_desktop/`, the Python tests
-  (`tests/*.py`), the Python launcher, and the Python build, CI and flake steps.
-  The program is C only, with no Python to install. The version is set in
-  `meson.build`, and `tests/c/test_version.c` checks it against the build. Nothing
-  a user runs has changed. The C tests that replace the Python ones are listed in
-  `docs/c-port-test-map.md`; the 19 cases with no C counterpart are tracked in
-  #85 (13 handle-resolution cases, blocked on ewanc26/wolfram#373) and #86 (6
-  notification poller cases in `cli.c`).
-
-### Fixed
-
-- `make install` no longer sets the `at://` handler, so a system-wide install
-  (`sudo make install PREFIX=/usr/local`) no longer writes it into root's
-  `mimeapps.list` (#57). `make enable` sets it for the invoking user, and skips
-  the step when run as root.
-- The sync timer no longer reports a failed unit after `unlink` (#55). The sync
-  service has `ConditionPathExists` on the config file, so a run with no linked
-  account is skipped by systemd. Previously each run exited 78 and was listed by
-  `systemctl --user --failed`.
-- Plugins listed in the config now load (#89). The enabled list was read as
-  strings, but a config read from JSON holds it untyped, so the daemon, `post`
-  and `notifications` never loaded a plugin from the config. Plugin lists are
-  now read from the config as they are written.
-- The background service now follows the linked account. After linking a
-  different one it signs in as that account at its next check instead of
-  carrying on as the old one until restarted, and the notification cursor and
-  held notifications belong to one account, so another account's are never
-  carried over. `unlink` and `logout` forget them.
-- `unlink`, `logout` and `notifications` no longer wait for the background
-  service's request to finish: it holds the notification state's lock only
-  while reading and writing, not while fetching.
-- `make install` records where libwolfram is, so the timer, the background
-  service and the desktop actions find it without a shell's environment or
-  `ldconfig`, and warns when it cannot be loaded.
-
-### Changed
-
-- DIDs, handles, NSIDs and record keys are checked by libwolfram's syntax
-  functions, not by the app's own patterns. Two cases change as a result, both
-  as the AT Protocol specifies: a two-segment collection such as `a.b` and a
-  record key of `.` or `..` are now refused by `atmosphere-desktop open`.
-  DIDs are still limited to `plc` and `web`.
-- `at://` links are parsed by libwolfram's `wf_syntax_aturi_parse` rather than
-  by the app's own splitting and checks. The app still strips a query, a
-  fragment, percent-encoding and an `@` prefix from links that browsers and
-  chat apps produce, since those are not part of the URI.
-- **libwolfram is now required.** Every HTTP request (PDS calls, the PLC
-  directory, the handle well-known file, avatars), handle and DID resolution
-  and the avatar CID check go through libwolfram, and the standard-library
-  HTTP and CID code is gone. The app stops with a
-  clear message when libwolfram is missing. `login --app-password` stays as an
-  alternative sign-in. `--ca-file` now replaces the system CA store for the
-  app's own requests instead of adding to it. Install Wolfram first
-  (`cmake --install`, needs Wolfram with the install target).
-- OAuth API calls (posting, uploads, notifications) go through Wolfram's
-  authenticated client, which builds the DPoP proofs, keeps the server's nonce
-  and refreshes rejected tokens. It needs a Wolfram with the DPoP scheme and
-  query-string fixes.
-- A handle is now looked up by Wolfram through DNS TXT as well as the HTTPS
-  well-known file; the resolver in `resolver_url` is still asked last.
-
-- **Renamed** from atproto-user-sync to atmosphere-desktop: command, Python
-  package, D-Bus name (`uk.ewancroft.AtmosphereDesktop`), desktop files and
-  systemd units. Existing config, state and keyring entries under the old
-  name are still read; see the README for the migration steps.
-- The default `appview` is still production's AppView. Sandboxes and other
-  non-production PDSes must set `appview` to their own AppView DID, as
-  documented in the README; proxied notification calls fail with HTTP 500
-  otherwise.
-
-### Tests
-
-- The C tests now cover the cases the Python suite still held: a truncated,
-  drip-fed and unresponsive HTTP server (`tests/c/test_atproto.c`, with the
-  deadline cases on a 1 s libwolfram deadline), a `did:web` with a port and a
-  TLS certificate failure over local TLS fakes, a 400 and 404 directory
-  refusal, a nonce on an error reply (`tests/c/test_oauth.c`), a Bearer header
-  and JSON body on an ordinary procedure call (`tests/c/test_session.c`), the
-  notification status text, and `logout` erasing held notifications on a
-  private keyring (`C cli keyring`). The notification poller and daemon wiring
-  in `src/cli.c` are not covered yet: they are static, and a test seam would be
-  larger than a small change. See `docs/c-port-test-map.md`.
-
-### Fixed
-
-- An OAuth session refresh now uses the configured PLC directory, as sign-in
-  does. Before, any process other than the one that signed in (the daemon, a
-  later command) checked the account on plc.directory, so every refresh failed
-  with a sandbox or self-hosted PLC.
-- A failed refresh now names the server's error code (for example
-  `invalid_grant`) instead of only Wolfram's status number.
-
-### Added
-
 - Notifications respect Do Not Disturb (GNOME, and servers reporting
   `Inhibited`, such as KDE Plasma) and optional `quiet_hours`: they are held and
   summarised once afterwards, or dropped. `notifications enable|disable TYPE`
@@ -358,7 +251,104 @@ is in `meson.build` and printed by
   codes separate lasting problems (69), local write failures (73) and
   temporary ones (75).
 
+### Changed
+
+- `make check` also runs the C tests under AddressSanitizer and UBSan
+  (`builddir-asan`). The LeakSanitizer suppressions stay in `tests/c/lsan.supp`.
+
+- DIDs, handles, NSIDs and record keys are checked by libwolfram's syntax
+  functions, not by the app's own patterns. Two cases change as a result, both
+  as the AT Protocol specifies: a two-segment collection such as `a.b` and a
+  record key of `.` or `..` are now refused by `atmosphere-desktop open`.
+  DIDs are still limited to `plc` and `web`.
+- `at://` links are parsed by libwolfram's `wf_syntax_aturi_parse` rather than
+  by the app's own splitting and checks. The app still strips a query, a
+  fragment, percent-encoding and an `@` prefix from links that browsers and
+  chat apps produce, since those are not part of the URI.
+- **libwolfram is now required.** Every HTTP request (PDS calls, the PLC
+  directory, the handle well-known file, avatars), handle and DID resolution
+  and the avatar CID check go through libwolfram, and the standard-library
+  HTTP and CID code is gone. The app stops with a
+  clear message when libwolfram is missing. `login --app-password` stays as an
+  alternative sign-in. `--ca-file` now replaces the system CA store for the
+  app's own requests instead of adding to it. Install Wolfram first
+  (`cmake --install`, needs Wolfram with the install target).
+- OAuth API calls (posting, uploads, notifications) go through Wolfram's
+  authenticated client, which builds the DPoP proofs, keeps the server's nonce
+  and refreshes rejected tokens. It needs a Wolfram with the DPoP scheme and
+  query-string fixes.
+- A handle is now looked up by Wolfram through DNS TXT as well as the HTTPS
+  well-known file; the resolver in `resolver_url` is still asked last.
+
+- **Renamed** from atproto-user-sync to atmosphere-desktop: command, Python
+  package, D-Bus name (`uk.ewancroft.AtmosphereDesktop`), desktop files and
+  systemd units. Existing config, state and keyring entries under the old
+  name are still read; see the README for the migration steps.
+- The default `appview` is still production's AppView. Sandboxes and other
+  non-production PDSes must set `appview` to their own AppView DID, as
+  documented in the README; proxied notification calls fail with HTTP 500
+  otherwise.
+
+### Removed
+
+- The Python implementation is gone: `atmosphere_desktop/`, the Python tests
+  (`tests/*.py`), the Python launcher, and the Python build, CI and flake steps.
+  The program is C only, with no Python to install. The version is set in
+  `meson.build`, and `tests/c/test_version.c` checks it against the build. Nothing
+  a user runs has changed. The C tests that replace the Python ones are listed in
+  `docs/c-port-test-map.md`; the 19 cases with no C counterpart are tracked in
+  #85 (13 handle-resolution cases, blocked on ewanc26/wolfram#373) and #86 (6
+  notification poller cases in `cli.c`).
+
+### Fixed
+
+- The C tests no longer depend on the umask or on running as a non-root user.
+  Plugin manifests the tests write are set to mode 0644, and the root-only skips
+  in the sync tests return after skipping instead of running the test.
+
+- `make install` no longer sets the `at://` handler, so a system-wide install
+  (`sudo make install PREFIX=/usr/local`) no longer writes it into root's
+  `mimeapps.list` (#57). `make enable` sets it for the invoking user, and skips
+  the step when run as root.
+- The sync timer no longer reports a failed unit after `unlink` (#55). The sync
+  service has `ConditionPathExists` on the config file, so a run with no linked
+  account is skipped by systemd. Previously each run exited 78 and was listed by
+  `systemctl --user --failed`.
+- Plugins listed in the config now load (#89). The enabled list was read as
+  strings, but a config read from JSON holds it untyped, so the daemon, `post`
+  and `notifications` never loaded a plugin from the config. Plugin lists are
+  now read from the config as they are written.
+- The background service now follows the linked account. After linking a
+  different one it signs in as that account at its next check instead of
+  carrying on as the old one until restarted, and the notification cursor and
+  held notifications belong to one account, so another account's are never
+  carried over. `unlink` and `logout` forget them.
+- `unlink`, `logout` and `notifications` no longer wait for the background
+  service's request to finish: it holds the notification state's lock only
+  while reading and writing, not while fetching.
+- `make install` records where libwolfram is, so the timer, the background
+  service and the desktop actions find it without a shell's environment or
+  `ldconfig`, and warns when it cannot be loaded.
+
+- An OAuth session refresh now uses the configured PLC directory, as sign-in
+  does. Before, any process other than the one that signed in (the daemon, a
+  later command) checked the account on plc.directory, so every refresh failed
+  with a sandbox or self-hosted PLC.
+- A failed refresh now names the server's error code (for example
+  `invalid_grant`) instead of only Wolfram's status number.
+
 ### Tests
+
+- The C tests now cover the cases the Python suite still held: a truncated,
+  drip-fed and unresponsive HTTP server (`tests/c/test_atproto.c`, with the
+  deadline cases on a 1 s libwolfram deadline), a `did:web` with a port and a
+  TLS certificate failure over local TLS fakes, a 400 and 404 directory
+  refusal, a nonce on an error reply (`tests/c/test_oauth.c`), a Bearer header
+  and JSON body on an ordinary procedure call (`tests/c/test_session.c`), the
+  notification status text, and `logout` erasing held notifications on a
+  private keyring (`C cli keyring`). The notification poller and daemon wiring
+  in `src/cli.c` are not covered yet: they are static, and a test seam would be
+  larger than a small change. See `docs/c-port-test-map.md`.
 
 - The C tests for `wolfram` and `xrpc` now check libwolfram's behaviour that the C
   code relies on, not only the stubs. `tests/c/test_wolfram.c` covers the DID,
