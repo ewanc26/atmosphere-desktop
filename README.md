@@ -97,7 +97,7 @@ pkgconf-pkg-config gcc gcc-c++ libcurl-devel openssl-devel`).
 ```sh
 git clone https://github.com/ewanc26/wolfram
 cd wolfram
-git checkout 495d534aaeaa6baee2e532383d36a4da4eed3e46   # main after #372: needs 0.59.0 or later
+git checkout 049d5032d053e39ce4e305890cf27332bffa33c9   # main after #374: needs 0.59.0 or later
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON \
   -DWOLFRAM_BUILD_TESTS=OFF -DWOLFRAM_BUILD_EXAMPLES=OFF \
   -DCMAKE_INSTALL_PREFIX="$HOME/.local"
@@ -283,6 +283,13 @@ Further settings live in `~/.config/atmosphere-desktop/config.json`:
   waits rather than show a notification that might come from a blocked account.
   The `notifications` check reads the lists too. Nothing is written to your
   account: the lists are only read.
+- **Muted words.** A mention, reply or quote whose text contains a word you
+  have muted is not shown. Matching ignores case. A single word matches whole
+  words only (`cat` matches "cat." but not "cats"); a phrase, or a word with
+  punctuation in it, matches anywhere in the text. A word set to apply to
+  people you do not follow only (`exclude-following`) is not applied to
+  accounts you follow. Hashtag words are not matched on notifications yet. The
+  words are loaded with the mute and block lists, from your preferences.
 - Offline or server trouble: the service waits longer between tries (up to 30
   minutes) and catches up when it can.
 

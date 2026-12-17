@@ -121,7 +121,8 @@ The `cli`, the launcher and the systemd units are ported last, in E.
   `tests/c/test_notify.c` (the poll cursor, held and summarised notifications,
   muted types, quiet hours, Do Not Disturb, the notification server on a
   private bus against a fake, and notifications from muted and blocked accounts,
-  which is the first slice of #7 (#51)). The lists load at sign-in (when the
+  which is the first slice of #7 (#51), and the muted-word filter of #52, read from
+  `app.bsky.actor.getPreferences` with libwolfram's typed parser). The lists load at sign-in (when the
   daemon opens the session) and refresh every 15 minutes on the daemon's timer;
   the `notifications` check loads them too. The GNOME and KDE notification check is
   not yet done: it needs a real notification daemon on screen. `notify.py` stays until
@@ -176,7 +177,7 @@ The `cli`, the launcher and the systemd units are ported last, in E.
   `cli.py` and `tests/test_desktop.py` no longer import it. The post window
   (`composer.py`) is ported to `src/composer.c` (Group E); see there.
   The 300-grapheme limit uses libwolfram's `wf_richtext_grapheme_clusters`,
-  which needs the pin at `495d534` (Wolfram main after #372).
+  which needs the pin at `049d503` (Wolfram main after #374).
 - Group E, `composer`: ported to `src/composer.c` (the GTK 4 post window),
   tested by `tests/c/test_composer.c`. The tests cover the text state (typed
   text and text from shared files), the split of shared files, the grapheme
