@@ -33,6 +33,7 @@ enum
 {
   EX_USAGE = 64,
   EX_DATAERR = 65,
+  EX_NOINPUT = 66,
   EX_UNAVAILABLE = 69,
   EX_CANTCREAT = 73,
   EX_TEMPFAIL = 75,
@@ -40,8 +41,8 @@ enum
   EX_CONFIG = 78
 };
 
-/* Subcommands that are still Python: the launcher runs them with the original
- * arguments (see python_launcher). sync and status are in C. */
+/* Subcommands that run in Python: the launcher runs them with the original arguments (see
+ * python_launcher). None does now that compose and post are in C; the hook is kept for them. */
 #define AM_CLI_PYTHON_ENV "ATMOSPHERE_DESKTOP_PYTHON"
 #define AM_CLI_PYTHON_LAUNCHER "../lib/atmosphere-desktop/atmosphere-desktop-python"
 
@@ -479,7 +480,7 @@ run_python (gint argc, gchar **argv)
 static gboolean
 is_python_command (const gchar *cmd)
 {
-  static const gchar *const names[] = { "post", NULL };
+  static const gchar *const names[] = { NULL };
   gint i;
 
   for (i = 0; names[i] != NULL; i++)
@@ -1019,6 +1020,137 @@ cmd_compose (const CliGlobal *g, GVariant *cfg, const gchar *text, const gchar *
   am_atproto_client_free (client);
   am_session_free (session);
   am_keyring_free (store);
+  return code;
+}
+
+/* The text of a post: the argument, or all of standard input for "-" (cli.cmd_post).
+ * Must be UTF-8. New string, or NULL with error set. */
+static gchar *
+post_text (const gchar *arg, GError **error)
+{
+  GString *text = g_string_new (NULL);
+  gchar buf[4096];
+  gsize n;
+
+  if (g_strcmp0 (arg, "-") == 0)
+    {
+      while ((n = fread (buf, 1, sizeof buf, stdin)) > 0)
+        g_string_append_len (text, buf, (gssize) n);
+    }
+  else if (arg != NULL)
+    g_string_append (text, arg);
+  if (!g_utf8_validate (text->str, (gssize) text->len, NULL))
+    {
+      g_string_free (text, TRUE);
+      g_set_error (error, AM_ERROR, AM_ERROR_POST, "the text is not valid UTF-8");
+      return NULL;
+    }
+  return g_string_free (text, FALSE);
+}
+
+/* post: publish one post with optional images, as cli.cmd_post. paths, alts and langs are
+ * the --image, --alt and --lang values (NULL when none). The account's session is used; the
+ * post goes out only on this explicit command. Prints the post's web address. */
+static gint
+cmd_post (const CliGlobal *g, GVariant *cfg, const gchar *text_arg, gchar **paths, gchar **alts, gchar **langs)
+{
+  gint n_paths = paths != NULL ? (gint) g_strv_length (paths) : 0;
+  gint n_alts = alts != NULL ? (gint) g_strv_length (alts) : 0;
+  GPtrArray *images = NULL;
+  gchar *text = NULL;
+  gchar *did = NULL;
+  gchar *web_client = NULL;
+  gchar *url = NULL;
+  AmKeyring *store = NULL;
+  AmSession *session = NULL;
+  AmAtprotoClient *client = NULL;
+  Endpoints e = { 0 };
+  GError *error = NULL;
+  gchar *uri;
+  gint code = 0;
+  gint i;
+
+  text = post_text (text_arg, &error);
+  if (text == NULL)
+    return report (error);
+  if (n_alts > n_paths)
+    {
+      g_printerr ("atmosphere-desktop: more --alt texts than --image files\n");
+      g_free (text);
+      return EX_USAGE;
+    }
+
+  /* Every image is read before anything is sent, so a missing file posts nothing. */
+  images = g_ptr_array_new_with_free_func ((GDestroyNotify) am_post_image_free);
+  for (i = 0; i < n_paths; i++)
+    {
+      AmPostImage *image = g_new0 (AmPostImage, 1);
+      gchar *contents = NULL;
+      gsize len = 0;
+
+      if (!g_file_get_contents (paths[i], &contents, &len, &error))
+        {
+          g_printerr ("atmosphere-desktop: %s\n", error->message);
+          g_clear_error (&error);
+          g_free (image);
+          code = EX_NOINPUT;
+          goto out;
+        }
+      image->data = g_bytes_new_take (contents, len);
+      image->alt = g_strdup (i < n_alts ? alts[i] : "");
+      g_ptr_array_add (images, image);
+    }
+
+  /* Checked before the keyring is touched, as Python's open_session does. */
+  if (!linked_did (cfg, &did))
+    {
+      code = EX_NOPERM;
+      goto out;
+    }
+  store = am_keyring_new (&error);
+  if (store == NULL)
+    {
+      code = report (error);
+      goto out;
+    }
+  session = open_session (g, cfg, store, &error);
+  if (session == NULL)
+    {
+      code = report (error);
+      goto out;
+    }
+
+  make_endpoints (g, cfg, &e);
+  client = make_client (&e);
+  uri = am_post_publish (session, client, text, images, langs, NULL, &error);
+  if (uri == NULL)
+    {
+      code = report (error);
+      goto out;
+    }
+  links_urls (cfg, &web_client);
+  url = am_links_web_url (uri, web_client, &error);
+  g_free (uri);
+  if (url == NULL)
+    {
+      code = report (error);
+      goto out;
+    }
+  g_print ("%s\n", url);
+
+out:
+  g_free (url);
+  g_free (web_client);
+  g_free (did);
+  g_free (text);
+  if (images != NULL)
+    g_ptr_array_unref (images);
+  am_atproto_client_free (client);
+  endpoints_clear (&e);
+  if (session != NULL)
+    am_session_free (session);
+  if (store != NULL)
+    am_keyring_free (store);
   return code;
 }
 
@@ -1624,6 +1756,16 @@ run_command (const CliGlobal *g, GVariant **cfg, const gchar *cmd, gint argc, gc
     { "text", 0, 0, G_OPTION_ARG_STRING, &compose_text, "starting text", "TEXT" },
     G_OPTION_ENTRY_NULL
   };
+  gchar **post_images = NULL;
+  gchar **post_alts = NULL;
+  gchar **post_langs = NULL;
+  GOptionEntry post_entries[] = {
+    { "image", 'i', 0, G_OPTION_ARG_FILENAME_ARRAY, &post_images, "attach an image (up to 4)", "FILE" },
+    { "alt", 'a', 0, G_OPTION_ARG_STRING_ARRAY, &post_alts, "alt text for each --image, in order", "TEXT" },
+    { "lang", 0, 0, G_OPTION_ARG_STRING_ARRAY, &post_langs, "language tag, e.g. en-GB (default: from the locale)",
+      "TAG" },
+    G_OPTION_ENTRY_NULL
+  };
   gboolean dry_run = FALSE;
   gboolean force = FALSE;
   GOptionEntry sync_entries[] = {
@@ -1656,10 +1798,32 @@ run_command (const CliGlobal *g, GVariant **cfg, const gchar *cmd, gint argc, gc
       if (!parse_sub (cmd, sync_entries, NULL, &n, &av))
         return 2;
     }
+  else if (g_strcmp0 (cmd, "post") == 0)
+    {
+      if (!parse_sub (cmd, post_entries, "[TEXT]", &n, &av))
+        return 2;
+    }
   else if (!parse_sub (cmd, none, NULL, &n, &av))
     return 2;
 
   npos = n - 1;
+  if (g_strcmp0 (cmd, "post") == 0)
+    {
+      gint rc;
+
+      if (npos > 1)
+        {
+          g_strfreev (post_images);
+          g_strfreev (post_alts);
+          g_strfreev (post_langs);
+          return usage_error ("unrecognized arguments");
+        }
+      rc = cmd_post (g, *cfg, npos == 1 ? av[1] : NULL, post_images, post_alts, post_langs);
+      g_strfreev (post_images);
+      g_strfreev (post_alts);
+      g_strfreev (post_langs);
+      return rc;
+    }
   if (g_strcmp0 (cmd, "set") == 0)
     {
       if (npos != 1)

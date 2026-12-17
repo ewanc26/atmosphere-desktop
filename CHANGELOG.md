@@ -14,7 +14,20 @@ is in `atmosphere_desktop/__init__.py` and printed by
   account `compose` exits with status 77 and shows nothing. Posting still happens
   only on the Post button. After a post, the window shows the web address of the
   at:// URI, or the URI itself when it has no web address (Python raised an error
-  there). Tests are in `tests/c/test_cli.c`. Only `post` still runs in Python.
+  there). Tests are in `tests/c/test_cli.c`.
+
+- `post` is in C (`src/cli.c`, publishing through `src/post.c`). It publishes one
+  post from the text argument or from standard input (`-`), with `-i`/`--image`
+  (up to four), `-a`/`--alt` in order and `--lang`, and prints the web address.
+  It refuses more `--alt` than `--image` (64), an unreadable image (66), extra
+  arguments and unknown options such as `--password` (2), and text over 300
+  graphemes or not UTF-8 (65). No password is read from the command line, and
+  nothing is sent until the command runs. Known differences: the message for an
+  unreadable image comes from GLib, and text that is not UTF-8 is refused with
+  exit 65 (Python stopped with a traceback). Tests are in `tests/c/test_cli.c`: the
+  routing (no account is 77, and nothing is run in Python), the no-account path
+  and the bad-argument paths. A live post is not run by the tests. No subcommand
+  runs in Python now.
 
 - `sync` and `status` are ported to C (`src/sync.c`, `src/cli.c`). `sync` is
   one-way: it reads the linked account's profile by DID and sets the local real
@@ -43,10 +56,10 @@ is in `atmosphere_desktop/__init__.py` and printed by
 - The `atmosphere-desktop` command is now the C program (`src/cli.c`, `src/main.c`,
   `src/atmosphere-desktop.c`). `set`, `unlink`, `login`, `logout`, `open` and
   `notifications` are in C, with their own config reader and writer, which keeps the
-  file's keys sorted. `post` still runs in Python: the program hands
-  them to `lib/atmosphere-desktop/atmosphere-desktop-python` with the original
-  arguments, so the systemd units, the D-Bus service and the file-manager actions
-  keep working. `login` takes the app password from a prompt
+  file's keys sorted. A subcommand that is not in C is handed to
+  `lib/atmosphere-desktop/atmosphere-desktop-python` with the original arguments;
+  none is now, since `compose` and `post` are in C. The systemd units, the D-Bus
+  service and the file-manager actions run the C binary. `login` takes the app password from a prompt
   with echo off, or from `--password-stdin`; no password is read from the command
   line. Known differences: the config file uses GLib's JSON indentation (`"key" : value`)
   and writes non-ASCII text unescaped; `open` uses the default record viewer, since
