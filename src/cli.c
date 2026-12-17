@@ -1214,9 +1214,13 @@ as_temporary (GError **error)
   *error = e;
 }
 
+/* The credential store the check opens. Production is the Secret Service (am_keyring_new);
+ * the tests replace it with an in-memory store (cli-internal.h). */
+CheckKeyringOpenFunc cli_check_keyring_open = am_keyring_new;
+
 /* One check: poll now, showing what is new, without holding anything back (the Python cli module's
  * notification_poller with no Do Not Disturb). */
-static gint
+gint
 cmd_notifications_check (const CliGlobal *g, GVariant *cfg)
 {
   AmKeyring *store;
@@ -1240,7 +1244,7 @@ cmd_notifications_check (const CliGlobal *g, GVariant *cfg)
       code = report (error);
       goto done;
     }
-  store = am_keyring_new (&error);
+  store = cli_check_keyring_open (&error);
   if (store == NULL)
     {
       as_temporary (&error);

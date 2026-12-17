@@ -1,5 +1,9 @@
+#include <fcntl.h>
 #include <stdarg.h>
+#include <stdio.h>
 #include <string.h>
+#include <sysexits.h>
+#include <unistd.h>
 #include <glib.h>
 #include <glib/gstdio.h>
 #include <wolfram/identity.h>
@@ -1171,6 +1175,244 @@ test_poller_switches_to_a_newly_linked_account (void)
 }
 
 
+/* ----- the check command's credential seam (cli_check_keyring_open) ------- */
+
+/* The check opens its store through cli_check_keyring_open. The fake copies the account's
+ * entry out of check_source (the fixture's store, or an empty one) into a fresh in-memory
+ * store, because the check frees the store it opens. Nothing here touches the Secret Service. */
+static AmKeyring *check_source;
+static gchar *check_did;
+static guint check_opens;
+
+static AmKeyring *
+fake_check_keyring (GError **error)
+{
+  AmKeyring *store = am_keyring_new_memory ();
+  GError *local = NULL;
+  GVariant *secret;
+
+  (void) error;
+  check_opens++;
+  secret = am_keyring_load (check_source, check_did, &local);
+  g_assert_no_error (local);
+  if (secret != NULL)
+    {
+      g_assert_true (am_keyring_save (store, check_did, secret, &local));
+      g_assert_no_error (local);
+      g_variant_unref (secret);
+    }
+  return store;
+}
+
+/* Everything under root as one string (names and contents), so two snapshots compare equal
+ * only when nothing was created, changed or removed in between. */
+static void
+tree_dump_into (const gchar *dir, GString *out)
+{
+  GDir *d = g_dir_open (dir, 0, NULL);
+  const gchar *name;
+
+  g_assert_nonnull (d);
+  while ((name = g_dir_read_name (d)) != NULL)
+    {
+      gchar *path = g_build_filename (dir, name, NULL);
+
+      if (g_file_test (path, G_FILE_TEST_IS_DIR))
+        {
+          g_string_append_printf (out, "dir %s\n", path);
+          tree_dump_into (path, out);
+        }
+      else
+        {
+          gchar *text = NULL;
+          gsize len = 0;
+
+          g_assert_true (g_file_get_contents (path, &text, &len, NULL));
+          g_string_append_printf (out, "file %s %" G_GSIZE_FORMAT "\n", path, len);
+          g_string_append_len (out, text, (gssize) len);
+          g_free (text);
+        }
+      g_free (path);
+    }
+  g_dir_close (d);
+}
+
+static GString *
+tree_dump (const gchar *root)
+{
+  GString *out = g_string_new (NULL);
+
+  tree_dump_into (root, out);
+  return out;
+}
+
+/* stdout and stderr go to a file while the check runs, so the test can read what it printed. */
+static gint saved_fds[2] = { -1, -1 };
+
+static void
+capture_begin (const gchar *path)
+{
+  gint fd;
+
+  fflush (stdout);
+  fflush (stderr);
+  saved_fds[0] = dup (STDOUT_FILENO);
+  saved_fds[1] = dup (STDERR_FILENO);
+  fd = g_open (path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+  g_assert_cmpint (fd, >=, 0);
+  g_assert_cmpint (dup2 (fd, STDOUT_FILENO), ==, STDOUT_FILENO);
+  g_assert_cmpint (dup2 (fd, STDERR_FILENO), ==, STDERR_FILENO);
+  close (fd);
+}
+
+static void
+capture_end (void)
+{
+  fflush (stdout);
+  fflush (stderr);
+  dup2 (saved_fds[0], STDOUT_FILENO);
+  dup2 (saved_fds[1], STDERR_FILENO);
+  close (saved_fds[0]);
+  close (saved_fds[1]);
+  saved_fds[0] = saved_fds[1] = -1;
+}
+
+/* Run one check of the fixture's account with the given store behind the seam. */
+static gint
+check_with_source (PollFixture *f, AmKeyring *source, gchar **printed)
+{
+  g_autofree gchar *dir = g_dir_make_tmp ("am-check-out-XXXXXX", NULL);
+  g_autofree gchar *path = g_build_filename (dir, "out.txt", NULL);
+  CliGlobal g = { 0 };
+  gint rc;
+
+  check_source = source;
+  check_did = f->did_a;
+  check_opens = 0;
+  cli_check_keyring_open = fake_check_keyring;
+  capture_begin (path);
+  rc = cmd_notifications_check (&g, f->p->cfg);
+  capture_end ();
+  cli_check_keyring_open = am_keyring_new;
+  g_assert_cmpuint (check_opens, ==, 1);
+  g_file_get_contents (path, printed, NULL, NULL);
+  g_unlink (path);
+  g_rmdir (dir);
+  return rc;
+}
+
+/* (a) A valid session passes: the check signs in from the store and shows what is new. */
+static void
+test_check_valid_session_passes (void)
+{
+  PollFixture f;
+  gchar *printed = NULL;
+  gint rc;
+
+  if (!poll_setup (&f, 'k', 'a'))
+    {
+      g_test_skip ("needs openssl to make the test certificate");
+      return;
+    }
+  poll_set_notes (&f, poll_note ("like", 1));
+  rc = check_with_source (&f, f.store, &printed);
+  g_assert_cmpint (rc, ==, 0);
+  g_assert_nonnull (printed);
+  g_assert_cmpstr (printed, !=, "");
+  g_assert_null (strstr (printed, "No new notifications."));
+  g_free (printed);
+  poll_teardown (&f);
+}
+
+/* (b) A missing credential is an error, and the check writes nothing: no config, cursor or
+ * state file is created or changed, and no store entry is made. */
+static void
+test_check_missing_credential_writes_nothing (void)
+{
+  PollFixture f;
+  AmKeyring *empty = am_keyring_new_memory ();
+  GString *before;
+  GString *after;
+  gchar *printed = NULL;
+  gint rc;
+
+  if (!poll_setup (&f, 'i', '8'))
+    {
+      g_test_skip ("needs openssl to make the test certificate");
+      return;
+    }
+  poll_set_notes (&f, poll_note ("like", 1));
+  before = tree_dump (f.root);
+  rc = check_with_source (&f, empty, &printed);
+  after = tree_dump (f.root);
+
+  g_assert_cmpint (rc, ==, EX_NOPERM);
+  g_assert_nonnull (strstr (printed, "not signed in as"));
+  g_assert_cmpstr (before->str, ==, after->str);
+
+  g_string_free (before, TRUE);
+  g_string_free (after, TRUE);
+  g_free (printed);
+  am_keyring_free (empty);
+  poll_teardown (&f);
+}
+
+/* (c) The credential is never written to a file, a log line or the command line. The
+ * fixture's password and tokens are searched for in the output, in every file under the
+ * fresh HOME, and in this process's argv. */
+/* True when needle occurs in the haystack of len bytes (a plain byte search). */
+static gboolean
+bytes_contain (const gchar *haystack, gsize len, const gchar *needle)
+{
+  gsize n = strlen (needle);
+  gsize i;
+
+  for (i = 0; n <= len && i <= len - n; i++)
+    if (memcmp (haystack + i, needle, n) == 0)
+      return TRUE;
+  return FALSE;
+}
+
+static void
+test_check_never_writes_the_secret (void)
+{
+  PollFixture f;
+  gchar *printed = NULL;
+  gchar *cmdline = NULL;
+  gsize cmdline_len = 0;
+  GString *files;
+  gint rc;
+
+  if (!poll_setup (&f, 'j', '9'))
+    {
+      g_test_skip ("needs openssl to make the test certificate");
+      return;
+    }
+  poll_set_notes (&f, poll_note ("like", 1));
+  rc = check_with_source (&f, f.store, &printed);
+  g_assert_cmpint (rc, ==, 0);
+
+  g_assert_null (strstr (printed, POLL_PASSWORD));
+  g_assert_null (strstr (printed, "access1"));
+  g_assert_null (strstr (printed, "refresh1"));
+
+  files = tree_dump (f.root);
+  g_assert_null (strstr (files->str, POLL_PASSWORD));
+  g_assert_null (strstr (files->str, "access1"));
+  g_assert_null (strstr (files->str, "refresh1"));
+  g_string_free (files, TRUE);
+
+  if (g_file_get_contents ("/proc/self/cmdline", &cmdline, &cmdline_len, NULL))
+    {
+      g_assert_false (bytes_contain (cmdline, cmdline_len, POLL_PASSWORD));
+      g_assert_false (bytes_contain (cmdline, cmdline_len, "access1"));
+      g_free (cmdline);
+    }
+
+  g_free (printed);
+  poll_teardown (&f);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -1207,6 +1449,9 @@ main (int argc, char **argv)
   g_test_add_func ("/cli/compose/needs-a-linked-account", test_compose_needs_a_linked_account);
   g_test_add_func ("/cli/compose/bad-arguments", test_compose_bad_arguments);
   g_test_add_func ("/cli/poller/holds-for-the-daemon-not-for-check", test_poller_holds_for_the_daemon_but_not_for_check);
+  g_test_add_func ("/cli/check/valid-session-passes", test_check_valid_session_passes);
+  g_test_add_func ("/cli/check/missing-credential-writes-nothing", test_check_missing_credential_writes_nothing);
+  g_test_add_func ("/cli/check/never-writes-the-secret", test_check_never_writes_the_secret);
   g_test_add_func ("/cli/poller/passes-on-settings-saved-since-start", test_poller_passes_on_the_settings_saved_since_it_started);
   g_test_add_func ("/cli/poller/asks-the-notifier-about-do-not-disturb", test_daemon_asks_the_notifier_about_do_not_disturb);
   g_test_add_func ("/cli/poller/sees-changes-keeps-last-good-config", test_daemon_sees_changes_and_keeps_the_last_good_config);
