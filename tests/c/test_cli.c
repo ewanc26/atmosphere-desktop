@@ -657,6 +657,7 @@ typedef struct
   gchar *cert;
   gchar *key;
   gchar *config;     /* the config file the poller reads on every poll */
+  gchar *config_dir; /* its directory, created by poll_setup */
   gchar *plc_live;   /* the PLC fake's address */
   gchar *plc_dead;   /* a port with nothing listening */
   PollPds pds_state;
@@ -815,7 +816,8 @@ poll_setup (PollFixture *f, gchar letter_a, gchar letter_b)
     return FALSE;
 
   f->config = am_cli_config_path ();
-  g_mkdir_with_parents (g_path_get_dirname (f->config), 0755);
+  f->config_dir = g_path_get_dirname (f->config);
+  g_mkdir_with_parents (f->config_dir, 0755);
   f->pds = am_fake_server_new_tls (handle_poll_pds, &f->pds_state, f->cert, f->key);
   f->plc = am_fake_server_new (handle_poll_plc, &f->plc_state);
   f->plc_state.pds_url = am_fake_server_url (f->pds);
@@ -878,6 +880,7 @@ poll_teardown (PollFixture *f)
   g_free (f->plc_live);
   g_free (f->plc_dead);
   g_free (f->config);
+  g_free (f->config_dir);
   g_free (f->state_dir);
   g_free (f->cert);
   g_free (f->key);
@@ -1079,6 +1082,7 @@ test_locked_keyring_and_offline_are_temporary_then_recover (void)
   const gchar *old_bus = g_getenv ("DBUS_SESSION_BUS_ADDRESS");
   gchar *old_bus_copy = old_bus != NULL ? g_strdup (old_bus) : NULL;
   gchar *no_bus;
+  gchar *bus_address;
   gint n;
 
   if (!poll_setup (&f, 'g', '6'))
@@ -1093,7 +1097,9 @@ test_locked_keyring_and_offline_are_temporary_then_recover (void)
    * Secret Service cannot be reached. The real keyring is never opened here. */
   poller_drop_session (f.p); /* a fresh start: the session from the baseline poll is not used */
   no_bus = g_build_filename (f.root, "no-bus", NULL);
-  g_setenv ("DBUS_SESSION_BUS_ADDRESS", g_strconcat ("unix:path=", no_bus, NULL), TRUE);
+  bus_address = g_strconcat ("unix:path=", no_bus, NULL);
+  g_setenv ("DBUS_SESSION_BUS_ADDRESS", bus_address, TRUE);
+  g_free (bus_address);
   f.p->store = NULL;
   n = poll_daemon (&f, &error);
   g_assert_cmpint (n, ==, -1);
