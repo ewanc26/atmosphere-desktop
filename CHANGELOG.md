@@ -20,7 +20,13 @@ is in `atmosphere_desktop/__init__.py` and printed by
   dependency, so an avatar is always decoded and converted, never checked by its
   header alone. Tests are in `tests/c/test_sync.c` (a local HTTPS fake PDS and a
   fake AccountsService on the private bus) and `tests/c/test_cli.c`. `compose`
-  still runs in Python until the GTK composer is ported.
+  still runs in Python until `cli.c` ports it.
+- The post window is ported to C (`src/composer.c`, GTK 4 when the build finds
+  it). Text, hashtags, up to four images with alt text and the 300-grapheme
+  count are as before, and Post is still the only way a post is sent. Post stays
+  disabled while a post is in flight, so editing the text cannot start a second
+  one. Without GTK 4 in the build, the window reports that it is unavailable.
+  The `compose` command still runs the Python window until `cli.c` ports it.
 - The background service is ported to C (`src/daemon.c`): the GNOME search
   provider and KRunner on the session bus, run on a GMainLoop. Searches send
   only queries marked with `@`, and they run one at a time on a worker thread.
