@@ -895,19 +895,36 @@ cmd_logout (const CliGlobal *g, GVariant *cfg)
   return code;
 }
 
+/* Tells the post hook about a post that is published (plugin.h). Read-only: the post stands,
+ * whatever a plugin answers. Only "post" is sent: these callers never post a reply or a quote
+ * (reply_to is always NULL). */
+static void
+notify_posted (GVariant *cfg, const gchar *text, const gchar *uri)
+{
+  AmPlugins *plugins = load_plugins (cfg);
+  AmPluginPost post = { "post", text, uri };
+
+  am_plugins_post (plugins, &post);
+  am_plugins_free (plugins);
+}
+
 /* The composer's publish callback: post through the session, as the window's Post button does. */
 typedef struct
 {
   AmSession *session;
   AmAtprotoClient *client;
+  GVariant *cfg;          /* borrowed: the config, for the post hook */
 } ComposeCtx;
 
 static gchar *
 compose_publish (const gchar *text, GPtrArray *images, gpointer data, GError **error)
 {
   ComposeCtx *ctx = data;
+  gchar *uri = am_post_publish (ctx->session, ctx->client, text, images, NULL, NULL, error);
 
-  return am_post_publish (ctx->session, ctx->client, text, images, NULL, NULL, error);
+  if (uri != NULL)
+    notify_posted (ctx->cfg, text, uri);
+  return uri;
 }
 
 /* The web address shown after posting. If the at:// URI has none, the URI itself is shown. */
@@ -959,6 +976,7 @@ cmd_compose (const CliGlobal *g, GVariant *cfg, const gchar *text, const gchar *
 
   ctx.session = session;
   ctx.client = client;
+  ctx.cfg = cfg;
   code = am_composer_run (compose_publish, &ctx, (const gchar * const *) files, text ? text : "",
                           compose_web_url, web_client, &error);
   if (error != NULL)
@@ -1076,6 +1094,7 @@ cmd_post (const CliGlobal *g, GVariant *cfg, const gchar *text_arg, gchar **path
       code = report (error);
       goto out;
     }
+  notify_posted (cfg, text, uri);
   links_urls (cfg, &web_client);
   url = am_links_web_url (uri, web_client, &error);
   g_free (uri);
@@ -1602,6 +1621,9 @@ cmd_daemon (const CliGlobal *g, GVariant *cfg)
   links_urls (cfg, &web_client);
   dc.web_client = web_client;
   dc.poll_seconds = cfg_poll_seconds (cfg);
+  /* Loaded for search as well as for notifications, so it is never loaded twice. */
+  p->plugins = load_plugins (cfg);
+  dc.plugins = p->plugins;
 
   on = g_variant_lookup_value (cfg, "notifications", G_VARIANT_TYPE_BOOLEAN);
   if (on != NULL && g_variant_get_boolean (on))
@@ -1625,7 +1647,6 @@ cmd_daemon (const CliGlobal *g, GVariant *cfg)
           else
             {
               p->accounts = am_notify_accounts_new ();
-              p->plugins = load_plugins (cfg);
               am_notify_cursor_set_plugins (p->cursor, p->plugins);
               p->cfg = g_variant_ref (cfg);
               dc.poll = daemon_poll;

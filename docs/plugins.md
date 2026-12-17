@@ -1,8 +1,15 @@
 # Plugins
 
-Plugins let you add your own rules to atmosphere-desktop. Version 1 has one
-hook: a plugin can decide whether a notification is shown. It can only drop a
-notification, never add one or change what is shown.
+Plugins let you add your own rules to atmosphere-desktop. Protocol 1 has three
+hooks:
+
+- **notification**: a plugin can decide whether a notification is shown. It can
+  only drop a notification.
+- **search**: for a desktop search you type with `@`, a plugin can add result
+  rows after the built-in ones. It can never remove or change a built-in row.
+- **post**: after a post is published, a plugin is told about it. It is
+  read-only: it can say whether it handled the news, but it cannot change or
+  cancel the post.
 
 This page is the reference for protocol 1 and the security model. The design
 decision (separate processes, not shared libraries) is in issue #89.
@@ -12,21 +19,34 @@ decision (separate processes, not shared libraries) is in issue #89.
 - **A plugin is a separate program.** It is never loaded into the daemon's
   process, so it cannot read the daemon's memory, including anything it has
   from the Secret Service.
-- **Plugins never get credentials.** A request carries only the notification's
-  kind, the author's handle and the record text. It has no token, no password,
-  no DID (of the author or of your account), no session and no key. The test
-  `/plugin/payload/no-credential-keys` checks the keys of every request.
+- **Plugins never get credentials.** No request carries a token, a password, a
+  session, a key or the DID of your account as a separate member. The tests
+  `/plugin/payload/no-credential-keys` and `/plugin/post/payload-has-no-credential-keys`
+  check the keys of every request. One exception is by design: the post hook is
+  given the post's `at://` URI, and the authority of that URI is your account's
+  DID. So a plugin that is told about your posts learns your DID, and nothing
+  else of the account.
 - **A clean environment.** The plugin runs with an empty environment (`PATH`
   only), and it has only its own standard input and output. Standard error goes
-  to `/dev/null`, so a plugin cannot write into the daemon's log.
+  to `/dev/null`, so a plugin cannot write into the daemon's log. The host logs
+  a plugin's name and why it was disabled; a bad reply's parser message may
+  quote a few characters of it.
 - **No network of its own.** A plugin has no protocol traffic. Every protocol
   request stays in libwolfram. A plugin that needs the network is outside what
   this hook allows.
 - **Only what you enable runs.** A plugin runs only when its name is listed in
   your config, and only if it passes the checks below.
+- **Search only sends what you mark.** A search query reaches a plugin only if
+  you typed it with the `@` prefix. Without `@` no plugin is run at all, which
+  the host checks before it starts a process (`am_plugins_search`).
+- **The host checks what a plugin returns.** Each search row's `at://` URI is
+  parsed with libwolfram (`wf_syntax_aturi_parse`), and a row that does not
+  parse is dropped. A plugin cannot make the host open anything but a record
+  page that the host itself builds.
 - **Failures never stall or crash the daemon.** A plugin that times out,
   crashes, exits non-zero or replies badly is disabled for the rest of the
-  session, with a logged message. The notification it was asked about is kept.
+  session, with a logged message. The notification, search or post it was asked
+  about is unaffected.
 
 Installing a plugin is trusting its code. The loader checks the permissions and
 the manifest; it does not check what the program does.
@@ -50,15 +70,15 @@ copy the built `word-filter` and `examples/plugins/word-filter/word-filter.json`
 {
   "name": "word-filter",
   "protocol": 1,
-  "hooks": ["notification"]
+  "hooks": ["notification", "search", "post"]
 }
 ```
 
 - `name` must be the executable's file name.
 - `protocol` must be `1`. Any other version is refused.
-- `hooks` lists the hooks the plugin wants. A hook this version does not know
-  is ignored, so a manifest written for a later version still loads and gets the
-  hooks it knows.
+- `hooks` lists the hooks the plugin wants: `notification`, `search` and `post`.
+  A hook this version does not know is ignored, so a manifest written for a
+  later version still loads and gets the hooks it knows.
 - Other fields are ignored.
 
 ### Enabling
@@ -69,9 +89,9 @@ List the plugin names in your config (`~/.config/atmosphere-desktop/config.json`
 { "plugins": ["word-filter"] }
 ```
 
-Plugins are loaded when the daemon starts, and when a one-shot `notifications`
-check runs. Editing the list needs a restart of the daemon
-(`systemctl --user restart atmosphere-desktop-daemon.service`).
+Plugins are loaded when the daemon starts, when a one-shot `notifications`
+check runs, and when a post is published. Editing the list needs a restart of
+the daemon (`systemctl --user restart atmosphere-desktop-daemon.service`).
 
 ## What the loader refuses
 
@@ -91,7 +111,7 @@ Nothing else in the directory is ever loaded.
 
 ## Protocol 1
 
-One event is one process. For each notification to decide, the host:
+One event is one process. For each event, the host:
 
 1. starts the executable with an empty environment and no arguments;
 2. writes one JSON line on its standard input, then closes it;
@@ -99,8 +119,15 @@ One event is one process. For each notification to decide, the host:
 4. waits for the process to exit with status 0.
 
 All four steps share one deadline of 2 seconds. The reply may be at most 4 KiB.
+Plugins are called one at a time: the notification poll and the search share a
+plugin, and a hook waits for the other to finish.
 
-### Request
+Every request has `protocol` (always `1`) and `hook`. Every reply has
+`protocol` (always `1`). Other reply members are ignored.
+
+### Notification hook
+
+Request:
 
 ```json
 {"protocol":1,"hook":"notification","kind":"mention","author":"alice.test","text":"hello"}
@@ -108,26 +135,80 @@ All four steps share one deadline of 2 seconds. The reply may be at most 4 KiB.
 
 | Member | Type | Meaning |
 | --- | --- | --- |
-| `protocol` | integer | Always `1` |
-| `hook` | string | Always `notification` in this version |
 | `kind` | string or null | The notification's reason: `like`, `repost`, `follow`, `mention`, `reply`, `quote` |
 | `author` | string or null | The author's handle |
 | `text` | string or null | The record text; null when the notification has none (a like) |
 
-No other member is sent, and that is the contract the tests check.
-
-### Reply
+Reply:
 
 ```json
 {"protocol":1,"decision":"drop"}
 ```
 
-- `protocol` must be `1`.
-- `decision` must be `keep` or `drop`.
-- Other members are ignored.
+`decision` must be `keep` or `drop`. A plugin that answers `drop` drops the
+notification. When a notification has several enabled plugins, they are asked
+in config order, and the first one to answer `drop` drops it.
 
-A reply that is not a JSON object, has another protocol version, has any other
-decision, or is missing a decision counts as a failure.
+### Search hook
+
+The host calls this hook only for a search the user typed with `@`, and only
+with the text after the `@`. A query without `@` is never sent.
+
+Request:
+
+```json
+{"protocol":1,"hook":"search","query":"alice"}
+```
+
+| Member | Type | Meaning |
+| --- | --- | --- |
+| `query` | string | The search text after the `@`, with the spaces around it removed |
+
+Reply:
+
+```json
+{"protocol":1,"results":[{"title":"Alice","subtitle":"@alice.test","uri":"at://alice.test/app.bsky.feed.post/3kabc"}]}
+```
+
+`results` is an array of rows. Each row is an object with:
+
+- `title`: a non-empty string;
+- `uri`: an `at://` URI, which the host checks with `wf_syntax_aturi_parse`;
+- `subtitle`: a string, optional (empty if missing).
+
+A row without a usable title or URI, or whose URI does not parse, is dropped and
+the rest are kept. A row with the same URI as an earlier row is dropped. The
+host keeps at most 8 rows in all, in config order, and shows them after the
+built-in results. A plugin's row opens its record's page in your web client.
+
+### Post hook
+
+The host calls this hook after a post is published, with the post's kind, text
+and `at://` URI. The post is already published: nothing a plugin replies can
+change or cancel it, and the host only logs the answer.
+
+Request:
+
+```json
+{"protocol":1,"hook":"post","kind":"post","text":"hello from the app","uri":"at://did:plc:example/app.bsky.feed.post/3kabc"}
+```
+
+| Member | Type | Meaning |
+| --- | --- | --- |
+| `kind` | string | `post`, or `reply` for a reply. The app only posts `post` today; a quote is not posted yet |
+| `text` | string | The post's text |
+| `uri` | string | The post's `at://` URI |
+
+Reply:
+
+```json
+{"protocol":1,"status":"ok"}
+```
+
+`status` is `ok`, or `error` (the host logs that the plugin reported an error,
+and the plugin stays enabled). Any other value is a bad reply, and the plugin is
+disabled for the session. Other members, such as a `uri` or a `cancel`, are
+ignored.
 
 ### Failures
 
@@ -137,23 +218,28 @@ These are failures, and each one disables the plugin for the session:
 - a reply longer than 4 KiB;
 - the deadline passes (2 seconds, default) before the reply and exit;
 - the process exits with a non-zero status, or is killed by a signal (a crash);
-- the reply is not valid JSON, or breaks the rules above.
+- the reply is not valid JSON, has another protocol version, or breaks the
+  rules of its hook (for example, a missing `results` array, or a `decision`
+  that is neither `keep` nor `drop`).
 
-A failed plugin's answer is ignored, so the notification is kept. When a
-notification has several enabled plugins, they are asked in config order, and
-the first one to answer `drop` drops it.
+A failed plugin's answer is ignored: a notification is kept, search rows are not
+added, and a post stands. A bad search row is not a failure: it is dropped alone.
 
-## Where the hook runs
+## Where the hooks run
 
-The notification path in `src/notify.c` is:
-
-1. the mute and block lists (`author_hidden`);
-2. the muted words (`muted_word_hidden`);
-3. the notification type switched off in the config (`muted`) and the cursor;
-4. the plugins (`plugins_keep`).
-
-A notification a plugin drops is not shown and not held, and the cursor moves
-past it, the same as a muted type.
+- **Notifications.** The path in `src/notify.c` is: the mute and block lists
+  (`author_hidden`), the muted words (`muted_word_hidden`), the notification type
+  switched off in the config (`muted`) and the cursor, and then the plugins
+  (`plugins_keep`). A notification a plugin drops is not shown and not held, and
+  the cursor moves past it, the same as a muted type.
+- **Search.** The daemon's search worker asks the plugins after the built-in
+  search (`am_plugins_search`), and the rows are added after the built-in ones
+  in both GNOME Shell's search and KRunner. Desktop search gates the query with
+  `@` before it reaches a plugin.
+- **Posts.** The `post` command and the window's Post button call the hook once
+  the post is published (`am_plugins_post`). The window's hook runs on its
+  posting thread, so a slow plugin does not freeze the window; the command waits
+  for it before it exits.
 
 ## Tests
 
@@ -167,18 +253,33 @@ test (`build_by_default: false`, so a plain build does not make it). It covers:
 - a crash does not crash the host;
 - bad replies, an oversized reply and a non-zero exit disable the plugin;
 - the example plugin drops the matching case;
-- the request has only the allowed keys, and the plugin's environment does not
-  hold a secret set in the daemon's environment.
+- the notification request has only the allowed keys, and the plugin's
+  environment does not hold a secret set in the daemon's environment;
+- the search gate: a query without `@` never starts a plugin, and a marked one
+  does, with the text after the `@`;
+- a search row with an invalid `at://` URI is dropped, and the plugin stays on;
+- a search plugin that times out is disabled;
+- the post request has exactly the kind, text and URI, and no credential keys;
+- a post reply cannot change the post, and an `error` status keeps the plugin on;
+- a post reply that is not `ok` or `error` disables the plugin.
 
 `tests/c/test_notify.c` (`/notify/poll/plugin-drop-not-shown`) checks that the
 hook is on the poll path: a dropped notification is not shown, and the cursor
 moves past it.
 
+`tests/c/test_daemon.c` (`/daemon/bus-plugin-rows`) checks the search hook on
+the bus: the plugin's rows come after the built-in ones in both interfaces, its
+broken row is dropped, an unmarked query runs no plugin, and a plugin row opens
+its record.
+
 ## Not in version 1
 
-- Hooks other than the notification decision: nothing runs after a post, and no
-  search provider is called.
-- Plugins that change a notification's text or add one.
+- Plugins that change a notification's text, add a notification, or change a
+  post. The post hook cannot change a post by design.
+- Plugins that change or remove built-in search results. Search plugins only add
+  rows.
+- Reply and quote posts reaching the post hook as anything but `post`: the app
+  does not post replies or quotes from its own commands yet.
 - A plugin that stays running between events. Each event starts a fresh process.
 - Install, update or list commands. Plugins are copied in by hand.
 - A signature or hash check on plugins. The permission checks are the only guard

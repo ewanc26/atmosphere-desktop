@@ -1,10 +1,11 @@
 /* Plugins (docs/plugins.md). A plugin is an executable in the plugins directory,
  * with a manifest beside it, enabled by name in the config. It is never loaded into
  * the daemon's process: it runs as a child with an empty environment and speaks one
- * JSON line per event on its stdin and stdout (protocol 1). A plugin can only drop a
- * notification; it never sees a credential, a token, a DID or the session. A plugin
- * that times out, crashes or replies badly is disabled for the session, and the
- * notification it was asked about is kept. */
+ * JSON line per event on its stdin and stdout (protocol 1). Three hooks: a plugin may
+ * drop a notification, add search result rows for an @ query, or be told of a post
+ * after it is published (read-only). A plugin never sees a credential, a token or the
+ * session. A plugin that times out, crashes or replies badly is disabled for the
+ * session; the notification or post it was asked about is unaffected. */
 #pragma once
 
 #include <glib.h>
@@ -16,6 +17,8 @@ G_BEGIN_DECLS
 #define AM_PLUGIN_REPLY_MAX 4096        /* bytes in one reply line */
 #define AM_PLUGIN_MANIFEST_MAX 4096     /* bytes in one manifest */
 #define AM_PLUGIN_HOOK_NOTIFICATION "notification"
+#define AM_PLUGIN_HOOK_SEARCH "search"
+#define AM_PLUGIN_HOOK_POST "post"
 
 typedef struct _AmPlugins AmPlugins;
 
@@ -26,6 +29,23 @@ typedef struct {
   const gchar *author;
   const gchar *text;
 } AmPluginNotification;
+
+/* One post that was published: its kind ("post", or "reply" when a reply is posted), its
+ * text and its at:// URI. Only these are sent. */
+typedef struct {
+  const gchar *kind;
+  const gchar *text;
+  const gchar *uri;
+} AmPluginPost;
+
+/* One result row a search plugin adds: a title, a subtitle ("" if none) and a valid at:// URI. */
+typedef struct {
+  gchar *title;
+  gchar *subtitle;
+  gchar *uri;
+} AmPluginRow;
+
+void am_plugin_row_free (gpointer row);
 
 /* The plugins directory: XDG_DATA_HOME/atmosphere-desktop/plugins. New string. */
 gchar *am_plugins_default_dir (void);
@@ -44,10 +64,22 @@ AmPlugins *am_plugins_load (const gchar *dir, const gchar * const *enabled, guin
 void am_plugins_free (AmPlugins *plugins);
 
 /* How many plugins are loaded and not disabled. */
-guint am_plugins_active (const AmPlugins *plugins);
+guint am_plugins_active (AmPlugins *plugins);
 
 /* TRUE if name is loaded and not disabled for this session. */
-gboolean am_plugins_is_active (const AmPlugins *plugins, const gchar *name);
+gboolean am_plugins_is_active (AmPlugins *plugins, const gchar *name);
+
+/* Ask each active plugin that listens to the search hook for rows to add to a search. terms
+ * is what the user typed. Only the text marked with @ is sent (am_search_query_from): with no
+ * @ no plugin is run. Rows are kept in config order, at most AM_SEARCH_LIMIT in all, with a
+ * row whose URI is invalid (wf_syntax_aturi_parse) dropped. Returns a new array of AmPluginRow
+ * (free with g_ptr_array_unref); empty for NULL plugins. A failing plugin is disabled. */
+GPtrArray *am_plugins_search (AmPlugins *plugins, const gchar *terms);
+
+/* Tell each active plugin that listens to the post hook about a post that was published. The
+ * post is already published and cannot be changed or cancelled: the reply only sets a status
+ * ("ok" or "error"), which is logged. A failing plugin is disabled. */
+void am_plugins_post (AmPlugins *plugins, const AmPluginPost *post);
 
 /* Ask each active plugin that listens to the notification hook whether to keep the
  * notification. FALSE only when a plugin answers "drop". A plugin that fails is disabled

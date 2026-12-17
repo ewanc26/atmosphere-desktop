@@ -23,6 +23,17 @@ is in `meson.build` and printed by
   `examples/plugins/word-filter` is built only for the tests. Tests are in
   `tests/c/test_plugin.c` and `/notify/poll/plugin-drop-not-shown`. See
   `docs/plugins.md`.
+- Plugin search and post hooks (#89, protocol 1 still). A plugin that lists
+  `search` in its manifest can add result rows to a desktop search. It is asked
+  only for a query typed with `@`, with the text after the `@`; its rows come
+  after the built-in ones, and a row whose `at://` URI does not parse
+  (`wf_syntax_aturi_parse`) is dropped. A plugin that lists `post` is told of
+  each published post (kind, text and `at://` URI) after it is published. The
+  hook is read-only: the reply only sets `ok` or `error`, and cannot change or
+  cancel the post. The post's URI carries the account's DID, so a plugin that
+  lists `post` learns that DID; no other credential or key is sent. A timeout,
+  crash or bad reply disables the plugin for the session, as for notifications.
+  Tests are in `tests/c/test_plugin.c` and `/daemon/bus-plugin-rows`.
 
 - Muted and blocked accounts (#51). The daemon loads the mute and block lists
   when it opens your session, and refreshes them every 15 minutes on a timer
