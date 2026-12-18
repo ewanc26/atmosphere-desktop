@@ -6,7 +6,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: atmosphere-desktop\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-18 16:29+0000\n"
+"POT-Creation-Date: 2026-12-18 16:44+0000\n"
 "PO-Revision-Date: 2026-12-18 00:00+0000\n"
 "Last-Translator: Ewan Croft\n"
 "Language-Team: Scottish Gaelic\n"
@@ -16,6 +16,401 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=4; plural=(n==1 || n==11) ? 0 : (n==2 || n==12) ? 1 : "
 "(n>2 && n<20) ? 2 : 3;\n"
+
+#: src/cli.c:379
+#, c-format, fuzzy
+msgid ""
+"atmosphere-desktop: no account linked; run 'atmosphere-desktop set <did>' "
+"first\n"
+msgstr ""
+"atmosphere-desktop: chan eil cunntas ceangailte; ruith 'atmosphere-desktop set <did>' an toiseach\n"
+
+#: src/cli.c:425
+#, c-format, fuzzy
+msgid "atmosphere-desktop: nothing changed, will retry later: %s\n"
+msgstr ""
+"atmosphere-desktop: cha deach dad atharrachadh, feuchaidh sinn a-rithist an dèidh làimh: %s\n"
+
+#: src/cli.c:491
+#, c-format
+msgid ""
+"atmosphere-desktop: could not resolve the handle '%s' (%s).\n"
+"Give your account's DID instead (did:plc:... or did:web:...): it needs no "
+"handle lookup. It is the part after at:// in a link to any of your posts or "
+"your profile record.\n"
+msgstr ""
+
+#: src/cli.c:505
+#, c-format, fuzzy
+msgid ""
+"atmosphere-desktop: '%s' is not a supported DID (did:plc:... or "
+"did:web:...)\n"
+msgstr ""
+"atmosphere-desktop: chan eil '%s' na DID a tha taiceil (did:plc:... no did:web:...)\n"
+
+#: src/cli.c:535
+#, c-format
+msgid "Linked to %s (@%s). Run 'atmosphere-desktop sync' to apply.\n"
+msgstr ""
+"Ceangailte ri %s (@%s). Ruith 'atmosphere-desktop sync' gus a chur an sàs.\n"
+
+#: src/cli.c:537
+#, c-format
+msgid "Linked to %s. Run 'atmosphere-desktop sync' to apply.\n"
+msgstr ""
+"Ceangailte ri %s. Ruith 'atmosphere-desktop sync' gus a chur an sàs.\n"
+
+#: src/cli.c:605
+#, c-format
+msgid "atmosphere-desktop: warning: %s\n"
+msgstr "atmosphere-desktop: rabhadh: %s\n"
+
+#: src/cli.c:607
+#, c-format, fuzzy
+msgid "%s: up to date\n"
+msgstr "%s: tha e ùr\n"
+
+#: src/cli.c:609
+#, c-format, fuzzy
+msgid "%s: would change %s\n"
+msgstr "%s: dh’atharraicheadh %s\n"
+
+#: src/cli.c:609
+#, c-format
+msgid "%s: changed %s\n"
+msgstr "%s: dh’atharraich %s\n"
+
+#: src/cli.c:643
+#, c-format
+msgid "config: %s\n"
+msgstr "rèiteachadh: %s\n"
+
+#: src/cli.c:644
+#, c-format
+msgid "linked DID: %s\n"
+msgstr "DID ceangailte: %s\n"
+
+#: src/cli.c:644 src/cli.c:1148
+#, fuzzy
+msgid "(none)"
+msgstr "(chan eil gin)"
+
+#: src/cli.c:651
+#, c-format, fuzzy
+msgid "last synced %s: %s\n"
+msgstr "an sioncronachadh mu dheireadh %s: %s\n"
+
+#: src/cli.c:678
+#, c-format, fuzzy
+msgid "Unlinked. The current name and picture are left as they are.\n"
+msgstr ""
+"Chaidh an ceangal a bhriseadh. Thèid an t-ainm 's an dealbh a tha ann a fhàgail mar a tha iad.\n"
+
+#: src/cli.c:738 src/cli.c:1312 src/cli.c:1582
+#, c-format, fuzzy
+msgid "no account linked; run 'atmosphere-desktop set <did>' first"
+msgstr ""
+"chan eil cunntas ceangailte; ruith 'atmosphere-desktop set <did>' an toiseach"
+
+#: src/cli.c:796
+#, c-format, fuzzy
+msgid ""
+"Use an app password (Settings > Privacy and security > App passwords), not "
+"your main password.\n"
+msgstr ""
+"Cleachd facal-faire aplacaid (Roghainnean > Prìobhaideachd is tèarainteachd > Faclan-faire aplacaid), chan e do phrìomh fhacal-faire.\n"
+
+#: src/cli.c:798
+msgid "App password: "
+msgstr "Facal-faire aplacaid: "
+
+#: src/cli.c:802
+#, c-format
+msgid "atmosphere-desktop: no password given\n"
+msgstr ""
+"atmosphere-desktop: cha deach facal-faire a thoirt seachad\n"
+
+#: src/cli.c:817
+#, c-format, fuzzy
+msgid ""
+"Signed in as %s with an app password. It is kept in your desktop keyring.\n"
+msgstr ""
+"Chaidh do chlàradh a-steach mar %s le facal-faire aplacaid. Thèid a chumail ann an iuchair-chiantan an deasga agad.\n"
+
+#: src/cli.c:823
+#, c-format, fuzzy
+msgid "Opening your browser to sign in. Approve the request there.\n"
+msgstr ""
+"A’ fosgladh a’ bhrobhsair agad airson clàradh a-steach. Aontaich ris an iarrtas an sin.\n"
+
+#: src/cli.c:832
+#, c-format, fuzzy
+msgid ""
+"Signed in as %s with OAuth. The session is kept in your desktop keyring.\n"
+msgstr ""
+"Chaidh do chlàradh a-steach mar %s le OAuth. Thèid an seisean a chumail ann an iuchair-chiantan an deasga agad.\n"
+
+#: src/cli.c:895
+#, c-format, fuzzy
+msgid "Signed out; the keyring entry is removed.\n"
+msgstr ""
+"Chaidh clàradh a-mach; chaidh an clàr san iuchair-chiantan a thoirt air falbh.\n"
+
+#: src/cli.c:1046
+#, c-format, fuzzy
+msgid "atmosphere-desktop: more --alt texts than --image files\n"
+msgstr ""
+"atmosphere-desktop: tha barrachd theacsaichean --alt ann na faidhlichean --image\n"
+
+#: src/cli.c:1142
+#, c-format, fuzzy
+msgid "atmosphere-desktop: the following arguments are required: %s\n"
+msgstr "atmosphere-desktop: feumar na h-argumaidean seo: %s\n"
+
+#: src/cli.c:1148
+#, c-format, fuzzy
+msgid ""
+"Title: %s\n"
+"Site: %s\n"
+"Path: %s\n"
+msgstr ""
+"Tiotal: %s\n"
+"Làrach: %s\n"
+"Slighe: %s\n"
+
+#: src/cli.c:1149
+#, c-format, fuzzy
+msgid ""
+"Nothing was written. Run again with --confirm to publish this document "
+"record.\n"
+msgstr ""
+"Cha deach dad a sgrìobhadh. Ruith a-rithist le --confirm gus a’ chlàr-ainm seo fhoillseachadh.\n"
+
+#: src/cli.c:1373
+#, c-format
+msgid "No new notifications.\n"
+msgstr "Chan eil brathan ùra ann.\n"
+
+#: src/cli.c:1407
+#, c-format
+msgid "notifications: %s\n"
+msgstr "brathan: %s\n"
+
+#: src/cli.c:1407 src/cli.c:1418
+msgid "on"
+msgstr "air"
+
+#: src/cli.c:1407 src/cli.c:1418
+msgid "off"
+msgstr "dheth"
+
+#: src/cli.c:1418
+#, c-format
+msgid "  %s: %s\n"
+msgstr ""
+
+#: src/cli.c:1426
+#, c-format, fuzzy
+msgid "quiet hours: %s–%s (local time)\n"
+msgstr "uairean sàmhach: %s–%s (an ùine ionadail)\n"
+
+#: src/cli.c:1431
+#, c-format, fuzzy
+msgid "quiet hours: off\n"
+msgstr "uairean sàmhach: dheth\n"
+
+#: src/cli.c:1433
+#, c-format, fuzzy
+msgid "held during quiet hours and Do Not Disturb: %s\n"
+msgstr ""
+"air a chumail ann an uairean sàmhach agus Na Cuir Dragh Orm: %s\n"
+
+#: src/cli.c:1434
+#, fuzzy
+msgid "dropped"
+msgstr "air a thilgeil"
+
+#: src/cli.c:1434
+#, fuzzy
+msgid "summarised afterwards"
+msgstr "air a geàrr-chunntas an dèidh làimh"
+
+#: src/cli.c:1463
+#, c-format, fuzzy
+msgid "Notifications for %s enabled.\n"
+msgstr "Chaidh brathan airson %s a chur air.\n"
+
+#: src/cli.c:1463
+#, c-format, fuzzy
+msgid "Notifications for %s disabled.\n"
+msgstr "Chaidh brathan airson %s a chur dheth.\n"
+
+#: src/cli.c:1476
+#, c-format, fuzzy
+msgid "atmosphere-desktop: %s needs a notification type: %s\n"
+msgstr "atmosphere-desktop: feumaidh %s seòrsa brathan: %s\n"
+
+#: src/cli.c:1484
+#, c-format, fuzzy
+msgid "atmosphere-desktop: 'notifications %s' takes no type\n"
+msgstr ""
+"atmosphere-desktop: chan eil seòrsa aig 'notifications %s'\n"
+
+#: src/cli.c:1516
+#, c-format, fuzzy
+msgid ""
+"Desktop notifications on. Run 'make enable' (or restart the daemon) to "
+"apply.\n"
+msgstr ""
+"Tha brathan an deasga air. Ruith 'make enable' (no ath-thòisich an daemon) gus a chur an sàs.\n"
+
+#: src/cli.c:1517
+#, c-format, fuzzy
+msgid ""
+"Desktop notifications off. The daemon stops polling when it next restarts.\n"
+msgstr ""
+"Tha brathan an deasga dheth. Stiùiridh an daemon a’ sgrùdadh nuair a thèid a ath-thòiseachadh an ath thuras.\n"
+
+#: src/cli.c:1708 src/cli.c:1716
+#, c-format, fuzzy
+msgid "atmosphere-desktop: notifications are on but unavailable: %s\n"
+msgstr ""
+"atmosphere-desktop: tha brathan air ach chan eil iad ri fhaighinn: %s\n"
+
+#: src/cli.c:1781
+#, c-format, fuzzy
+msgid "No plugins in %s.\n"
+msgstr "Chan eil plugan ann an %s.\n"
+
+#: src/cli.c:1787
+#, c-format, fuzzy
+msgid "%s  manifest: %s  protocol: %s  hooks: %s  enabled: %s"
+msgstr ""
+"%s  manifest: %s  pròtacal: %s  cuiridhean-a-steach: %s  air: %s"
+
+#: src/cli.c:1789
+#, fuzzy
+msgid "yes"
+msgstr "tha"
+
+#: src/cli.c:1789
+#, fuzzy
+msgid "no"
+msgstr "chan eil"
+
+#: src/cli.c:1791
+#, c-format, fuzzy
+msgid "  refused: %s"
+msgstr "  diùltaichte: %s"
+
+#: src/cli.c:1812
+#, c-format, fuzzy
+msgid ""
+"atmosphere-desktop plugin %s: error: %s is not a plugin name (a plain file "
+"name, no path)\n"
+msgstr ""
+"atmosphere-desktop plugin %s: mearachd: chan e ainm plugan a tha ann an %s (ainm faidhle a-mhàin, gun slighe)\n"
+
+#: src/cli.c:1819
+#, c-format, fuzzy
+msgid "atmosphere-desktop plugin enable: error: no plugin named %s in %s\n"
+msgstr ""
+"atmosphere-desktop plugin enable: mearachd: chan eil plugan air a bheil %s ann an %s\n"
+
+#: src/cli.c:1825
+#, c-format, fuzzy
+msgid "Plugin %s is already enabled.\n"
+msgstr "Tha plugan %s air a chur air mar-thà.\n"
+
+#: src/cli.c:1825
+#, c-format, fuzzy
+msgid "Plugin %s is already disabled.\n"
+msgstr "Tha plugan %s air a chur dheth mar-thà.\n"
+
+#: src/cli.c:1845
+#, c-format, fuzzy
+msgid ""
+"Plugin %s enabled. Restart the daemon for this to take effect: systemctl --"
+"user restart atmosphere-desktop-daemon.service\n"
+msgstr ""
+"Chaidh plugan %s a chur air. Ath-thòisich an daemon airson seo a chur an sàs: systemctl --user restart atmosphere-desktop-daemon.service\n"
+
+#: src/cli.c:1847
+#, c-format, fuzzy
+msgid ""
+"Plugin %s disabled. Restart the daemon for this to take effect: systemctl --"
+"user restart atmosphere-desktop-daemon.service\n"
+msgstr ""
+"Chaidh plugan %s a chur dheth. Ath-thòisich an daemon airson seo a chur an sàs: systemctl --user restart atmosphere-desktop-daemon.service\n"
+
+#: src/cli.c:1870
+#, c-format
+msgid ""
+"usage: atmosphere-desktop [--plc-url PLC_URL] [--resolver-url RESOLVER_URL] "
+"[--ca-file CA_FILE] COMMAND ...\n"
+"commands: set, sync, status, unlink, login, logout, post, compose, open, "
+"notifications, plugin, daemon\n"
+msgstr ""
+
+#: src/cli.c:1889
+#, c-format
+msgid "atmosphere-desktop %s: error: %s\n"
+msgstr "atmosphere-desktop %s: mearachd: %s\n"
+
+#: src/cli.c:1900 src/cli.c:2081
+#, c-format
+msgid "atmosphere-desktop: error: %s\n"
+msgstr "atmosphere-desktop: mearachd: %s\n"
+
+#: src/cli.c:1998 src/cli.c:2010 src/cli.c:2021 src/cli.c:2027 src/cli.c:2044
+#: src/cli.c:2060 src/cli.c:2066
+#, fuzzy
+msgid "unrecognized arguments"
+msgstr "argumaidean nach aithnichear"
+
+#: src/cli.c:2021
+#, fuzzy
+msgid "the following arguments are required: did"
+msgstr "feumar an argamaid seo: did"
+
+#: src/cli.c:2027
+#, fuzzy
+msgid "the following arguments are required: uri"
+msgstr "feumar an argamaid seo: uri"
+
+#: src/cli.c:2044 src/cli.c:2056
+#, fuzzy
+msgid "the following arguments are required: action"
+msgstr "feumar an argamaid seo: gnìomh"
+
+#: src/cli.c:2048
+msgid ""
+"argument action: invalid choice (choose from on, off, check, status, enable, "
+"disable)"
+msgstr ""
+
+#: src/cli.c:2058
+msgid "argument action: invalid choice (choose from list, enable, disable)"
+msgstr ""
+
+#: src/cli.c:2062
+#, fuzzy
+msgid "the following arguments are required: name"
+msgstr "feumar an argamaid seo: ainm"
+
+#: src/cli.c:2123
+#, c-format
+msgid ""
+"\n"
+" AT Protocol (Bluesky) on the Linux desktop: account sync, notifications, "
+"posting,\n"
+" at:// links and account search.\n"
+msgstr ""
+
+#: src/cli.c:2136
+#, fuzzy
+msgid "the following arguments are required: command"
+msgstr "feumar an argamaid seo: àithne"
 
 #: src/composer.c:294
 #, fuzzy, c-format
