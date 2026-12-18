@@ -11,6 +11,8 @@
 
 #define DID "did:plc:aaaaaaaaaaaaaaaaaaaaaaaa"
 #define SEARCH_PATH "/xrpc/app.bsky.actor.searchActorsTypeahead"
+#define SKELETON_PATH "/xrpc/app.bsky.unspecced.searchStarterPacksSkeleton"
+#define HYDRATE_PATH "/xrpc/app.bsky.graph.getStarterPacks"
 
 /* A realistic AppView reply: labels, viewer and null fields, plus two entries that
  * must be dropped (a non-object, and an actor with no handle). */
@@ -271,7 +273,7 @@ test_hashtag_query_from (void)
 static void
 test_unprefixed_queries_are_never_sent (void)
 {
-  static const gchar *const unprefixed[] = { "rust", "alice", "tag rust", "a#b", "#", "", "  " };
+  static const gchar *const unprefixed[] = { "rust", "alice", "tag rust", "a#b", "#", "", "  ", "a%b", "%" };
   AmFakeServer *server = am_fake_server_new (NULL, NULL);
   AmSearcher *searcher = searcher_for (server);
 
@@ -279,17 +281,39 @@ test_unprefixed_queries_are_never_sent (void)
     {
       g_autofree gchar *mention = am_search_query_from (unprefixed[i]);
       g_autofree gchar *tag = am_search_hashtag_query_from (unprefixed[i]);
+      g_autofree gchar *pack = am_search_starter_pack_query_from (unprefixed[i]);
 
       g_assert_null (mention);
       g_assert_null (tag);
+      g_assert_null (pack);
     }
   g_assert_null (am_search_query_from ("#rust"));
+  g_assert_null (am_search_query_from ("%rust"));
   g_assert_null (am_search_query_from_strv ((const gchar *const[]) { "#rust", NULL }));
+  g_assert_null (am_search_query_from_strv ((const gchar *const[]) { "%rust", NULL }));
   g_assert_null (am_search_hashtag_query_from ("@rust"));
+  g_assert_null (am_search_hashtag_query_from ("%rust"));
   g_assert_null (am_search_hashtag_query_from_strv ((const gchar *const[]) { "@rust", NULL }));
+  g_assert_null (am_search_starter_pack_query_from ("@rust"));
+  g_assert_null (am_search_starter_pack_query_from ("#rust"));
+  g_assert_null (am_search_starter_pack_query_from_strv ((const gchar *const[]) { "#rust", NULL }));
 
   /* Nothing passed the gates, so nothing was sent. */
   g_assert_cmpuint (am_fake_server_count (server), ==, 0);
+
+  /* A % query is the one that reaches the skeleton endpoint, and only as q. */
+  am_fake_server_queue (server, 200, NULL, "{\"starterPacks\":[]}");
+  {
+    g_autoptr (GPtrArray) packs = NULL;
+    g_autofree gchar *text = am_search_starter_pack_query_from ("%rust");
+    GError *error = NULL;
+
+    packs = am_searcher_search_starter_packs (searcher, text, &error);
+    g_assert_no_error (error);
+    g_assert_cmpuint (packs->len, ==, 0);
+    g_assert_cmpuint (am_fake_server_count (server), ==, 1);
+    g_assert_cmpstr (am_fake_server_request (server, 0)->target, ==, SKELETON_PATH "?q=rust&limit=10");
+  }
 
   am_searcher_free (searcher);
   am_fake_server_free (server);
@@ -377,6 +401,166 @@ test_search_posts_null_tag_sends_nothing (void)
   GError *error = NULL;
 
   g_assert_null (am_searcher_search_posts (searcher, NULL, &error));
+  g_assert_error (error, AM_ERROR, AM_ERROR_INVALID_INPUT);
+  g_clear_error (&error);
+  g_assert_cmpuint (am_fake_server_count (server), ==, 0);
+
+  am_searcher_free (searcher);
+  am_fake_server_free (server);
+}
+
+static guint
+count_substr (const gchar *text, const gchar *needle)
+{
+  guint n = 0;
+
+  for (const gchar *p = strstr (text, needle); p != NULL; p = strstr (p + strlen (needle), needle))
+    n++;
+  return n;
+}
+
+/* Starter-pack terms: % then the query. An empty query, or any other prefix, is not one. */
+static void
+test_starter_pack_query_from (void)
+{
+  const gchar *rust[] = { "%rust", "lang", NULL };
+  const gchar *none[] = { "%", NULL };
+  gchar *text;
+
+  text = am_search_starter_pack_query_from ("%rust");
+  g_assert_cmpstr (text, ==, "rust");
+  g_free (text);
+
+  text = am_search_starter_pack_query_from ("  %  rust lang\t");
+  g_assert_cmpstr (text, ==, "rust lang");
+  g_free (text);
+
+  text = am_search_starter_pack_query_from_strv (rust);
+  g_assert_cmpstr (text, ==, "rust lang");
+  g_free (text);
+
+  g_assert_null (am_search_starter_pack_query_from_strv (none));
+  g_assert_null (am_search_starter_pack_query_from_strv (NULL));
+  g_assert_null (am_search_starter_pack_query_from (NULL));
+  g_assert_null (am_search_starter_pack_query_from (""));
+  g_assert_null (am_search_starter_pack_query_from ("%"));
+  g_assert_null (am_search_starter_pack_query_from ("%   "));
+  g_assert_null (am_search_starter_pack_query_from ("rust"));
+  g_assert_null (am_search_starter_pack_query_from ("@rust"));
+  g_assert_null (am_search_starter_pack_query_from ("#rust"));
+  g_assert_null (am_search_starter_pack_query_from ("rust%"));
+  g_assert_null (am_search_starter_pack_query_from ("\xff%rust"));
+}
+
+#define STARTER_PACK_URI_A "at://" DID "/app.bsky.graph.starterpack/3kaaaaaaaaaaa"
+#define STARTER_PACK_URI_B "at://" DID "/app.bsky.graph.starterpack/3kbbbbbbbbbbb"
+
+/* A skeleton: URIs only, with an entry that is not an at:// URI and one that is not an object. */
+#define SKELETON_JSON "{\"starterPacks\":[{\"uri\":\"" STARTER_PACK_URI_A "\"}," \
+  "{\"uri\":\"not a uri\"},4,{\"uri\":\"" STARTER_PACK_URI_B "\"}]}"
+
+/* The hydrated packs: the second has no name, so it is "". */
+#define HYDRATE_JSON "{\"starterPacks\":[" \
+  "{\"uri\":\"" STARTER_PACK_URI_A "\",\"cid\":\"bafyreiabc\",\"record\":{\"name\":\"Rust starter\"}," \
+  "\"creator\":{\"did\":\"" DID "\",\"handle\":\"alice.test\"}}," \
+  "{\"uri\":\"" STARTER_PACK_URI_B "\",\"cid\":\"bafyreidef\",\"record\":{}," \
+  "\"creator\":{\"did\":\"" DID "\",\"handle\":\"bob.test\"}}]}"
+
+/* A % query sends the skeleton first (q, limit 10), then one hydrate request with the URIs. */
+static void
+test_starter_packs_request_and_hydrate (void)
+{
+  AmFakeServer *server = am_fake_server_new (NULL, NULL);
+  AmSearcher *searcher = searcher_for (server);
+  GPtrArray *packs;
+  GVariant *pack;
+  GError *error = NULL;
+  const AmFakeRequest *request;
+  const gchar *value = NULL;
+
+  am_fake_server_queue (server, 200, NULL, SKELETON_JSON);
+  am_fake_server_queue (server, 200, NULL, HYDRATE_JSON);
+  packs = am_searcher_search_starter_packs (searcher, "rust", &error);
+  g_assert_no_error (error);
+
+  g_assert_cmpuint (am_fake_server_count (server), ==, 2);
+  request = am_fake_server_request (server, 0);
+  g_assert_cmpstr (request->method, ==, "GET");
+  g_assert_cmpstr (request->target, ==, SKELETON_PATH "?q=rust&limit=10");
+  request = am_fake_server_request (server, 1);
+  g_assert_cmpstr (request->method, ==, "GET");
+  g_assert_true (g_str_has_prefix (request->target, HYDRATE_PATH "?"));
+  /* Both URIs go in one hydrate request, as repeated uris parameters. */
+  g_assert_cmpuint (count_substr (request->target, "uris="), ==, 2);
+
+  /* The invalid and non-object entries are dropped before hydration; the packs keep the skeleton's order. */
+  g_assert_cmpuint (packs->len, ==, 2);
+  pack = g_ptr_array_index (packs, 0);
+  g_assert_true (g_variant_lookup (pack, "uri", "&s", &value));
+  g_assert_cmpstr (value, ==, STARTER_PACK_URI_A);
+  g_assert_true (g_variant_lookup (pack, "handle", "&s", &value));
+  g_assert_cmpstr (value, ==, "alice.test");
+  g_assert_true (g_variant_lookup (pack, "name", "&s", &value));
+  g_assert_cmpstr (value, ==, "Rust starter");
+
+  pack = g_ptr_array_index (packs, 1);
+  g_assert_true (g_variant_lookup (pack, "name", "&s", &value));
+  g_assert_cmpstr (value, ==, "");
+
+  /* Starter packs are not kept as actors or posts. */
+  g_assert_null (am_searcher_lookup (searcher, DID));
+
+  g_ptr_array_unref (packs);
+  am_searcher_free (searcher);
+  am_fake_server_free (server);
+}
+
+/* A refused or unreadable skeleton sends no hydrate request; a refused hydrate gives no packs.
+ * Neither is an error. */
+static void
+test_starter_packs_failures_are_empty (void)
+{
+  AmFakeServer *server = am_fake_server_new (NULL, NULL);
+  AmSearcher *searcher = searcher_for (server);
+  GError *error = NULL;
+  GPtrArray *packs;
+
+  am_fake_server_queue (server, 500, NULL, "{\"error\":\"InternalServerError\"}");
+  packs = am_searcher_search_starter_packs (searcher, "rust", &error);
+  g_assert_no_error (error);
+  g_assert_cmpuint (packs->len, ==, 0);
+  g_ptr_array_unref (packs);
+  g_assert_cmpuint (am_fake_server_count (server), ==, 1);
+
+  am_fake_server_queue (server, 200, NULL, SKELETON_JSON);
+  am_fake_server_queue (server, 500, NULL, "{\"error\":\"InternalServerError\"}");
+  packs = am_searcher_search_starter_packs (searcher, "rust", &error);
+  g_assert_no_error (error);
+  g_assert_cmpuint (packs->len, ==, 0);
+  g_ptr_array_unref (packs);
+  g_assert_cmpuint (am_fake_server_count (server), ==, 3);
+
+  am_fake_server_queue (server, 200, NULL, "{\"starterPacks\":\"nope\"}");
+  packs = am_searcher_search_starter_packs (searcher, "rust", &error);
+  g_assert_no_error (error);
+  g_assert_cmpuint (packs->len, ==, 0);
+  g_ptr_array_unref (packs);
+
+  am_searcher_free (searcher);
+  am_fake_server_free (server);
+}
+
+/* NULL text is AM_ERROR_INVALID_INPUT and sends nothing. */
+static void
+test_starter_packs_null_text_sends_nothing (void)
+{
+  AmFakeServer *server = am_fake_server_new (NULL, NULL);
+  AmSearcher *searcher = searcher_for (server);
+  GError *error = NULL;
+  GPtrArray *packs;
+
+  packs = am_searcher_search_starter_packs (searcher, NULL, &error);
+  g_assert_null (packs);
   g_assert_error (error, AM_ERROR, AM_ERROR_INVALID_INPUT);
   g_clear_error (&error);
   g_assert_cmpuint (am_fake_server_count (server), ==, 0);
@@ -632,6 +816,10 @@ main (int argc, char **argv)
   g_test_add_func ("/search/posts/request-and-filter", test_search_posts_request_and_filter);
   g_test_add_func ("/search/posts/failures-are-empty", test_search_posts_failures_are_empty);
   g_test_add_func ("/search/posts/null-tag-sends-nothing", test_search_posts_null_tag_sends_nothing);
+  g_test_add_func ("/search/starter-pack/query-from", test_starter_pack_query_from);
+  g_test_add_func ("/search/starter-pack/request-and-hydrate", test_starter_packs_request_and_hydrate);
+  g_test_add_func ("/search/starter-pack/failures-are-empty", test_starter_packs_failures_are_empty);
+  g_test_add_func ("/search/starter-pack/null-text-sends-nothing", test_starter_packs_null_text_sends_nothing);
   g_test_add_func ("/search/title-and-subtitle", test_title_and_subtitle);
   g_test_add_func ("/search/introspection-names", test_introspection_names);
   g_test_add_func ("/search/dbus/private-bus-gate", test_private_bus_gate);

@@ -1,5 +1,6 @@
 /* Replaces the Python search module: the GNOME SearchProvider2 and KRunner
- * query side. Only queries the user marked with @ are sent. */
+ * query side. Only queries the user marked with @ (accounts), # (posts) or % (starter packs)
+ * are sent. */
 #pragma once
 
 #include <glib.h>
@@ -11,6 +12,9 @@ G_BEGIN_DECLS
 #define AM_SEARCH_PREFIX "@"
 #define AM_SEARCH_MIN_CHARS 2
 #define AM_SEARCH_HASHTAG_PREFIX "#"
+#define AM_SEARCH_STARTER_PACK_PREFIX "%"
+#define AM_SEARCH_STARTER_PACKS_MAX 10
+#define AM_SEARCH_STARTER_PACK_BATCH 25
 #define AM_SEARCH_LIMIT 8
 #define AM_SEARCH_GNOME_PATH "/uk/ewancroft/AtmosphereDesktop/SearchProvider"
 #define AM_SEARCH_KRUNNER_PATH "/uk/ewancroft/AtmosphereDesktop/krunner"
@@ -35,6 +39,13 @@ gchar *am_search_hashtag_query_from (const gchar *terms);
 /* As am_search_hashtag_query_from, for a list of terms joined with single spaces. */
 gchar *am_search_hashtag_query_from_strv (const gchar *const *terms);
 
+/* The text after a % prefix (a starter-pack search), or NULL if the terms do not start with %
+ * or nothing follows it. Unicode whitespace is stripped from the ends. Returns a new string. */
+gchar *am_search_starter_pack_query_from (const gchar *terms);
+
+/* As am_search_starter_pack_query_from, for a list of terms joined with single spaces. */
+gchar *am_search_starter_pack_query_from_strv (const gchar *const *terms);
+
 /* A searcher that asks search_url (Searcher.__init__). The URL's trailing slashes are
  * dropped. ca_file may be NULL for the system trust store. Free with am_searcher_free. */
 AmSearcher *am_searcher_new (const gchar *search_url, const gchar *ca_file);
@@ -54,6 +65,14 @@ GPtrArray *am_searcher_search_posts (AmSearcher *searcher, const gchar *tag, GEr
 
 /* The last actor seen for a DID, or NULL. Borrowed; valid until the next search or free
  * (Searcher.cache lookup). */
+/* Search starter packs for text (am_search_starter_pack_query_from, without the %). Step 1 asks
+ * app.bsky.unspecced.searchStarterPacksSkeleton for at most AM_SEARCH_STARTER_PACKS_MAX URIs; step 2
+ * hydrates them with app.bsky.graph.getStarterPacks, AM_SEARCH_STARTER_PACK_BATCH URIs a request.
+ * Returns a GPtrArray of a{sv} packs, each with "uri", "handle" (the creator's) and "name" ("" if
+ * none). Offline, refused or unreadable replies at either step give an empty array and no error. Packs
+ * are not kept in the cache. The caller frees it. text NULL is AM_ERROR_INVALID_INPUT and sends nothing. */
+GPtrArray *am_searcher_search_starter_packs (AmSearcher *searcher, const gchar *text, GError **error);
+
 GVariant *am_searcher_lookup (AmSearcher *searcher, const gchar *did);
 
 void am_searcher_free (AmSearcher *searcher);
