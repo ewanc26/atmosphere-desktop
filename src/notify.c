@@ -1891,6 +1891,19 @@ am_notify_poll (AmSession *session, AmNotifyCursor *cursor, const gchar *web_cli
     }
   lock_release (fd);
 
+  /* The label moderation options come first, off the lock: the subscribed labelers
+   * they name go out with the notification query (atproto-accept-labelers). A failure
+   * is not a poll failure: the poll goes on with no preferences, and new_items then
+   * leaves out authors that carry labels. */
+  if (am_session_moderation_load (session, &moderation, &refresh_error))
+    have_moderation = TRUE;
+  else
+    {
+      g_message ("label moderation preferences unavailable: %s", refresh_error->message);
+      g_clear_error (&refresh_error);
+    }
+  am_session_set_accept_labelers (session, have_moderation ? &moderation : NULL);
+
   g_variant_builder_init (&builder, G_VARIANT_TYPE ("a{sv}"));
   g_variant_builder_add (&builder, "{sv}", "limit", g_variant_new_int32 (REQUEST_LIMIT));
   params = g_variant_ref_sink (g_variant_builder_end (&builder));
@@ -1898,7 +1911,11 @@ am_notify_poll (AmSession *session, AmNotifyCursor *cursor, const gchar *web_cli
   res = am_session_call (session, "app.bsky.notification.listNotifications", params, NULL, &options, error);
   g_variant_unref (params);
   if (res == NULL)
-    return -1;
+    {
+      if (have_moderation)
+        am_moderation_opts_free (&moderation);
+      return -1;
+    }
 
   notes = notes_of (res);
   g_variant_unref (res);
@@ -1907,6 +1924,8 @@ am_notify_poll (AmSession *session, AmNotifyCursor *cursor, const gchar *web_cli
   if (fd < 0)
     {
       g_ptr_array_unref (notes);
+      if (have_moderation)
+        am_moderation_opts_free (&moderation);
       return -1;
     }
   account = am_notify_cursor_account (cursor, NULL);
@@ -1916,18 +1935,11 @@ am_notify_poll (AmSession *session, AmNotifyCursor *cursor, const gchar *web_cli
       g_free (account);
       lock_release (fd);
       g_ptr_array_unref (notes);
+      if (have_moderation)
+        am_moderation_opts_free (&moderation);
       return 0;
     }
   g_free (account);
-  /* The label moderation options: a failure is not a poll failure. The poll goes on
-   * with no preferences, and new_items then leaves out authors that carry labels. */
-  if (am_session_moderation_load (session, &moderation, &refresh_error))
-    have_moderation = TRUE;
-  else
-    {
-      g_message ("label moderation preferences unavailable: %s", refresh_error->message);
-      g_clear_error (&refresh_error);
-    }
   result = poll_with_notes (notes, cursor, web_client, show, show_data, muted, accounts,
                             have_moderation ? &moderation : NULL, hold, drop, error);
   if (have_moderation)

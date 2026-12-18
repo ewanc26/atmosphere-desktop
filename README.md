@@ -97,7 +97,7 @@ pkgconf-pkg-config gcc gcc-c++ libcurl-devel openssl-devel`).
 ```sh
 git clone https://github.com/ewanc26/wolfram
 cd wolfram
-git checkout d3d1e0ebfa269f175c749eee47dcbab79b06081b   # main after #378 (wf_agent_restore): needs 0.59.0 or later
+git checkout 0d849702bfa0cdfcbf8deb676c77c476b5e63276   # main after #378 (wf_agent_restore): needs 0.59.0 or later
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON \
   -DWOLFRAM_BUILD_TESTS=OFF -DWOLFRAM_BUILD_EXAMPLES=OFF \
   -DCMAKE_INSTALL_PREFIX="$HOME/.local"
@@ -298,6 +298,9 @@ Further settings live in `~/.config/atmosphere-desktop/config.json`:
   libwolfram loads once per poll. If the preferences cannot be read, an author
   with labels is left out and an unlabelled author still shows. Offline use of
   the last-known preferences is not done yet (#7).
+- **Labeler header.** The notification query names the labelers you subscribe
+  to (`atproto-accept-labelers`), so the server applies their labels. An OAuth
+  session does not send it yet.
 - **Plugins (optional).** An executable you install in
   `~/.local/share/atmosphere-desktop/plugins` and enable by name in the config.
   It runs as a separate program with no credentials and an empty environment.

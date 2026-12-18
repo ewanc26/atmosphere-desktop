@@ -572,6 +572,10 @@ am_session_moderation_load (AmSession *session, wf_mod_opts *opts, GError **erro
   status = wf_agent_restore (agent, &session->wolfram->data);
   if (status == WF_OK)
     status = wf_agent_moderate_init_opts (agent, opts);
+  /* init sets user_did to a pointer into the agent's session, which wf_agent_free frees;
+   * keep a copy the options own (released in am_moderation_opts_free). */
+  if (status == WF_OK && opts->user_did != NULL)
+    opts->user_did = g_strdup (opts->user_did);
   if (status == WF_OK && wf_agent_get_session_data (agent, &rotated) == WF_OK &&
       rotated.refresh_jwt != NULL && g_strcmp0 (rotated.refresh_jwt, session->refresh) != 0)
     {
@@ -604,7 +608,34 @@ am_moderation_opts_free (wf_mod_opts *opts)
 {
   wf_mod_prefs_free (&opts->prefs);
   wf_mod_label_defs_free (opts->label_defs, opts->label_def_count);
+  g_free ((gpointer) opts->user_did);
   memset (opts, 0, sizeof *opts);
+}
+
+/* Send atproto-accept-labelers with this session's queries: the labelers the user has
+ * subscribed to in the preferences (comma-separated DIDs). NULL opts, or no labelers,
+ * clears the header. App-password sessions only; an OAuth session keeps its own client. */
+void
+am_session_set_accept_labelers (AmSession *session, const wf_mod_opts *opts)
+{
+  GString *list = g_string_new (NULL);
+  size_t i;
+
+  if (session->oauth == NULL)
+    {
+      for (i = 0; opts != NULL && i < opts->prefs.labeler_count; i++)
+        {
+          const char *did = opts->prefs.labelers[i].did;
+
+          if (did == NULL || *did == '\0')
+            continue;
+          if (list->len > 0)
+            g_string_append_c (list, ',');
+          g_string_append (list, did);
+        }
+      wf_xrpc_client_set_accept_labelers (session->wolfram->client, list->len > 0 ? list->str : NULL);
+    }
+  g_string_free (list, TRUE);
 }
 
 void
