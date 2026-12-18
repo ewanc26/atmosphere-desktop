@@ -46,7 +46,7 @@ extension for one of them.
 | Notifications | Replies, mentions, quotes, likes, reposts and follows appear as desktop notifications; clicking one opens it | `org.freedesktop.Notifications` | Yes |
 | Posting | `atmosphere-desktop post`, or the post window, with links, mentions, hashtags, up to four images and alt text | Desktop entry | Yes |
 | Sharing | "Post to Bluesky" on images and text files in Nautilus, Dolphin and Nemo | Each file manager's own action format | Yes |
-| `at://` links | Any `at://` link opens in your web client, from browsers, chat apps or `xdg-open` | `x-scheme-handler/at` | No |
+| `at://` links | Any `at://` link opens in your web client (a standard.site document opens at its canonical address), from browsers, chat apps or `xdg-open` | `x-scheme-handler/at` | No |
 | Account search | Type `@` and a name in GNOME's Activities search or KRunner | GNOME `SearchProvider2`, KDE `krunner1` | No |
 | Credentials | Your app password is kept in the desktop keyring | Secret Service (GNOME Keyring; KWallet and KeePassXC also provide it) | n/a |
 

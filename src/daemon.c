@@ -43,6 +43,7 @@ struct _AmDaemon
 {
   AmSearcher *searcher;
   gchar *web_client;
+  AmAtprotoClient *atproto;
   guint poll_seconds;
   guint backoff;
   AmDaemonPollFunc poll;
@@ -117,6 +118,7 @@ am_daemon_new (const AmDaemonConfig *config, GError **error)
   d = g_new0 (AmDaemon, 1);
   d->searcher = config->searcher;
   d->web_client = g_strdup (config->web_client != NULL ? config->web_client : AM_LINKS_DEFAULT_WEB_CLIENT);
+  d->atproto = config->atproto;
   d->poll_seconds = MAX (AM_DAEMON_MIN_POLL, config->poll_seconds);
   d->backoff = d->poll_seconds;
   d->poll = config->poll;
@@ -160,6 +162,8 @@ am_daemon_free (AmDaemon *d)
   g_hash_table_destroy (d->plugin_rows);
   am_searcher_free (d->searcher);
   g_free (d->web_client);
+  if (d->atproto != NULL)
+    am_atproto_client_free (d->atproto);
   g_main_loop_unref (d->loop);
   g_main_context_unref (d->context);
   g_free (d);
@@ -599,6 +603,33 @@ open_profile (AmDaemon *d, const gchar *actor, GError **error)
   return open_link (d, url, error);
 }
 
+/* The canonical web address of a standard.site document, or NULL. Any failure (not a
+ * document, the author cannot be resolved, the record is missing) returns NULL, so the
+ * caller opens the record viewer instead and the open never fails because of it. */
+static gchar *
+standard_site_url (AmDaemon *d, const gchar *uri)
+{
+  AmAtprotoIdentity author = { NULL, NULL, NULL };
+  GError *local = NULL;
+  gchar *url = NULL;
+  g_autofree gchar *authority = NULL;
+  g_autofree gchar *collection = NULL;
+  g_autofree gchar *rkey = NULL;
+
+  if (!am_links_parse_at_uri (uri, &authority, &collection, &rkey, &local))
+    {
+      g_clear_error (&local);
+      return NULL;
+    }
+  if (collection == NULL || strcmp (collection, "site.standard.document") != 0)
+    return NULL;
+  if (am_atproto_resolve_did (d->atproto, authority, &author, &local))
+    url = am_atproto_document_web_url (d->atproto, &author, uri, &local);
+  g_clear_error (&local);
+  am_atproto_identity_clear (&author);
+  return url;
+}
+
 /* Opens a result: a plugin row's at:// URI opens its record's web page, anything else is
  * an actor's DID and opens its profile. */
 static gboolean
@@ -608,7 +639,10 @@ open_result (AmDaemon *d, const gchar *id, GError **error)
 
   if (!g_str_has_prefix (id, "at://"))
     return open_profile (d, id, error);
-  url = am_links_web_url (id, d->web_client, error);
+  if (d->atproto != NULL)
+    url = standard_site_url (d, id);
+  if (url == NULL)
+    url = am_links_web_url (id, d->web_client, error);
   if (url == NULL)
     return FALSE;
   return open_link (d, url, error);
