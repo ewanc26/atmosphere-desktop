@@ -65,6 +65,10 @@ gboolean am_atproto_profile (AmAtprotoClient *client, const AmAtprotoIdentity *i
 gchar *am_atproto_document_web_url (AmAtprotoClient *client, const AmAtprotoIdentity *identity, const gchar *uri,
                                      GError **error);
 
+/* The canonical web address of a standard.site document at an at:// URI, or NULL with no
+ * error when it has none or cannot be resolved: the caller then opens the record viewer. */
+gchar *am_atproto_standard_site_url (AmAtprotoClient *client, const gchar *uri);
+
 /* Download the avatar bytes for a profile (avatar). */
 GBytes *am_atproto_avatar (AmAtprotoClient *client, const AmAtprotoProfile *profile, GError **error);
 

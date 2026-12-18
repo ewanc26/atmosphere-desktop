@@ -1122,14 +1122,24 @@ out:
 }
 
 static gint
-cmd_open (GVariant *cfg, const gchar *uri, gboolean print_only)
+cmd_open (const CliGlobal *g, GVariant *cfg, const gchar *uri, gboolean print_only)
 {
   gchar *web_client;
-  gchar *url;
+  gchar *url = NULL;
   GError *error = NULL;
+  Endpoints e = { 0 };
+  AmAtprotoClient *client;
 
+  /* A standard.site document opens at its canonical address; any failure falls back to
+   * the record viewer. */
+  make_endpoints (g, cfg, &e);
+  client = make_client (&e);
+  endpoints_clear (&e);
+  url = am_atproto_standard_site_url (client, uri);
+  am_atproto_client_free (client);
   links_urls (cfg, &web_client);
-  url = am_links_web_url (uri, web_client, &error);
+  if (url == NULL)
+    url = am_links_web_url (uri, web_client, &error);
   g_free (web_client);
   if (url == NULL)
     {
@@ -1932,7 +1942,7 @@ run_command (const CliGlobal *g, GVariant **cfg, const gchar *cmd, gint argc, gc
     {
       if (npos != 1)
         return usage_error (npos < 1 ? "the following arguments are required: uri" : "unrecognized arguments");
-      return cmd_open (*cfg, av[1], print_only);
+      return cmd_open (g, *cfg, av[1], print_only);
     }
   if (g_strcmp0 (cmd, "compose") == 0)
     {
