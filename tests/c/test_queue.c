@@ -491,6 +491,7 @@ test_count_waiting (void)
   gchar *root = scratch_root ();
   GError *error = NULL;
   guint count = 99;
+  AmQueueItem *added;
   Fake *f;
   AmQueueFlushResult result;
 
@@ -498,10 +499,12 @@ test_count_waiting (void)
   g_assert_no_error (error);
   g_assert_cmpuint (count, ==, 0);
 
-  g_assert_nonnull (am_queue_add (root, "one", &error));
+  added = am_queue_add (root, "one", &error);
   g_assert_no_error (error);
-  g_assert_nonnull (am_queue_add (root, "two", &error));
+  am_queue_item_free (added);
+  added = am_queue_add (root, "two", &error);
   g_assert_no_error (error);
+  am_queue_item_free (added);
   g_assert_true (am_queue_count_waiting (root, &count, &error));
   g_assert_cmpuint (count, ==, 2);
 

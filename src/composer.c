@@ -399,6 +399,12 @@ on_close_request (GtkWindow *window, gpointer data)
   ComposerState *state = data;
 
   (void) window;
+  /* A flush still sending on its worker thread holds the session, so the window stays open until it ends. */
+  if (state->flushing)
+    {
+      gtk_label_set_text (GTK_LABEL (state->status), _("Wait for the queue to be sent, then close the window."));
+      return TRUE;
+    }
   g_clear_handle_id (&state->autosave_source, g_source_remove);
   autosave_now (state);
   return FALSE;
