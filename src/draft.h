@@ -50,4 +50,12 @@ GPtrArray *am_draft_list (const gchar *state_dir, GError **error);
 /* Delete a draft's file. */
 gboolean am_draft_discard (const gchar *state_dir, const gchar *id, GError **error);
 
+/* The draft the composer restores: the newest of drafts (as am_draft_list orders them) whose text is not
+ * blank, or NULL. Pure: it reads nothing, so it is tested without a state directory. Borrowed from drafts. */
+const AmDraft *am_draft_restore_candidate (const GPtrArray *drafts);
+
+/* The restore candidate read from state_dir, as a new draft (free with am_draft_free). NULL with no
+ * candidate, and NULL with error set when the store cannot be read. */
+AmDraft *am_draft_restore (const gchar *state_dir, GError **error);
+
 G_END_DECLS

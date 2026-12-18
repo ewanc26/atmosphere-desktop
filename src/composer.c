@@ -196,6 +196,7 @@ am_composer_visible_images (guint n_images)
 #define THUMBNAIL_PX 256
 #define THUMBNAIL_BOX_PX 64
 #define CLOSE_DELAY_SECONDS 2
+#define AUTOSAVE_SECONDS 10
 
 typedef struct
 {
@@ -203,16 +204,29 @@ typedef struct
   gpointer publish_data;
   AmComposerWebUrlFunc web_url;
   gpointer web_url_data;
+  const gchar *state_dir;   /* NULL: no autosave, no restore and no queue controls */
+  AmComposerFlushFunc flush;
+  gpointer flush_data;
   gchar *text;
   GPtrArray *images;        /* gchar *: the image paths, all of them */
   GPtrArray *alt_entries;   /* GtkEntry *: one per visible image, in the order of images */
+  gchar *draft_id;          /* the autosaved draft, NULL until the text is first saved */
+  gboolean restored;        /* the text came from a draft restored at open */
+  gboolean dirty;           /* the text changed since the last autosave */
   gboolean posting;
+  gboolean flushing;
+  gboolean posted;          /* a post went out: nothing more is saved as a draft */
+  guint queued;             /* posts waiting in the queue */
+  guint autosave_source;
   gint result;
   GtkWidget *window;
   GtkWidget *view;
   GtkWidget *status;
   GtkWidget *count;
   GtkWidget *send;
+  GtkWidget *discard;       /* discards a restored draft; shown only while one is restored */
+  GtkWidget *queue_label;   /* NULL without a state directory */
+  GtkWidget *flush_button;
 } ComposerState;
 
 /* What the worker thread gets: copies of everything it needs from the window. */
@@ -234,6 +248,17 @@ typedef struct
   gchar *message;
 } PostResult;
 
+/* A queue flush run on a worker thread, and its outcome for the main loop. */
+typedef struct
+{
+  ComposerState *state;
+  AmComposerFlushFunc flush;
+  gpointer flush_data;
+  AmQueueFlushResult result;
+  gboolean ok;
+  gchar *message;           /* the error, when not ok */
+} FlushJob;
+
 static void
 post_job_free (PostJob *job)
 {
@@ -253,16 +278,26 @@ body_text (ComposerState *state)
   return gtk_text_buffer_get_text (buffer, &start, &end, FALSE);
 }
 
-/* Python's update(): the count and whether Post is enabled. Post stays off while a post is in flight. */
+/* Python's update(): the count, whether Post is enabled and the queue controls. Both buttons stay off
+ * while a post or a queue flush is in flight. */
 static void
 update_window (ComposerState *state)
 {
   gchar *text = body_text (state);
   gchar *count = g_strdup_printf ("%d", am_composer_remaining (text));
+  gboolean busy = state->posting || state->flushing;
 
   gtk_label_set_text (GTK_LABEL (state->count), count);
-  gtk_widget_set_sensitive (state->send,
-                            !state->posting && am_composer_can_post (text, state->alt_entries->len));
+  gtk_widget_set_sensitive (state->send, !busy && am_composer_can_post (text, state->alt_entries->len));
+  if (state->queue_label != NULL)
+    {
+      gchar *queued = g_strdup_printf (ngettext ("%u post waiting in the queue", "%u posts waiting in the queue",
+                                                 state->queued), state->queued);
+
+      gtk_label_set_text (GTK_LABEL (state->queue_label), queued);
+      gtk_widget_set_sensitive (state->flush_button, !busy && state->flush != NULL && state->queued > 0);
+      g_free (queued);
+    }
   g_free (count);
   g_free (text);
 }
@@ -270,8 +305,127 @@ update_window (ComposerState *state)
 static void
 on_text_changed (GtkTextBuffer *buffer, gpointer data)
 {
+  ComposerState *state = data;
+
   (void) buffer;
-  update_window (data);
+  state->dirty = TRUE;
+  update_window (state);
+}
+
+/* Reads the number of queued posts. An unreadable queue shows as none, with the reason in the status line. */
+static void
+read_queue_count (ComposerState *state)
+{
+  GError *error = NULL;
+  guint waiting = 0;
+
+  if (state->state_dir == NULL)
+    return;
+  if (am_queue_count_waiting (state->state_dir, &waiting, &error))
+    state->queued = waiting;
+  else
+    {
+      gchar *shown = g_strdup_printf (_("Could not read the queue: %s"), error->message);
+
+      state->queued = 0;
+      gtk_label_set_text (GTK_LABEL (state->status), shown);
+      g_free (shown);
+      g_clear_error (&error);
+    }
+}
+
+/* Saves the typed text as the composer's draft (local only). Empty text removes the saved draft, so a
+ * cleared window does not restore old text. Nothing is saved after a post went out. */
+static void
+autosave_now (ComposerState *state)
+{
+  gchar *text;
+  gchar *stripped;
+  GError *error = NULL;
+
+  if (state->state_dir == NULL || state->posted)
+    return;
+  state->dirty = FALSE;
+  text = body_text (state);
+  stripped = g_strstrip (g_strdup (text));
+
+  if (stripped[0] == '\0')
+    {
+      if (state->draft_id != NULL && !am_draft_discard (state->state_dir, state->draft_id, &error))
+        {
+          if (!state->posting)
+            gtk_label_set_text (GTK_LABEL (state->status), error->message);
+          g_clear_error (&error);
+        }
+      g_clear_pointer (&state->draft_id, g_free);
+    }
+  else
+    {
+      AmDraft *draft = am_draft_new ();
+
+      draft->id = g_strdup (state->draft_id);
+      draft->text = g_strdup (text);
+      if (am_draft_save (state->state_dir, draft, &error))
+        {
+          g_free (state->draft_id);
+          state->draft_id = g_strdup (draft->id);
+        }
+      else
+        {
+          if (!state->posting)
+            gtk_label_set_text (GTK_LABEL (state->status), error->message);
+          g_clear_error (&error);
+        }
+      am_draft_free (draft);
+    }
+  g_free (stripped);
+  g_free (text);
+}
+
+static gboolean
+autosave_tick (gpointer data)
+{
+  ComposerState *state = data;
+
+  if (state->dirty)
+    autosave_now (state);
+  return G_SOURCE_CONTINUE;
+}
+
+/* The window is closing (Cancel, the close button, or after a post): keep the unsent text. */
+static gboolean
+on_close_request (GtkWindow *window, gpointer data)
+{
+  ComposerState *state = data;
+
+  (void) window;
+  g_clear_handle_id (&state->autosave_source, g_source_remove);
+  autosave_now (state);
+  return FALSE;
+}
+
+static void
+on_discard_clicked (GtkButton *button, gpointer data)
+{
+  ComposerState *state = data;
+  GtkTextBuffer *buffer = gtk_text_view_get_buffer (GTK_TEXT_VIEW (state->view));
+  GError *error = NULL;
+
+  (void) button;
+  if (state->draft_id != NULL && !am_draft_discard (state->state_dir, state->draft_id, &error))
+    {
+      gchar *shown = g_strdup_printf (_("Could not discard the draft: %s"), error->message);
+
+      gtk_label_set_text (GTK_LABEL (state->status), shown);
+      g_free (shown);
+      g_clear_error (&error);
+      return;
+    }
+  g_clear_pointer (&state->draft_id, g_free);
+  state->restored = FALSE;
+  gtk_text_buffer_set_text (buffer, "", -1);
+  gtk_widget_set_visible (state->discard, FALSE);
+  gtk_label_set_text (GTK_LABEL (state->status), _("The restored draft was discarded."));
 }
 
 static gboolean
@@ -280,6 +434,20 @@ close_window (gpointer window)
   gtk_window_close (GTK_WINDOW (window));
   g_object_unref (window);
   return G_SOURCE_REMOVE;
+}
+
+/* The saved draft is sent, so it is removed rather than kept as an unsent draft. */
+static void
+discard_sent_draft (ComposerState *state)
+{
+  GError *error = NULL;
+
+  if (state->draft_id != NULL && !am_draft_discard (state->state_dir, state->draft_id, &error))
+    {
+      g_printerr ("atmosphere-desktop: %s\n", error->message);
+      g_clear_error (&error);
+    }
+  g_clear_pointer (&state->draft_id, g_free);
 }
 
 static gboolean
@@ -294,7 +462,7 @@ post_done (gpointer data)
       gchar *shown = g_strdup_printf (_("Not posted: %s"), result->message);
 
       gtk_label_set_text (GTK_LABEL (state->status), shown);
-      gtk_widget_set_sensitive (state->send, TRUE);
+      update_window (state);
       g_free (shown);
     }
   else
@@ -307,6 +475,8 @@ post_done (gpointer data)
       line = g_strdup_printf (_("Posted: %s"), shown);
       gtk_label_set_text (GTK_LABEL (state->status), line);
       state->result = 0;
+      state->posted = TRUE;
+      discard_sent_draft (state);
       g_timeout_add_seconds (CLOSE_DELAY_SECONDS, close_window, g_object_ref (state->window));
       g_free (line);
       g_free (shown);
@@ -370,7 +540,7 @@ on_post_clicked (GtkButton *button, gpointer data)
 
   (void) button;
   state->posting = TRUE;
-  gtk_widget_set_sensitive (state->send, FALSE);
+  update_window (state);
   gtk_label_set_text (GTK_LABEL (state->status), _("Posting\xe2\x80\xa6"));
 
   job->state = state;
@@ -387,6 +557,67 @@ on_post_clicked (GtkButton *button, gpointer data)
     }
 
   thread = g_thread_new ("composer-post", post_worker, job);
+  g_thread_unref (thread);
+}
+
+/* The flush's outcome, shown in the status line, with the queue count read again. */
+static gboolean
+flush_done (gpointer data)
+{
+  FlushJob *job = data;
+  ComposerState *state = job->state;
+  gchar *shown;
+
+  state->flushing = FALSE;
+  if (!job->ok)
+    shown = g_strdup_printf (_("Not sent: %s"), job->message);
+  else if (job->result.stopped_auth)
+    shown = g_strdup (_("Stopped at an authentication failure; the rest stay queued. "
+                        "Sign in again, then send the queue again."));
+  else
+    shown = g_strdup_printf (_("Sent %u, kept %u for a later retry, refused %u."),
+                             job->result.sent, job->result.retried, job->result.rejected);
+  gtk_label_set_text (GTK_LABEL (state->status), shown);
+  g_free (shown);
+  read_queue_count (state);
+  update_window (state);
+  g_free (job->message);
+  g_free (job);
+  return G_SOURCE_REMOVE;
+}
+
+/* Runs am_queue_flush through the callback on a worker thread: the same flush as queue flush. */
+static gpointer
+flush_worker (gpointer data)
+{
+  FlushJob *job = data;
+  GError *error = NULL;
+
+  job->ok = job->flush (job->flush_data, &job->result, &error);
+  if (!job->ok)
+    job->message = g_strdup (error != NULL ? error->message : _("the queue could not be sent"));
+  g_clear_error (&error);
+  g_idle_add (flush_done, job);
+  return NULL;
+}
+
+/* Sends the queue now, on the user's click only. */
+static void
+on_flush_clicked (GtkButton *button, gpointer data)
+{
+  ComposerState *state = data;
+  FlushJob *job = g_new0 (FlushJob, 1);
+  GThread *thread;
+
+  (void) button;
+  state->flushing = TRUE;
+  update_window (state);
+  gtk_label_set_text (GTK_LABEL (state->status), _("Sending the queue\xe2\x80\xa6"));
+
+  job->state = state;
+  job->flush = state->flush;
+  job->flush_data = state->flush_data;
+  thread = g_thread_new ("composer-flush", flush_worker, job);
   g_thread_unref (thread);
 }
 
@@ -428,6 +659,7 @@ thumbnail (const gchar *path)
 }
 
 static void
+static void
 on_activate (GtkApplication *app, gpointer data)
 {
   ComposerState *state = data;
@@ -438,6 +670,7 @@ on_activate (GtkApplication *app, gpointer data)
   GtkWidget *count = gtk_label_new (NULL);
   GtkWidget *cancel = gtk_button_new_with_label (_("Cancel"));
   GtkWidget *send = gtk_button_new_with_label (_("Post"));
+  GtkWidget *discard = gtk_button_new_with_label (_("Discard draft"));
   GtkWidget *status = gtk_label_new (NULL);
   GtkTextBuffer *buffer;
   guint i, visible;
@@ -501,27 +734,81 @@ on_activate (GtkApplication *app, gpointer data)
   state->status = status;
   state->count = count;
   state->send = send;
+  state->discard = discard;
   gtk_label_set_xalign (GTK_LABEL (status), 0.0);
   gtk_label_set_wrap (GTK_LABEL (status), TRUE);
   gtk_widget_set_hexpand (count, TRUE);
   gtk_label_set_xalign (GTK_LABEL (count), 0.0);
   gtk_widget_add_css_class (send, "suggested-action");
+  gtk_widget_set_visible (discard, state->restored);
   gtk_box_append (GTK_BOX (bar), count);
+  gtk_box_append (GTK_BOX (bar), discard);
   gtk_box_append (GTK_BOX (bar), cancel);
   gtk_box_append (GTK_BOX (bar), send);
+
+  if (state->state_dir != NULL)
+    {
+      GtkWidget *queue_row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
+      GtkWidget *queue_label = gtk_label_new (NULL);
+      GtkWidget *flush_button = gtk_button_new_with_label (_("Send queued posts"));
+
+      gtk_widget_set_hexpand (queue_label, TRUE);
+      gtk_label_set_xalign (GTK_LABEL (queue_label), 0.0);
+      gtk_box_append (GTK_BOX (queue_row), queue_label);
+      gtk_box_append (GTK_BOX (queue_row), flush_button);
+      gtk_box_append (GTK_BOX (box), queue_row);
+      state->queue_label = queue_label;
+      state->flush_button = flush_button;
+      g_signal_connect (flush_button, "clicked", G_CALLBACK (on_flush_clicked), state);
+      read_queue_count (state);
+    }
+  if (state->restored)
+    gtk_label_set_text (GTK_LABEL (status), _("Restored your unsent draft."));
   gtk_box_append (GTK_BOX (box), status);
   gtk_box_append (GTK_BOX (box), bar);
 
   g_signal_connect (buffer, "changed", G_CALLBACK (on_text_changed), state);
   g_signal_connect_swapped (cancel, "clicked", G_CALLBACK (gtk_window_close), window);
   g_signal_connect (send, "clicked", G_CALLBACK (on_post_clicked), state);
+  g_signal_connect (discard, "clicked", G_CALLBACK (on_discard_clicked), state);
+  g_signal_connect (window, "close-request", G_CALLBACK (on_close_request), state);
+  if (state->state_dir != NULL)
+    state->autosave_source = g_timeout_add_seconds (AUTOSAVE_SECONDS, autosave_tick, state);
   update_window (state);
   gtk_window_present (GTK_WINDOW (window));
 }
 
+/* The draft to restore, if the window opens with no text of its own (the launch text wins). Keeps its id,
+ * so autosave carries on in the same draft. */
+static void
+restore_draft (ComposerState *state)
+{
+  GError *error = NULL;
+  AmDraft *draft;
+
+  if (state->state_dir == NULL || state->text[0] != '\0')
+    return;
+  draft = am_draft_restore (state->state_dir, &error);
+  if (draft == NULL)
+    {
+      if (error != NULL)
+        {
+          g_printerr ("atmosphere-desktop: %s\n", error->message);
+          g_clear_error (&error);
+        }
+      return;
+    }
+  g_free (state->text);
+  state->text = g_strdup (draft->text);
+  state->draft_id = g_strdup (draft->id);
+  state->restored = TRUE;
+  am_draft_free (draft);
+}
+
 gint
 am_composer_run (AmComposerPublishFunc publish, gpointer publish_data, const gchar * const *paths,
-                 const gchar *text, AmComposerWebUrlFunc web_url, gpointer web_url_data, GError **error)
+                 const gchar *text, AmComposerWebUrlFunc web_url, gpointer web_url_data,
+                 const AmComposerOptions *options, GError **error)
 {
   ComposerState state = { 0 };
   GPtrArray *files = NULL;
@@ -535,17 +822,26 @@ am_composer_run (AmComposerPublishFunc publish, gpointer publish_data, const gch
   state.publish_data = publish_data;
   state.web_url = web_url;
   state.web_url_data = web_url_data;
+  if (options != NULL)
+    {
+      state.state_dir = options->state_dir;
+      state.flush = options->flush;
+      state.flush_data = options->flush_data;
+    }
   state.text = am_composer_join_text (text, file_text);
   state.images = files;
   state.result = 1;
   g_free (file_text);
+  restore_draft (&state);
 
   app = gtk_application_new (COMPOSER_APP_ID, G_APPLICATION_DEFAULT_FLAGS);
   g_signal_connect (app, "activate", G_CALLBACK (on_activate), &state);
   g_application_run (G_APPLICATION (app), 0, NULL);
   g_object_unref (app);
 
+  g_clear_handle_id (&state.autosave_source, g_source_remove);
   g_free (state.text);
+  g_free (state.draft_id);
   g_ptr_array_unref (state.images);
   if (state.alt_entries != NULL)
     g_ptr_array_unref (state.alt_entries);
@@ -556,9 +852,11 @@ am_composer_run (AmComposerPublishFunc publish, gpointer publish_data, const gch
 
 gint
 am_composer_run (AmComposerPublishFunc publish, gpointer publish_data, const gchar * const *paths,
-                 const gchar *text, AmComposerWebUrlFunc web_url, gpointer web_url_data, GError **error)
+                 const gchar *text, AmComposerWebUrlFunc web_url, gpointer web_url_data,
+                 const AmComposerOptions *options, GError **error)
 {
   (void) publish; (void) publish_data; (void) paths; (void) text; (void) web_url; (void) web_url_data;
+  (void) options;
   g_set_error_literal (error, AM_ERROR, AM_ERROR_UNAVAILABLE,
                        _("the post window needs GTK 4, which this build does not include"));
   return 1;

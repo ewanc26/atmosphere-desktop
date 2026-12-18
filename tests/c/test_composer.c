@@ -167,7 +167,7 @@ test_window_unavailable (void)
   GError *error = NULL;
   const gchar * const paths[] = { NULL };
 
-  g_assert_cmpint (am_composer_run (NULL, NULL, paths, "", NULL, NULL, &error), ==, 1);
+  g_assert_cmpint (am_composer_run (NULL, NULL, paths, "", NULL, NULL, NULL, &error), ==, 1);
   g_assert_error (error, AM_ERROR, AM_ERROR_UNAVAILABLE);
   g_clear_error (&error);
 }

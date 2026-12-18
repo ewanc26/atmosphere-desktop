@@ -571,3 +571,54 @@ am_draft_discard (const gchar *state_dir, const gchar *id, GError **error)
   g_free (path);
   return ok;
 }
+
+/* ---- restoring the composer's draft --------------------------------------- */
+
+static gboolean
+text_blank (const gchar *text)
+{
+  gchar *stripped;
+  gboolean blank;
+
+  if (text == NULL)
+    return TRUE;
+  stripped = g_strstrip (g_strdup (text));
+  blank = stripped[0] == '\0';
+  g_free (stripped);
+  return blank;
+}
+
+const AmDraft *
+am_draft_restore_candidate (const GPtrArray *drafts)
+{
+  const AmDraft *best = NULL;
+  guint i;
+
+  for (i = 0; drafts != NULL && i < drafts->len; i++)
+    {
+      const AmDraft *d = g_ptr_array_index (drafts, i);
+
+      if (text_blank (d->text))
+        continue;
+      /* The same order as am_draft_list, so the result does not depend on the array's order. */
+      if (best == NULL || compare_newest_first (&d, &best) < 0)
+        best = d;
+    }
+  return best;
+}
+
+AmDraft *
+am_draft_restore (const gchar *state_dir, GError **error)
+{
+  GPtrArray *drafts = am_draft_list (state_dir, error);
+  const AmDraft *candidate;
+  AmDraft *restored = NULL;
+
+  if (drafts == NULL)
+    return NULL;
+  candidate = am_draft_restore_candidate (drafts);
+  if (candidate != NULL)
+    restored = am_draft_load (state_dir, candidate->id, error);
+  g_ptr_array_unref (drafts);
+  return restored;
+}

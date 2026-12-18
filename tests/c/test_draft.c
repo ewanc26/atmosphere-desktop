@@ -527,6 +527,108 @@ test_list_newest_first (void)
   g_free (root);
 }
 
+/* A draft in memory only, for the pure restore choice. */
+static AmDraft *
+memory_draft (const gchar *id, const gchar *text, const gchar *updated)
+{
+  AmDraft *draft = am_draft_new ();
+
+  draft->id = g_strdup (id);
+  draft->text = g_strdup (text);
+  draft->created = g_strdup (updated);
+  draft->updated = g_strdup (updated);
+  return draft;
+}
+
+static void
+test_restore_candidate_choice (void)
+{
+  GPtrArray *drafts = g_ptr_array_new_with_free_func ((GDestroyNotify) am_draft_free);
+  GPtrArray *reversed = g_ptr_array_new ();
+  const AmDraft *c;
+  guint i;
+
+  /* Newest first, as am_draft_list orders them: the newest blank one is skipped. */
+  g_ptr_array_add (drafts, memory_draft ("blank-new", " \n\t ", "2026-03-03T10:00:00Z"));
+  g_ptr_array_add (drafts, memory_draft ("text-mid", "Middle", "2026-03-02T10:00:00Z"));
+  g_ptr_array_add (drafts, memory_draft ("text-old", "Older", "2026-03-01T10:00:00Z"));
+  c = am_draft_restore_candidate (drafts);
+  g_assert_nonnull (c);
+  g_assert_cmpstr (c->id, ==, "text-mid");
+
+  /* The choice does not depend on the order the array is in. */
+  for (i = drafts->len; i > 0; i--)
+    g_ptr_array_add (reversed, g_ptr_array_index (drafts, i - 1));
+  c = am_draft_restore_candidate (reversed);
+  g_assert_cmpstr (c->id, ==, "text-mid");
+  g_ptr_array_unref (reversed);
+
+  /* Only blank drafts, or none: nothing to restore. */
+  g_ptr_array_unref (drafts);
+  drafts = g_ptr_array_new_with_free_func ((GDestroyNotify) am_draft_free);
+  g_assert_null (am_draft_restore_candidate (drafts));
+  g_ptr_array_add (drafts, memory_draft ("empty", "", "2026-03-04T10:00:00Z"));
+  g_assert_null (am_draft_restore_candidate (drafts));
+  g_assert_null (am_draft_restore_candidate (NULL));
+  g_ptr_array_unref (drafts);
+}
+
+/* Equal timestamps: the id decides, as am_draft_list does, so the choice is still fixed. */
+static void
+test_restore_candidate_tie (void)
+{
+  GPtrArray *drafts = g_ptr_array_new_with_free_func ((GDestroyNotify) am_draft_free);
+  const AmDraft *c;
+
+  g_ptr_array_add (drafts, memory_draft ("zeta", "Z", "2026-03-05T10:00:00Z"));
+  g_ptr_array_add (drafts, memory_draft ("alpha", "A", "2026-03-05T10:00:00Z"));
+  c = am_draft_restore_candidate (drafts);
+  g_assert_cmpstr (c->id, ==, "alpha");
+  g_ptr_array_unref (drafts);
+}
+
+static void
+test_restore_reads_store (void)
+{
+  gchar *root = scratch_root ();
+  GError *error = NULL;
+  AmDraft *blank = am_draft_new ();
+  AmDraft *text = am_draft_new ();
+  AmDraft *restored;
+  gchar *id;
+
+  g_assert_null (am_draft_restore (root, &error));
+  g_assert_no_error (error);
+
+  blank->text = g_strdup ("");
+  g_assert_true (am_draft_save (root, blank, &error));
+  g_assert_no_error (error);
+  text->text = g_strdup ("Still unsent");
+  g_assert_true (am_draft_save (root, text, &error));
+  g_assert_no_error (error);
+  id = g_strdup (text->id);
+
+  restored = am_draft_restore (root, &error);
+  g_assert_no_error (error);
+  g_assert_nonnull (restored);
+  g_assert_cmpstr (restored->id, ==, id);
+  g_assert_cmpstr (restored->text, ==, "Still unsent");
+  am_draft_free (restored);
+
+  /* Once the text draft is discarded, only the blank one is left: nothing to restore. */
+  g_assert_true (am_draft_discard (root, id, &error));
+  g_assert_no_error (error);
+  g_assert_null (am_draft_restore (root, &error));
+  g_assert_no_error (error);
+
+  am_draft_free (blank);
+  am_draft_free (text);
+  g_free (id);
+  remove_tree (root);
+  g_free (root);
+}
+
+
 int
 main (int argc, char **argv)
 {
@@ -541,5 +643,8 @@ main (int argc, char **argv)
   g_test_add_func ("/draft/discard", test_discard);
   g_test_add_func ("/draft/list-ignores-non-drafts", test_list_ignores_non_drafts);
   g_test_add_func ("/draft/list-newest-first", test_list_newest_first);
+  g_test_add_func ("/draft/restore-candidate", test_restore_candidate_choice);
+  g_test_add_func ("/draft/restore-candidate-tie", test_restore_candidate_tie);
+  g_test_add_func ("/draft/restore-reads-store", test_restore_reads_store);
   return g_test_run ();
 }

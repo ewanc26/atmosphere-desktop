@@ -591,3 +591,22 @@ fail:
   g_ptr_array_unref (items);
   return FALSE;
 }
+
+gboolean
+am_queue_count_waiting (const gchar *state_dir, guint *count, GError **error)
+{
+  GPtrArray *items = am_queue_list (state_dir, error);
+  guint i;
+
+  if (items == NULL)
+    return FALSE;
+  *count = 0;
+  for (i = 0; i < items->len; i++)
+    {
+      const AmQueueItem *q = g_ptr_array_index (items, i);
+
+      *count += g_strcmp0 (q->status, AM_QUEUE_QUEUED) == 0;
+    }
+  g_ptr_array_unref (items);
+  return TRUE;
+}
