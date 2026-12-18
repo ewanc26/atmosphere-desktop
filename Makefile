@@ -54,6 +54,8 @@ install: build-c
 	@# File manager "Post to Bluesky" actions (Dolphin wants service menus executable).
 	$(SUBST) data/$(APP).servicemenu.desktop.in > $(DESTDIR)$(DATADIR)/kio/servicemenus/$(APP).desktop
 	chmod 755 $(DESTDIR)$(DATADIR)/kio/servicemenus/$(APP).desktop
+	$(SUBST) data/$(APP).publish.servicemenu.desktop.in > $(DESTDIR)$(DATADIR)/kio/servicemenus/$(APP).publish.desktop
+	chmod 755 $(DESTDIR)$(DATADIR)/kio/servicemenus/$(APP).publish.desktop
 	$(SUBST) data/nautilus-script.in > "$(DESTDIR)$(DATADIR)/nautilus/scripts/Post to Bluesky"
 	chmod 755 "$(DESTDIR)$(DATADIR)/nautilus/scripts/Post to Bluesky"
 	$(SUBST) data/post-to-bluesky.nemo_action.in > $(DESTDIR)$(DATADIR)/nemo/actions/post-to-bluesky.nemo_action
@@ -94,6 +96,7 @@ uninstall: disable
 	rm -f $(DESTDIR)$(DATADIR)/applications/$(APP).desktop $(DESTDIR)$(DATADIR)/applications/$(APP).Open.desktop \
 		$(DESTDIR)$(DATADIR)/dbus-1/services/$(APP).service \
 		$(DESTDIR)$(DATADIR)/krunner/dbusplugins/$(APP).desktop \
+		$(DESTDIR)$(DATADIR)/kio/servicemenus/$(APP).publish.desktop \
 		$(DESTDIR)$(DATADIR)/kio/servicemenus/$(APP).desktop "$(DESTDIR)$(DATADIR)/nautilus/scripts/Post to Bluesky" \
 		$(DESTDIR)$(DATADIR)/nemo/actions/post-to-bluesky.nemo_action
 	-[ -n "$(DESTDIR)" ] || update-desktop-database -q $(DATADIR)/applications 2>/dev/null

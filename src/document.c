@@ -83,3 +83,101 @@ am_document_publish (AmSession *session, const gchar *title, const gchar *site, 
   g_variant_unref (result);
   return copy;
 }
+
+/* The heading text of a line, or NULL when it is not an ATX heading (# to ######). */
+static gchar *
+heading_text (const gchar *line)
+{
+  const gchar *p = line;
+  gint indent = 0;
+  gint hashes = 0;
+  gchar *text;
+  gsize len;
+
+  while (*p == ' ' && indent < 3)
+    {
+      p++;
+      indent++;
+    }
+  while (p[hashes] == '#')
+    hashes++;
+  if (hashes < 1 || hashes > 6)
+    return NULL;
+  if (p[hashes] != '\0' && p[hashes] != ' ' && p[hashes] != '\t' && p[hashes] != '\r')
+    return NULL;
+
+  text = g_strstrip (g_strdup (p + hashes));
+  /* A closing run of hashes, as in "# Title #", is not part of the title. */
+  len = strlen (text);
+  while (len > 0 && text[len - 1] == '#')
+    len--;
+  if (len < strlen (text) && (len == 0 || text[len - 1] == ' ' || text[len - 1] == '\t'))
+    text[len] = '\0';
+  g_strstrip (text);
+  if (*text == '\0')
+    {
+      g_free (text);
+      return NULL;
+    }
+  return text;
+}
+
+static gboolean
+is_fence (const gchar *line)
+{
+  const gchar *p = line;
+
+  while (*p == ' ')
+    p++;
+  return g_str_has_prefix (p, "```") || g_str_has_prefix (p, "~~~");
+}
+
+static gchar *
+title_from_file_name (const gchar *file_name)
+{
+  g_autofree gchar *base = NULL;
+  gchar *dot;
+  gchar *title;
+
+  if (file_name == NULL)
+    return NULL;
+  base = g_path_get_basename (file_name);
+  dot = strrchr (base, '.');
+  if (dot != NULL && dot != base)
+    *dot = '\0';
+  title = g_strstrip (g_strdup (base));
+  if (*title == '\0')
+    {
+      g_free (title);
+      return NULL;
+    }
+  return title;
+}
+
+gchar *
+am_document_title_for_file (const gchar *text, const gchar *file_name, GError **error)
+{
+  g_auto (GStrv) lines = NULL;
+  gchar *title = NULL;
+  gboolean in_fence = FALSE;
+
+  if (text != NULL && g_utf8_validate (text, -1, NULL))
+    {
+      lines = g_strsplit (text, "\n", -1);
+      for (gchar **line = lines; *line != NULL && title == NULL; line++)
+        {
+          if (is_fence (*line))
+            {
+              in_fence = !in_fence;
+              continue;
+            }
+          if (!in_fence)
+            title = heading_text (*line);
+        }
+    }
+  if (title == NULL)
+    title = title_from_file_name (file_name);
+  if (title == NULL)
+    g_set_error_literal (error, AM_ERROR, AM_ERROR_INVALID_INPUT, "a document needs a title: the file has no heading and no name");
+  return title;
+}

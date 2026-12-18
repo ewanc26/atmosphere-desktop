@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Service
+MimeType=text/markdown;text/plain;
+Actions=publish
+
+[Desktop Action publish]
+Name=Publish to standard.site
+Icon=document-send
+Terminal=true
+Exec=@BINDIR@/atmosphere-desktop publish-file %f

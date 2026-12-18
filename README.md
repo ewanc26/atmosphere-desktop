@@ -50,6 +50,7 @@ extension for one of them.
 | Account search | Type `@` and a name in GNOME's Activities search or KRunner | GNOME `SearchProvider2`, KDE `krunner1` | No |
 | Hashtag search | Type `#` and a tag in the same places; the matching public posts open in your web client | GNOME `SearchProvider2`, KDE `krunner1` | No |
 | Starter-pack search | Type `%` and a query in the same places; the matching starter packs (up to ten) open in your web client | GNOME `SearchProvider2`, KDE `krunner1` | No |
+| Publish to standard.site | Right-click a Markdown or text file in Dolphin and choose "Publish to standard.site". It prepares a document record (title from the file, metadata only) and shows it in a terminal; nothing is written until you run the printed command with `--confirm` | KDE service menu (`kio/servicemenus`) | Yes, when you confirm |
 | Credentials | Your app password is kept in the desktop keyring | Secret Service (GNOME Keyring; KWallet and KeePassXC also provide it) | n/a |
 
 Search and the file manager actions are the only desktop-specific parts,
@@ -180,11 +181,15 @@ atmosphere-desktop queue discard ID         remove a queued post without sending
 atmosphere-desktop open <at://...>         open an at:// link (--print to just show the address)
 atmosphere-desktop publish-document --title T --site URI [--path P] [--confirm]
                                           # a standard.site document record, metadata only
+atmosphere-desktop publish-file FILE [--site URI] [--path P] [--confirm]
+                                          # the same record, titled from the file (first heading, else name)
 atmosphere-desktop notifications on|off|check|status
 atmosphere-desktop notifications enable|disable TYPE   replies, mentions, quotes, likes,
                                            reposts, follows, posts or verification
 atmosphere-desktop daemon                  the background service (started for you)
 ```
+
+The file manager action runs `publish-file` without `--confirm`, so it writes nothing. The title is the first Markdown heading outside a code block, or the file name without its extension; the body is never read into the record and never sent. A symbolic link or a file over 1 MiB is refused. Nautilus and Nemo have no publish entry yet.
 
 `open` recognises `at:space/` links, which name a record in an AT Protocol
 Space (the beta, permissioned-data form of `at:` addresses). It checks the
