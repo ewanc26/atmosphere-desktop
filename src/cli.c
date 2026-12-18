@@ -1,7 +1,9 @@
+#define _DEFAULT_SOURCE  /* lstat (publish-file) is POSIX, not C11 */
 #include "cli.h"
 
 #include <errno.h>
 #include <stdio.h>
+#include <sys/stat.h>
 #include <stdlib.h>
 #include <string.h>
 #include <termios.h>
@@ -1231,6 +1233,40 @@ out:
   return code;
 }
 
+/* publish-file: the file manager's action. The file is read here only to take its title (the
+ * first heading, else the file name); its body is never sent. The same confirm gate as
+ * publish-document applies, so without --confirm nothing is written. Symbolic links and
+ * files over 1 MiB are refused. */
+#define PUBLISH_FILE_MAX (1024 * 1024)
+
+static gint
+cmd_publish_file (const CliGlobal *g, GVariant *cfg, const gchar *file, const gchar *site, const gchar *path,
+                  gboolean confirm)
+{
+  GError *error = NULL;
+  struct stat st;
+  g_autofree gchar *text = NULL;
+  g_autofree gchar *title = NULL;
+  gsize len = 0;
+
+  if (g_lstat (file, &st) != 0 || !S_ISREG (st.st_mode))
+    {
+      g_set_error (&error, AM_ERROR, AM_ERROR_INVALID_INPUT, _("%s is not a regular file"), file);
+      return report (error);
+    }
+  if (st.st_size > PUBLISH_FILE_MAX)
+    {
+      g_set_error (&error, AM_ERROR, AM_ERROR_INVALID_INPUT, _("%s is larger than 1 MiB"), file);
+      return report (error);
+    }
+  if (!g_file_get_contents (file, &text, &len, &error))
+    return report (error);
+  title = am_document_title_for_file (text, file, &error);
+  if (title == NULL)
+    return report (error);
+  return cmd_publish_document (g, cfg, title, site, path, confirm);
+}
+
 static gint
 cmd_open (const CliGlobal *g, GVariant *cfg, const gchar *uri, gboolean print_only)
 {
@@ -2282,6 +2318,11 @@ run_command (const CliGlobal *g, GVariant **cfg, const gchar *cmd, gint argc, gc
       if (!parse_sub (cmd, publish_entries, "", &n, &av))
         return 2;
     }
+  else if (g_strcmp0 (cmd, "publish-file") == 0)
+    {
+      if (!parse_sub (cmd, publish_entries, "FILE", &n, &av))
+        return 2;
+    }
   else if (g_strcmp0 (cmd, "drafts") == 0)
     {
       if (!parse_sub (cmd, draft_entries, "list|show|discard|save ...", &n, &av))
@@ -2346,6 +2387,14 @@ run_command (const CliGlobal *g, GVariant **cfg, const gchar *cmd, gint argc, gc
       if (npos != 0)
         return usage_error (_("unrecognized arguments"));
       return cmd_publish_document (g, *cfg, doc_title, doc_site, doc_path, doc_confirm);
+    }
+  if (g_strcmp0 (cmd, "publish-file") == 0)
+    {
+      if (npos != 1)
+        return usage_error (npos < 1 ? _("the following arguments are required: file") : _("unrecognized arguments"));
+      if (doc_title != NULL)
+        return usage_error (_("--title is not used by publish-file: the title comes from the file"));
+      return cmd_publish_file (g, *cfg, av[1], doc_site, doc_path, doc_confirm);
     }
   if (g_strcmp0 (cmd, "post") == 0)
     {
