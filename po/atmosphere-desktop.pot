@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: atmosphere-desktop\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-18 16:48+0000\n"
+"POT-Creation-Date: 2026-12-18 17:28+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -18,19 +18,19 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=INTEGER; plural=EXPRESSION;\n"
 
-#: src/cli.c:379
+#: src/cli.c:380
 #, c-format
 msgid ""
 "atmosphere-desktop: no account linked; run 'atmosphere-desktop set <did>' "
 "first\n"
 msgstr ""
 
-#: src/cli.c:425
+#: src/cli.c:426
 #, c-format
 msgid "atmosphere-desktop: nothing changed, will retry later: %s\n"
 msgstr ""
 
-#: src/cli.c:491
+#: src/cli.c:492
 #, c-format
 msgid ""
 "atmosphere-desktop: could not resolve the handle '%s' (%s).\n"
@@ -39,121 +39,121 @@ msgid ""
 "your profile record.\n"
 msgstr ""
 
-#: src/cli.c:505
+#: src/cli.c:506
 #, c-format
 msgid ""
 "atmosphere-desktop: '%s' is not a supported DID (did:plc:... or did:"
 "web:...)\n"
 msgstr ""
 
-#: src/cli.c:535
+#: src/cli.c:536
 #, c-format
 msgid "Linked to %s (@%s). Run 'atmosphere-desktop sync' to apply.\n"
 msgstr ""
 
-#: src/cli.c:537
+#: src/cli.c:538
 #, c-format
 msgid "Linked to %s. Run 'atmosphere-desktop sync' to apply.\n"
 msgstr ""
 
-#: src/cli.c:605
+#: src/cli.c:606
 #, c-format
 msgid "atmosphere-desktop: warning: %s\n"
 msgstr ""
 
-#: src/cli.c:607
+#: src/cli.c:608
 #, c-format
 msgid "%s: up to date\n"
 msgstr ""
 
-#: src/cli.c:609
+#: src/cli.c:610
 #, c-format
 msgid "%s: would change %s\n"
 msgstr ""
 
-#: src/cli.c:609
+#: src/cli.c:610
 #, c-format
 msgid "%s: changed %s\n"
 msgstr ""
 
-#: src/cli.c:643
+#: src/cli.c:644
 #, c-format
 msgid "config: %s\n"
 msgstr ""
 
-#: src/cli.c:644
+#: src/cli.c:645
 #, c-format
 msgid "linked DID: %s\n"
 msgstr ""
 
-#: src/cli.c:644 src/cli.c:1148
+#: src/cli.c:645 src/cli.c:1149
 msgid "(none)"
 msgstr ""
 
-#: src/cli.c:651
+#: src/cli.c:652
 #, c-format
 msgid "last synced %s: %s\n"
 msgstr ""
 
-#: src/cli.c:678
+#: src/cli.c:679
 #, c-format
 msgid "Unlinked. The current name and picture are left as they are.\n"
 msgstr ""
 
-#: src/cli.c:738 src/cli.c:1312 src/cli.c:1582
+#: src/cli.c:739 src/cli.c:1313 src/cli.c:1677
 #, c-format
 msgid "no account linked; run 'atmosphere-desktop set <did>' first"
 msgstr ""
 
-#: src/cli.c:796
+#: src/cli.c:797
 #, c-format
 msgid ""
 "Use an app password (Settings > Privacy and security > App passwords), not "
 "your main password.\n"
 msgstr ""
 
-#: src/cli.c:798
+#: src/cli.c:799
 msgid "App password: "
 msgstr ""
 
-#: src/cli.c:802
+#: src/cli.c:803
 #, c-format
 msgid "atmosphere-desktop: no password given\n"
 msgstr ""
 
-#: src/cli.c:817
+#: src/cli.c:818
 #, c-format
 msgid ""
 "Signed in as %s with an app password. It is kept in your desktop keyring.\n"
 msgstr ""
 
-#: src/cli.c:823
+#: src/cli.c:824
 #, c-format
 msgid "Opening your browser to sign in. Approve the request there.\n"
 msgstr ""
 
-#: src/cli.c:832
+#: src/cli.c:833
 #, c-format
 msgid ""
 "Signed in as %s with OAuth. The session is kept in your desktop keyring.\n"
 msgstr ""
 
-#: src/cli.c:895
+#: src/cli.c:896
 #, c-format
 msgid "Signed out; the keyring entry is removed.\n"
 msgstr ""
 
-#: src/cli.c:1046
+#: src/cli.c:1047
 #, c-format
 msgid "atmosphere-desktop: more --alt texts than --image files\n"
 msgstr ""
 
-#: src/cli.c:1142
+#: src/cli.c:1143
 #, c-format
 msgid "atmosphere-desktop: the following arguments are required: %s\n"
 msgstr ""
 
-#: src/cli.c:1148
+#: src/cli.c:1149
 #, c-format
 msgid ""
 "Title: %s\n"
@@ -161,207 +161,247 @@ msgid ""
 "Path: %s\n"
 msgstr ""
 
-#: src/cli.c:1149
+#: src/cli.c:1150
 #, c-format
 msgid ""
 "Nothing was written. Run again with --confirm to publish this document "
 "record.\n"
 msgstr ""
 
-#: src/cli.c:1373
+#: src/cli.c:1374
 #, c-format
 msgid "No new notifications.\n"
 msgstr ""
 
-#: src/cli.c:1407
+#: src/cli.c:1408
 #, c-format
 msgid "notifications: %s\n"
 msgstr ""
 
-#: src/cli.c:1407 src/cli.c:1418
+#: src/cli.c:1408 src/cli.c:1419
 msgid "on"
 msgstr ""
 
-#: src/cli.c:1407 src/cli.c:1418
+#: src/cli.c:1408 src/cli.c:1419
 msgid "off"
 msgstr ""
 
-#: src/cli.c:1418
+#: src/cli.c:1419
 #, c-format
 msgid "  %s: %s\n"
 msgstr ""
 
-#: src/cli.c:1426
+#: src/cli.c:1427
 #, c-format
 msgid "quiet hours: %s–%s (local time)\n"
 msgstr ""
 
-#: src/cli.c:1431
+#: src/cli.c:1432
 #, c-format
 msgid "quiet hours: off\n"
 msgstr ""
 
-#: src/cli.c:1433
+#: src/cli.c:1434
 #, c-format
 msgid "held during quiet hours and Do Not Disturb: %s\n"
 msgstr ""
 
-#: src/cli.c:1434
+#: src/cli.c:1435
 msgid "dropped"
 msgstr ""
 
-#: src/cli.c:1434
+#: src/cli.c:1435
 msgid "summarised afterwards"
 msgstr ""
 
-#: src/cli.c:1463
+#: src/cli.c:1464
 #, c-format
 msgid "Notifications for %s enabled.\n"
 msgstr ""
 
-#: src/cli.c:1463
+#: src/cli.c:1464
 #, c-format
 msgid "Notifications for %s disabled.\n"
 msgstr ""
 
-#: src/cli.c:1476
+#: src/cli.c:1477
 #, c-format
 msgid "atmosphere-desktop: %s needs a notification type: %s\n"
 msgstr ""
 
-#: src/cli.c:1484
+#: src/cli.c:1485
 #, c-format
 msgid "atmosphere-desktop: 'notifications %s' takes no type\n"
 msgstr ""
 
-#: src/cli.c:1516
+#: src/cli.c:1517
 #, c-format
 msgid ""
 "Desktop notifications on. Run 'make enable' (or restart the daemon) to "
 "apply.\n"
 msgstr ""
 
-#: src/cli.c:1517
+#: src/cli.c:1518
 #, c-format
 msgid ""
 "Desktop notifications off. The daemon stops polling when it next restarts.\n"
 msgstr ""
 
-#: src/cli.c:1708 src/cli.c:1716
+#: src/cli.c:1576
+#, c-format
+msgid ""
+"id: %s\n"
+"created: %s\n"
+"updated: %s\n"
+msgstr ""
+
+#: src/cli.c:1581
+#, c-format
+msgid "image: %s\n"
+msgstr ""
+
+#: src/cli.c:1583
+#, c-format
+msgid "alt: %s\n"
+msgstr ""
+
+#: src/cli.c:1593
+#, c-format
+msgid "Discarded draft %s.\n"
+msgstr ""
+
+#: src/cli.c:1611
+#, c-format
+msgid "Saved draft %s.\n"
+msgstr ""
+
+#: src/cli.c:1803 src/cli.c:1811
 #, c-format
 msgid "atmosphere-desktop: notifications are on but unavailable: %s\n"
 msgstr ""
 
-#: src/cli.c:1781
+#: src/cli.c:1876
 #, c-format
 msgid "No plugins in %s.\n"
 msgstr ""
 
-#: src/cli.c:1787
+#: src/cli.c:1882
 #, c-format
 msgid "%s  manifest: %s  protocol: %s  hooks: %s  enabled: %s"
 msgstr ""
 
-#: src/cli.c:1789
+#: src/cli.c:1884
 msgid "yes"
 msgstr ""
 
-#: src/cli.c:1789
+#: src/cli.c:1884
 msgid "no"
 msgstr ""
 
-#: src/cli.c:1791
+#: src/cli.c:1886
 #, c-format
 msgid "  refused: %s"
 msgstr ""
 
-#: src/cli.c:1812
+#: src/cli.c:1907
 #, c-format
 msgid ""
 "atmosphere-desktop plugin %s: error: %s is not a plugin name (a plain file "
 "name, no path)\n"
 msgstr ""
 
-#: src/cli.c:1819
+#: src/cli.c:1914
 #, c-format
 msgid "atmosphere-desktop plugin enable: error: no plugin named %s in %s\n"
 msgstr ""
 
-#: src/cli.c:1825
+#: src/cli.c:1920
 #, c-format
 msgid "Plugin %s is already enabled.\n"
 msgstr ""
 
-#: src/cli.c:1825
+#: src/cli.c:1920
 #, c-format
 msgid "Plugin %s is already disabled.\n"
 msgstr ""
 
-#: src/cli.c:1845
+#: src/cli.c:1940
 #, c-format
 msgid ""
 "Plugin %s enabled. Restart the daemon for this to take effect: systemctl --"
 "user restart atmosphere-desktop-daemon.service\n"
 msgstr ""
 
-#: src/cli.c:1847
+#: src/cli.c:1942
 #, c-format
 msgid ""
 "Plugin %s disabled. Restart the daemon for this to take effect: systemctl --"
 "user restart atmosphere-desktop-daemon.service\n"
 msgstr ""
 
-#: src/cli.c:1870
+#: src/cli.c:1965
 #, c-format
 msgid ""
 "usage: atmosphere-desktop [--plc-url PLC_URL] [--resolver-url RESOLVER_URL] "
 "[--ca-file CA_FILE] COMMAND ...\n"
 "commands: set, sync, status, unlink, login, logout, post, compose, open, "
-"notifications, plugin, daemon\n"
+"drafts, notifications, plugin, daemon\n"
 msgstr ""
 
-#: src/cli.c:1889
+#: src/cli.c:1984
 #, c-format
 msgid "atmosphere-desktop %s: error: %s\n"
 msgstr ""
 
-#: src/cli.c:1900 src/cli.c:2081
+#: src/cli.c:1995 src/cli.c:2215
 #, c-format
 msgid "atmosphere-desktop: error: %s\n"
 msgstr ""
 
-#: src/cli.c:1998 src/cli.c:2010 src/cli.c:2021 src/cli.c:2027 src/cli.c:2044
-#: src/cli.c:2060 src/cli.c:2066
-msgid "unrecognized arguments"
-msgstr ""
-
-#: src/cli.c:2021
-msgid "the following arguments are required: did"
-msgstr ""
-
-#: src/cli.c:2027
-msgid "the following arguments are required: uri"
-msgstr ""
-
-#: src/cli.c:2044 src/cli.c:2056
+#: src/cli.c:2111 src/cli.c:2178 src/cli.c:2190
 msgid "the following arguments are required: action"
 msgstr ""
 
-#: src/cli.c:2048
+#: src/cli.c:2113
+msgid "argument action: invalid choice (choose from list, show, discard, save)"
+msgstr ""
+
+#: src/cli.c:2118
+msgid "the following arguments are required: id"
+msgstr ""
+
+#: src/cli.c:2120 src/cli.c:2132 src/cli.c:2144 src/cli.c:2155 src/cli.c:2161
+#: src/cli.c:2178 src/cli.c:2194 src/cli.c:2200
+msgid "unrecognized arguments"
+msgstr ""
+
+#: src/cli.c:2122
+msgid "--text is only for drafts save"
+msgstr ""
+
+#: src/cli.c:2155
+msgid "the following arguments are required: did"
+msgstr ""
+
+#: src/cli.c:2161
+msgid "the following arguments are required: uri"
+msgstr ""
+
+#: src/cli.c:2182
 msgid ""
 "argument action: invalid choice (choose from on, off, check, status, enable, "
 "disable)"
 msgstr ""
 
-#: src/cli.c:2058
+#: src/cli.c:2192
 msgid "argument action: invalid choice (choose from list, enable, disable)"
 msgstr ""
 
-#: src/cli.c:2062
+#: src/cli.c:2196
 msgid "the following arguments are required: name"
 msgstr ""
 
-#: src/cli.c:2123
+#: src/cli.c:2257
 #, c-format
 msgid ""
 "\n"
@@ -370,7 +410,7 @@ msgid ""
 " at:// links and account search.\n"
 msgstr ""
 
-#: src/cli.c:2136
+#: src/cli.c:2270
 msgid "the following arguments are required: command"
 msgstr ""
 

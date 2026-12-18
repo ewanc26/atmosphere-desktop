@@ -170,6 +170,10 @@ atmosphere-desktop login [--app-password]  sign in with OAuth in your browser, o
 atmosphere-desktop logout                  sign out and remove it from the keyring
 atmosphere-desktop post "text" [-i IMG -a ALT]...   publish a post ("-" reads standard input)
 atmosphere-desktop compose [FILES...]      open the post window, optionally with files attached
+atmosphere-desktop drafts list             list the drafts saved on this machine, newest first
+atmosphere-desktop drafts show ID          show one draft's text, times and images
+atmosphere-desktop drafts save [--text T]  save a draft ("--text" or standard input) and print its ID
+atmosphere-desktop drafts discard ID       delete a draft
 atmosphere-desktop open <at://...>         open an at:// link (--print to just show the address)
 atmosphere-desktop publish-document --title T --site URI [--path P] [--confirm]
                                           # a standard.site document record, metadata only
@@ -334,6 +338,22 @@ Further settings live in `~/.config/atmosphere-desktop/config.json`:
 - The language is taken from your locale, or set with `--lang`.
 - Limits are checked first: 300 characters, four images, 2000 characters of
   alt text each.
+
+### Drafts
+
+`drafts save` keeps text on this machine for later, and `drafts list`,
+`drafts show ID` and `drafts discard ID` manage what is kept. Nothing is sent
+to the network: a draft is not posted until you post it. A draft is one JSON
+file per draft in `drafts/` under the state directory
+(`$XDG_STATE_HOME/atmosphere-desktop`, usually `~/.local/state/atmosphere-desktop`).
+The directory is mode 0700 and each file 0600, and a save replaces the file
+in one step, so a crash leaves the old draft intact. A draft that is readable
+by other users, or is a symbolic link, is not read; `list` skips it with a
+message. Drafts hold no credentials: the app password and tokens stay in the
+Secret Service. An image in a draft is stored as a path to the file you chose;
+the file is not copied, so a draft whose image is moved or deleted will not
+attach it. Drafts are not yet queued for retry or autosaved from the post
+window; see issue #18.
 
 ### Links and search
 

@@ -57,6 +57,7 @@ am_core = static_library('am_core',
     'src/atproto.c', 'src/atproto.h',
     'src/post.c', 'src/post.h',
     'src/document.c', 'src/document.h',
+    'src/draft.c', 'src/draft.h',
     'src/media.c', 'src/media.h',
     'src/composer.c', 'src/composer.h',
     'src/cli.c', 'src/cli.h', 'src/cli-internal.h',
@@ -85,6 +86,13 @@ test_document = executable('test_document', 'tests/c/test_document.c',
   include_directories: src_inc,
   dependencies: [glib_dep, gio_dep, wolfram_dep])
 test('C document', test_document)
+
+# The local draft store (draft.c): a scratch state directory per case, no network.
+test_draft = executable('test_draft', 'tests/c/test_draft.c',
+  link_with: am_core,
+  include_directories: src_inc,
+  dependencies: [glib_dep, gio_dep, json_glib_dep])
+test('C draft', test_draft, timeout: 120)
 
 # The Secret Service cases run on a private bus with a throwaway keyring: see
 # tests/c/private-bus.sh. They are never run against the login keyring.
