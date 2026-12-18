@@ -224,6 +224,167 @@ test_search_null_text_sends_nothing (void)
   am_fake_server_free (server);
 }
 
+#define POSTS_PATH "/xrpc/app.bsky.feed.searchPosts"
+
+/* A searchPosts reply: one full post, one with no text, and two that must be dropped (no
+ * author, and an author with no handle). */
+#define POSTS_JSON "{\"posts\":[" \
+  "{\"uri\":\"at://" DID "/app.bsky.feed.post/3kaaaaaaaaaaa\",\"cid\":\"bafyreiabc\"," \
+  "\"author\":{\"did\":\"" DID "\",\"handle\":\"alice.test\"}," \
+  "\"record\":{\"$type\":\"app.bsky.feed.post\",\"text\":\" Rust #rust \"}}," \
+  "{\"uri\":\"at://" DID "/app.bsky.feed.post/3kbbbbbbbbbbb\"," \
+  "\"author\":{\"did\":\"" DID "\",\"handle\":\"bob.test\"},\"record\":{}}," \
+  "{\"uri\":\"at://" DID "/app.bsky.feed.post/3kcccccccccccc\"}," \
+  "{\"uri\":\"at://" DID "/app.bsky.feed.post/3kdddddddddddd\",\"author\":{\"did\":\"" DID "\"}}]}"
+
+/* Hashtag terms: one word after the #. Anything else is not a hashtag search. */
+static void
+test_hashtag_query_from (void)
+{
+  gchar *tag;
+
+  tag = am_search_hashtag_query_from ("#rust");
+  g_assert_cmpstr (tag, ==, "rust");
+  g_free (tag);
+
+  tag = am_search_hashtag_query_from ("  #  rust\t");
+  g_assert_cmpstr (tag, ==, "rust");
+  g_free (tag);
+
+  tag = am_search_hashtag_query_from ("#Ünïcode");
+  g_assert_cmpstr (tag, ==, "Ünïcode");
+  g_free (tag);
+
+  g_assert_null (am_search_hashtag_query_from (NULL));
+  g_assert_null (am_search_hashtag_query_from (""));
+  g_assert_null (am_search_hashtag_query_from ("#"));
+  g_assert_null (am_search_hashtag_query_from ("#   "));
+  g_assert_null (am_search_hashtag_query_from ("##rust"));
+  g_assert_null (am_search_hashtag_query_from ("#rust lang"));
+  g_assert_null (am_search_hashtag_query_from ("rust"));
+  g_assert_null (am_search_hashtag_query_from ("@rust"));
+  g_assert_null (am_search_hashtag_query_from ("\xff#rust"));
+}
+
+/* Only @ text reaches the typeahead and only # text reaches searchPosts; neither gate ever
+ * accepts the other's prefix, and unprefixed text reaches neither. */
+static void
+test_unprefixed_queries_are_never_sent (void)
+{
+  static const gchar *const unprefixed[] = { "rust", "alice", "tag rust", "a#b", "#", "", "  " };
+  AmFakeServer *server = am_fake_server_new (NULL, NULL);
+  AmSearcher *searcher = searcher_for (server);
+
+  for (gsize i = 0; i < G_N_ELEMENTS (unprefixed); i++)
+    {
+      g_autofree gchar *mention = am_search_query_from (unprefixed[i]);
+      g_autofree gchar *tag = am_search_hashtag_query_from (unprefixed[i]);
+
+      g_assert_null (mention);
+      g_assert_null (tag);
+    }
+  g_assert_null (am_search_query_from ("#rust"));
+  g_assert_null (am_search_query_from_strv ((const gchar *const[]) { "#rust", NULL }));
+  g_assert_null (am_search_hashtag_query_from ("@rust"));
+  g_assert_null (am_search_hashtag_query_from_strv ((const gchar *const[]) { "@rust", NULL }));
+
+  /* Nothing passed the gates, so nothing was sent. */
+  g_assert_cmpuint (am_fake_server_count (server), ==, 0);
+
+  am_searcher_free (searcher);
+  am_fake_server_free (server);
+}
+
+/* The hashtag request goes to searchPosts as "#tag", and only posts with a uri and an
+ * author handle are kept. */
+static void
+test_search_posts_request_and_filter (void)
+{
+  AmFakeServer *server = am_fake_server_new (NULL, NULL);
+  AmSearcher *searcher = searcher_for (server);
+  GPtrArray *posts;
+  GVariant *post;
+  GError *error = NULL;
+  const AmFakeRequest *request;
+  const gchar *value = NULL;
+
+  am_fake_server_queue (server, 200, NULL, POSTS_JSON);
+  posts = am_searcher_search_posts (searcher, "rust", &error);
+  g_assert_no_error (error);
+
+  g_assert_cmpuint (am_fake_server_count (server), ==, 1);
+  request = am_fake_server_request (server, 0);
+  g_assert_cmpstr (request->method, ==, "GET");
+  g_assert_cmpstr (request->target, ==, POSTS_PATH "?q=%23rust&limit=8");
+
+  g_assert_cmpuint (posts->len, ==, 2);
+  post = g_ptr_array_index (posts, 0);
+  g_assert_true (g_variant_lookup (post, "uri", "&s", &value));
+  g_assert_cmpstr (value, ==, "at://" DID "/app.bsky.feed.post/3kaaaaaaaaaaa");
+  g_assert_true (g_variant_lookup (post, "handle", "&s", &value));
+  g_assert_cmpstr (value, ==, "alice.test");
+  g_assert_true (g_variant_lookup (post, "text", "&s", &value));
+  g_assert_cmpstr (value, ==, " Rust #rust ");
+
+  post = g_ptr_array_index (posts, 1);
+  g_assert_true (g_variant_lookup (post, "text", "&s", &value));
+  g_assert_cmpstr (value, ==, "");
+
+  /* Hashtag posts are not kept as actors. */
+  g_assert_null (am_searcher_lookup (searcher, DID));
+
+  g_ptr_array_unref (posts);
+  am_searcher_free (searcher);
+  am_fake_server_free (server);
+}
+
+/* As the typeahead: offline, a refusal and an unreadable reply are no posts and no error. */
+static void
+test_search_posts_failures_are_empty (void)
+{
+  AmFakeServer *server = am_fake_server_new (NULL, NULL);
+  AmSearcher *searcher = searcher_for (server);
+  GError *error = NULL;
+  GPtrArray *posts;
+
+  am_fake_server_queue (server, 500, NULL, "{\"error\":\"InternalServerError\"}");
+  posts = am_searcher_search_posts (searcher, "rust", &error);
+  g_assert_no_error (error);
+  g_assert_cmpuint (posts->len, ==, 0);
+  g_ptr_array_unref (posts);
+
+  am_fake_server_queue (server, 200, NULL, "not json");
+  posts = am_searcher_search_posts (searcher, "rust", &error);
+  g_assert_no_error (error);
+  g_assert_cmpuint (posts->len, ==, 0);
+  g_ptr_array_unref (posts);
+
+  am_fake_server_queue (server, 200, NULL, "{\"posts\":{\"uri\":\"x\"}}");
+  posts = am_searcher_search_posts (searcher, "rust", &error);
+  g_assert_no_error (error);
+  g_assert_cmpuint (posts->len, ==, 0);
+  g_ptr_array_unref (posts);
+
+  am_searcher_free (searcher);
+  am_fake_server_free (server);
+}
+
+static void
+test_search_posts_null_tag_sends_nothing (void)
+{
+  AmFakeServer *server = am_fake_server_new (NULL, NULL);
+  AmSearcher *searcher = searcher_for (server);
+  GError *error = NULL;
+
+  g_assert_null (am_searcher_search_posts (searcher, NULL, &error));
+  g_assert_error (error, AM_ERROR, AM_ERROR_INVALID_INPUT);
+  g_clear_error (&error);
+  g_assert_cmpuint (am_fake_server_count (server), ==, 0);
+
+  am_searcher_free (searcher);
+  am_fake_server_free (server);
+}
+
 static void
 test_title_and_subtitle (void)
 {
@@ -466,6 +627,11 @@ main (int argc, char **argv)
   g_test_add_func ("/search/search/request-and-filter", test_search_request_and_filter);
   g_test_add_func ("/search/search/failures-are-empty", test_search_failures_are_empty);
   g_test_add_func ("/search/search/null-text-sends-nothing", test_search_null_text_sends_nothing);
+  g_test_add_func ("/search/hashtag/query-from", test_hashtag_query_from);
+  g_test_add_func ("/search/hashtag/unprefixed-never-sent", test_unprefixed_queries_are_never_sent);
+  g_test_add_func ("/search/posts/request-and-filter", test_search_posts_request_and_filter);
+  g_test_add_func ("/search/posts/failures-are-empty", test_search_posts_failures_are_empty);
+  g_test_add_func ("/search/posts/null-tag-sends-nothing", test_search_posts_null_tag_sends_nothing);
   g_test_add_func ("/search/title-and-subtitle", test_title_and_subtitle);
   g_test_add_func ("/search/introspection-names", test_introspection_names);
   g_test_add_func ("/search/dbus/private-bus-gate", test_private_bus_gate);

@@ -8,6 +8,7 @@ is in `meson.build` and printed by
 
 ### Added
 
+- Hashtag search in desktop search (#14, phase 1). Type `#` and a single tag in GNOME's Activities search or KRunner to list public posts for that hashtag from `app.bsky.feed.searchPosts` on the search host (`AM_SEARCH_DEFAULT_URL`). Each post opens at its web address. Only the tag is sent, as `#tag`; an unprefixed query, and a query with a space in the tag, is still sent nowhere. `@` stays on the account typeahead. Tests are in `tests/c/test_search.c`.
 - Publish a standard.site document record, metadata only (#9): `atmosphere-desktop publish-document --title T --site URI [--path P]` shows the metadata, and writes the record only with `--confirm`. No body text is uploaded: the lexicon has no body field libwolfram defines.
 - standard.site documents open at their canonical web address (#9): an `at://` link to a `site.standard.document`, from the desktop or `atmosphere-desktop open`, reads its site or publication address and opens that. If the record or its author cannot be resolved, the record viewer opens as before.
 - Labeler header on notification queries (#53). The notification query sends `atproto-accept-labelers` with the labelers you subscribe to, so the server applies their labels. App-password sessions only: an OAuth session keeps its own client, without the header.
