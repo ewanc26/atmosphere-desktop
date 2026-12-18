@@ -12,8 +12,13 @@ trap 'rm -rf "$tmp"' EXIT
 
 cp "$pot" "$tmp/committed.pot"
 (cd "$build" && "$meson" compile atmosphere-desktop-pot) >/dev/null
-grep -v '^"POT-Creation-Date:' "$tmp/committed.pot" > "$tmp/committed"
-grep -v '^"POT-Creation-Date:' "$pot" > "$tmp/fresh"
+# Both sides are normalised with msgcat --no-wrap: xgettext versions wrap long msgids at
+# different columns, and the content must match, not the line breaks.
+norm () {
+  msgcat --no-wrap -o - "$1" | grep -v '^"POT-Creation-Date:'
+}
+norm "$tmp/committed.pot" > "$tmp/committed"
+norm "$pot" > "$tmp/fresh"
 if diff -u "$tmp/committed" "$tmp/fresh"; then
   # Up to date: put the committed file back so the check leaves the tree as it found it.
   cp "$tmp/committed.pot" "$pot"
