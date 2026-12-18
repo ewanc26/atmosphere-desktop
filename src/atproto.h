@@ -59,6 +59,12 @@ gchar *am_atproto_verified_handle (AmAtprotoClient *client, const AmAtprotoIdent
  * caller clears it with am_atproto_profile_clear. */
 gboolean am_atproto_profile (AmAtprotoClient *client, const AmAtprotoIdentity *identity, AmAtprotoProfile *profile, GError **error);
 
+/* The web address of a standard.site document at an at:// URI: its site (or the publication it
+ * names) plus its path. Returns a new string, or NULL with no error when the record has no
+ * canonical address, so the caller falls back to the record viewer. */
+gchar *am_atproto_document_web_url (AmAtprotoClient *client, const AmAtprotoIdentity *identity, const gchar *uri,
+                                     GError **error);
+
 /* Download the avatar bytes for a profile (avatar). */
 GBytes *am_atproto_avatar (AmAtprotoClient *client, const AmAtprotoProfile *profile, GError **error);
 

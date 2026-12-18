@@ -336,6 +336,34 @@ test_profile_fields (Fixture *f, gconstpointer unused)
 }
 
 static void
+test_document_web_url_joins_site_and_path (Fixture *f, gconstpointer unused)
+{
+  g_autofree gchar *url = NULL;
+  GError *error = NULL;
+  g_autofree gchar *uri = g_strdup_printf ("at://%s/site.standard.document/3kabc", DID);
+
+  (void) unused;
+  route_set (f, GETREC_PATH, 200,
+             "{\"value\":{\"site\":\"https://blog.example.com/\",\"path\":\"/hello\","
+             "\"title\":\"Hello\",\"publishedAt\":\"2026-12-18T00:00:00Z\"}}");
+  url = am_atproto_document_web_url (f->client, &f->ident, uri, &error);
+  ASSERT_OK (url != NULL ? TRUE : FALSE, error);
+  g_assert_cmpstr (url, ==, "https://blog.example.com/hello");
+}
+
+static void
+test_document_without_site_has_no_web_url (Fixture *f, gconstpointer unused)
+{
+  GError *error = NULL;
+  g_autofree gchar *uri = g_strdup_printf ("at://%s/site.standard.document/3kabc", DID);
+
+  (void) unused;
+  route_set (f, GETREC_PATH, 200, "{\"value\":{\"title\":\"No site\",\"publishedAt\":\"2026-12-18T00:00:00Z\"}}");
+  g_assert_null (am_atproto_document_web_url (f->client, &f->ident, uri, &error));
+  g_assert_null (error);
+}
+
+static void
 test_legacy_blob_cid_is_read (Fixture *f, gconstpointer unused)
 {
   AmAtprotoProfile profile = { { NULL, NULL, NULL }, NULL, NULL, NULL };
@@ -990,6 +1018,8 @@ main (int argc, char **argv)
   ADD ("profile/null-and-missing-fields", test_null_and_missing_profile_fields);
   ADD ("resolve/null-and-missing-fields", test_null_and_missing_did_fields);
   ADD ("profile/legacy-blob-cid", test_legacy_blob_cid_is_read);
+  ADD ("document/web-url-joins-site-and-path", test_document_web_url_joins_site_and_path);
+  ADD ("document/without-site-has-no-web-url", test_document_without_site_has_no_web_url);
   ADD ("profile/wrong-types-ignored", test_wrong_types_are_ignored);
   ADD ("profile/non-object-json-lasting", test_non_object_json_is_lasting);
   ADD ("profile/no-record-active-account", test_no_profile_record_on_active_account);
