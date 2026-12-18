@@ -22,6 +22,7 @@
             packages = with pkgs; [
               meson
               ninja
+              gettext
               glib
               json-glib
               gdk-pixbuf

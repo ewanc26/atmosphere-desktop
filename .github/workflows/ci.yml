@@ -21,5 +21,5 @@ jobs:
       - uses: ./.github/actions/libwolfram
         with:
           ref: ${{ env.WOLFRAM_REF }}
-      - run: sudo apt-get update && sudo apt-get install -y meson ninja-build libglib2.0-dev libsecret-1-dev libjson-glib-dev libgdk-pixbuf-2.0-dev glib-networking dbus-daemon gnome-keyring
+      - run: sudo apt-get update && sudo apt-get install -y meson ninja-build gettext libglib2.0-dev libsecret-1-dev libjson-glib-dev libgdk-pixbuf-2.0-dev glib-networking dbus-daemon gnome-keyring
       - run: make check

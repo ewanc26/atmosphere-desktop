@@ -1,0 +1,121 @@
+# Scottish Gaelic translation of atmosphere-desktop.
+# Copyright (C) 2026 Ewan Croft
+# This file is distributed under the same licence as atmosphere-desktop.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: atmosphere-desktop\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-18 16:29+0000\n"
+"PO-Revision-Date: 2026-12-18 00:00+0000\n"
+"Last-Translator: Ewan Croft\n"
+"Language-Team: Scottish Gaelic\n"
+"Language: gd\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=4; plural=(n==1 || n==11) ? 0 : (n==2 || n==12) ? 1 : "
+"(n>2 && n<20) ? 2 : 3;\n"
+
+#: src/composer.c:294
+#, fuzzy, c-format
+msgid "Not posted: %s"
+msgstr "Cha deach a foillseachadh: %s"
+
+#: src/composer.c:307
+#, fuzzy, c-format
+msgid "Posted: %s"
+msgstr "Chaidh a foillseachadh: %s"
+
+#: src/composer.c:374
+#, fuzzy
+msgid "Posting…"
+msgstr "A’ foillseachadh…"
+
+#: src/composer.c:439
+msgid "Cancel"
+msgstr "Sguir dheth"
+
+#: src/composer.c:440
+msgid "Post"
+msgstr "Foillsich"
+
+#: src/composer.c:445
+msgid "New post"
+msgstr "Post ùr"
+
+#: src/composer.c:470
+#, fuzzy, c-format
+msgid "Describe %s (alt text)"
+msgstr "Mìnich %s (teacsa malairteach)"
+
+#: src/composer.c:491
+#, c-format
+msgid "Only the first %u image can be posted."
+msgid_plural "Only the first %u images can be posted."
+msgstr[0] ""
+msgstr[1] ""
+msgstr[2] ""
+msgstr[3] ""
+
+#: src/composer.c:563
+msgid "the post window needs GTK 4, which this build does not include"
+msgstr ""
+
+#: src/notify.c:29
+msgid "liked your post"
+msgstr ""
+
+#: src/notify.c:30
+msgid "reposted your post"
+msgstr ""
+
+#: src/notify.c:31
+#, fuzzy
+msgid "followed you"
+msgstr "lean thu ort"
+
+#: src/notify.c:32
+msgid "mentioned you"
+msgstr ""
+
+#: src/notify.c:33
+msgid "replied to you"
+msgstr ""
+
+#: src/notify.c:34
+msgid "quoted your post"
+msgstr ""
+
+#: src/notify.c:35
+msgid "joined via your starter pack"
+msgstr ""
+
+#: src/notify.c:36
+msgid "liked your repost"
+msgstr ""
+
+#: src/notify.c:37
+msgid "reposted your repost"
+msgstr ""
+
+#: src/notify.c:38
+msgid "verified your account"
+msgstr ""
+
+#: src/notify.c:39
+msgid "removed your verification"
+msgstr ""
+
+#: src/notify.c:40
+msgid "posted"
+msgstr ""
+
+#: src/notify.c:853
+#, fuzzy, c-format
+msgid "%d new notification"
+msgid_plural "%d new notifications"
+msgstr[0] "%d bhrath ùr"
+msgstr[1] "%d bhrath ùr"
+msgstr[2] "%d brathan ùra"
+msgstr[3] "%d brath ùr"

@@ -2,6 +2,7 @@
 
 #include <string.h>
 
+#include <glib/gi18n.h>
 #include <glib/gstdio.h>
 
 #ifdef AM_HAVE_GTK4
@@ -290,7 +291,7 @@ post_done (gpointer data)
   state->posting = FALSE;
   if (result->message != NULL)
     {
-      gchar *shown = g_strconcat ("Not posted: ", result->message, NULL);
+      gchar *shown = g_strdup_printf (_("Not posted: %s"), result->message);
 
       gtk_label_set_text (GTK_LABEL (state->status), shown);
       gtk_widget_set_sensitive (state->send, TRUE);
@@ -303,7 +304,7 @@ post_done (gpointer data)
 
       if (shown == NULL)
         shown = g_strdup (result->uri);
-      line = g_strconcat ("Posted: ", shown, NULL);
+      line = g_strdup_printf (_("Posted: %s"), shown);
       gtk_label_set_text (GTK_LABEL (state->status), line);
       state->result = 0;
       g_timeout_add_seconds (CLOSE_DELAY_SECONDS, close_window, g_object_ref (state->window));
@@ -370,7 +371,7 @@ on_post_clicked (GtkButton *button, gpointer data)
   (void) button;
   state->posting = TRUE;
   gtk_widget_set_sensitive (state->send, FALSE);
-  gtk_label_set_text (GTK_LABEL (state->status), "Posting\xe2\x80\xa6");
+  gtk_label_set_text (GTK_LABEL (state->status), _("Posting\xe2\x80\xa6"));
 
   job->state = state;
   job->publish = state->publish;
@@ -435,13 +436,13 @@ on_activate (GtkApplication *app, gpointer data)
   GtkWidget *frame = gtk_scrolled_window_new ();
   GtkWidget *bar = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
   GtkWidget *count = gtk_label_new (NULL);
-  GtkWidget *cancel = gtk_button_new_with_label ("Cancel");
-  GtkWidget *send = gtk_button_new_with_label ("Post");
+  GtkWidget *cancel = gtk_button_new_with_label (_("Cancel"));
+  GtkWidget *send = gtk_button_new_with_label (_("Post"));
   GtkWidget *status = gtk_label_new (NULL);
   GtkTextBuffer *buffer;
   guint i, visible;
 
-  gtk_window_set_title (GTK_WINDOW (window), "New post");
+  gtk_window_set_title (GTK_WINDOW (window), _("New post"));
   gtk_window_set_default_size (GTK_WINDOW (window), 480, 360);
   gtk_widget_set_margin_top (box, 12);
   gtk_widget_set_margin_bottom (box, 12);
@@ -466,7 +467,7 @@ on_activate (GtkApplication *app, gpointer data)
     {
       const gchar *path = state->images->pdata[i];
       gchar *base = g_path_get_basename (path);
-      gchar *placeholder = g_strdup_printf ("Describe %s (alt text)", base);
+      gchar *placeholder = g_strdup_printf (_("Describe %s (alt text)"), base);
       GtkWidget *row = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
       GtkWidget *picture = thumbnail (path);
       GtkWidget *entry = gtk_entry_new ();
@@ -487,7 +488,9 @@ on_activate (GtkApplication *app, gpointer data)
     }
   if (state->images->len > visible)
     {
-      gchar *note = g_strdup_printf ("Only the first %u images can be posted.", visible);
+      gchar *note = g_strdup_printf (ngettext ("Only the first %u image can be posted.",
+                                               "Only the first %u images can be posted.", visible),
+                                     visible);
       GtkWidget *label = gtk_label_new (note);
 
       gtk_label_set_xalign (GTK_LABEL (label), 0.0);
@@ -557,7 +560,7 @@ am_composer_run (AmComposerPublishFunc publish, gpointer publish_data, const gch
 {
   (void) publish; (void) publish_data; (void) paths; (void) text; (void) web_url; (void) web_url_data;
   g_set_error_literal (error, AM_ERROR, AM_ERROR_UNAVAILABLE,
-                       "the post window needs GTK 4, which this build does not include");
+                       _("the post window needs GTK 4, which this build does not include"));
   return 1;
 }
 
