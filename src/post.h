@@ -51,4 +51,10 @@ gboolean am_post_validate (const gchar *text, GPtrArray *images, GError **error)
 gchar *am_post_publish (AmSession *session, AmAtprotoClient *client, const gchar *text, GPtrArray *images,
                         gchar **langs, GVariant *reply_to, GError **error);
 
+/* Text-only post under a fixed record key (rkey), as the offline queue sends it (queue.h): the same
+ * facets, langs and limits as am_post_publish. A second create with the same rkey is refused by the
+ * server, so a retry cannot post twice. */
+gchar *am_post_publish_keyed (AmSession *session, AmAtprotoClient *client, const gchar *text, gchar **langs,
+                              const gchar *rkey, GError **error);
+
 G_END_DECLS

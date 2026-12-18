@@ -480,9 +480,9 @@ upload_image (AmSession *session, GBytes *data, const gchar *mime, const gchar *
   return g_variant_ref_sink (g_variant_builder_end (&b));
 }
 
-gchar *
-am_post_publish (AmSession *session, AmAtprotoClient *client, const gchar *text, GPtrArray *images,
-                 gchar **langs, GVariant *reply_to, GError **error)
+static gchar *
+publish_record (AmSession *session, AmAtprotoClient *client, const gchar *text, GPtrArray *images,
+                gchar **langs, GVariant *reply_to, const gchar *rkey, GError **error)
 {
   gchar *clean = g_utf8_normalize (text, -1, G_NORMALIZE_NFC);
   gchar *trimmed = strip_text (clean);
@@ -586,6 +586,9 @@ am_post_publish (AmSession *session, AmAtprotoClient *client, const gchar *text,
   g_variant_builder_init (&body, G_VARIANT_TYPE ("a{sv}"));
   g_variant_builder_add (&body, "{sv}", "repo", g_variant_new_string (am_session_did (session)));
   g_variant_builder_add (&body, "{sv}", "collection", g_variant_new_string (POST_COLLECTION));
+  /* A fixed record key makes a retry of the same post fail on the server, not post twice. */
+  if (rkey != NULL)
+    g_variant_builder_add (&body, "{sv}", "rkey", g_variant_new_string (rkey));
   g_variant_builder_add (&body, "{sv}", "record", g_variant_builder_end (&record));
   record_open = FALSE;
   out_value = g_variant_ref_sink (g_variant_builder_end (&body));
@@ -621,4 +624,18 @@ out:
     g_strfreev (use_langs);
   g_free (trimmed);
   return uri;
+}
+
+gchar *
+am_post_publish (AmSession *session, AmAtprotoClient *client, const gchar *text, GPtrArray *images,
+                 gchar **langs, GVariant *reply_to, GError **error)
+{
+  return publish_record (session, client, text, images, langs, reply_to, NULL, error);
+}
+
+gchar *
+am_post_publish_keyed (AmSession *session, AmAtprotoClient *client, const gchar *text, gchar **langs,
+                       const gchar *rkey, GError **error)
+{
+  return publish_record (session, client, text, NULL, langs, NULL, rkey, error);
 }
