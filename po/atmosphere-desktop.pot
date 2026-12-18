@@ -1,0 +1,116 @@
+# SOME DESCRIPTIVE TITLE.
+# Copyright (C) YEAR THE PACKAGE'S COPYRIGHT HOLDER
+# This file is distributed under the same license as the atmosphere-desktop package.
+# FIRST AUTHOR <EMAIL@ADDRESS>, YEAR.
+#
+#, fuzzy
+msgid ""
+msgstr ""
+"Project-Id-Version: atmosphere-desktop\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-18 16:29+0000\n"
+"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language-Team: LANGUAGE <LL@li.org>\n"
+"Language: \n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=INTEGER; plural=EXPRESSION;\n"
+
+#: src/composer.c:294
+#, c-format
+msgid "Not posted: %s"
+msgstr ""
+
+#: src/composer.c:307
+#, c-format
+msgid "Posted: %s"
+msgstr ""
+
+#: src/composer.c:374
+msgid "Posting…"
+msgstr ""
+
+#: src/composer.c:439
+msgid "Cancel"
+msgstr ""
+
+#: src/composer.c:440
+msgid "Post"
+msgstr ""
+
+#: src/composer.c:445
+msgid "New post"
+msgstr ""
+
+#: src/composer.c:470
+#, c-format
+msgid "Describe %s (alt text)"
+msgstr ""
+
+#: src/composer.c:491
+#, c-format
+msgid "Only the first %u image can be posted."
+msgid_plural "Only the first %u images can be posted."
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/composer.c:563
+msgid "the post window needs GTK 4, which this build does not include"
+msgstr ""
+
+#: src/notify.c:29
+msgid "liked your post"
+msgstr ""
+
+#: src/notify.c:30
+msgid "reposted your post"
+msgstr ""
+
+#: src/notify.c:31
+msgid "followed you"
+msgstr ""
+
+#: src/notify.c:32
+msgid "mentioned you"
+msgstr ""
+
+#: src/notify.c:33
+msgid "replied to you"
+msgstr ""
+
+#: src/notify.c:34
+msgid "quoted your post"
+msgstr ""
+
+#: src/notify.c:35
+msgid "joined via your starter pack"
+msgstr ""
+
+#: src/notify.c:36
+msgid "liked your repost"
+msgstr ""
+
+#: src/notify.c:37
+msgid "reposted your repost"
+msgstr ""
+
+#: src/notify.c:38
+msgid "verified your account"
+msgstr ""
+
+#: src/notify.c:39
+msgid "removed your verification"
+msgstr ""
+
+#: src/notify.c:40
+msgid "posted"
+msgstr ""
+
+#: src/notify.c:853
+#, c-format
+msgid "%d new notification"
+msgid_plural "%d new notifications"
+msgstr[0] ""
+msgstr[1] ""

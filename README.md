@@ -484,6 +484,40 @@ make check            # the C unit tests, then the same tests under AddressSanit
 sandbox account, and `interact.py` makes one sandbox account notify another.
 See `tests/e2e/README.md`.
 
+### Translations
+
+Source strings are English (en-GB). The post window and the notification texts
+are translated with gettext; Scottish Gaelic (`gd`) is the first language. The
+catalogues are `po/*.po`, the template is `po/atmosphere-desktop.pot`, the
+sources that contain strings are listed in `po/POTFILES`, and the languages in
+`po/LINGUAS`. `make install` puts the compiled catalogues under `share/locale`
+in the prefix. A run from a source checkout can read catalogues from another
+directory set in `ATMOSPHERE_DESKTOP_LOCALEDIR`, laid out as
+`LANG/LC_MESSAGES/atmosphere-desktop.mo`. Messages follow your locale (`LANG`
+or `LC_MESSAGES`). `LANGUAGE` is a preference list that is used only with an
+installed locale such as `en_GB.UTF-8`, not with `C` or `C.UTF-8`, so
+`LANGUAGE=gd LANG=en_GB.UTF-8` shows Scottish Gaelic where it is translated.
+
+To add a language, for example `fr`:
+
+```sh
+echo fr >> po/LINGUAS                              # then keep the list sorted
+meson setup builddir && meson compile -C builddir atmosphere-desktop-pot
+cp po/atmosphere-desktop.pot po/fr.po               # or msginit with --locale=fr
+# translate po/fr.po, then check it:
+msgfmt --check --output-file=/dev/null po/fr.po
+```
+
+Set the `Plural-Forms` header for the language. A string you are unsure of
+can be marked `fuzzy`; gettext then falls back to English for it.
+
+When a string changes or is added in the source, run
+`meson compile -C builddir atmosphere-desktop-update-po` to merge the template
+into every `.po` file. `make check` fails if the template is out of date
+(`meson compile atmosphere-desktop-pot`) or a `.po` file does not compile.
+Translations are kept as files in this repository, through pull requests; no
+hosted service is used yet.
+
 ## Support
 
 If you find this project useful, consider supporting its development:

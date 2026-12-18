@@ -5,6 +5,12 @@ project('atmosphere-desktop', 'c',
   meson_version: '>= 1.1',
   default_options: ['c_std=c11', 'warning_level=3'])
 
+# Translations: po/ holds the template, the LINGUAS list and one .po per language.
+# The message catalogues are installed under the localedir (per prefix, usually share/locale).
+add_project_arguments('-DGETTEXT_PACKAGE="' + meson.project_name() + '"', language: 'c')
+add_project_arguments('-DAM_LOCALEDIR="' + get_option('prefix') / get_option('localedir') + '"', language: 'c')
+subdir('po')
+
 glib_dep = dependency('glib-2.0', version: '>= 2.74')
 gio_dep = dependency('gio-2.0', version: '>= 2.74')
 # libwolfram is a hard requirement, so the build refuses to run without it.
@@ -264,6 +270,16 @@ test_plugin_cli = executable('test_plugin_cli', 'tests/c/test_plugin_cli.c',
   include_directories: src_inc,
   dependencies: composer_deps)
 test('C plugin cli', test_plugin_cli, timeout: 120)
+
+# The po/ checks: every .po must compile with msgfmt --check, and po/atmosphere-desktop.pot must match
+# what `meson compile atmosphere-desktop-pot` extracts (its POT-Creation-Date line aside).
+msgfmt_prog = find_program('msgfmt')
+test('po files compile', find_program('tests/po/check-po.sh'),
+  args: [meson.project_source_root(), msgfmt_prog.full_path()],
+  timeout: 60)
+test('pot up to date', find_program('tests/po/check-pot.sh'),
+  args: [meson.project_source_root(), meson.project_build_root(), find_program('meson').full_path()],
+  timeout: 300)
 
 # The program. install_rpath is the RUNPATH that the copy in BINDIR keeps: make install
 # copies the binary and does not relink it, so units and desktop actions (which do not

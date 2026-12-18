@@ -10,6 +10,7 @@
 #include <sys/file.h>
 #include <unistd.h>
 #include <gio/gio.h>
+#include <glib/gi18n.h>
 #include <json-glib/json-glib.h>
 #include <wolfram/actor_prefs_typed.h>
 #include <wolfram/moderation.h>
@@ -23,20 +24,20 @@
 #define DBUS_NOTIFY_TIMEOUT_MS 10000
 #define REQUEST_LIMIT 50          /* listNotifications limit=50 */
 
-/* Reason text, as REASONS. */
+/* Reason text, as REASONS. The text is translated where it is shown (reason_text). */
 static const struct { const gchar *reason; const gchar *text; } REASONS[] = {
-  {"like", "liked your post"},
-  {"repost", "reposted your post"},
-  {"follow", "followed you"},
-  {"mention", "mentioned you"},
-  {"reply", "replied to you"},
-  {"quote", "quoted your post"},
-  {"starterpack-joined", "joined via your starter pack"},
-  {"like-via-repost", "liked your repost"},
-  {"repost-via-repost", "reposted your repost"},
-  {"verified", "verified your account"},
-  {"unverified", "removed your verification"},
-  {"subscribed-post", "posted"},
+  {"like", N_("liked your post")},
+  {"repost", N_("reposted your post")},
+  {"follow", N_("followed you")},
+  {"mention", N_("mentioned you")},
+  {"reply", N_("replied to you")},
+  {"quote", N_("quoted your post")},
+  {"starterpack-joined", N_("joined via your starter pack")},
+  {"like-via-repost", N_("liked your repost")},
+  {"repost-via-repost", N_("reposted your repost")},
+  {"verified", N_("verified your account")},
+  {"unverified", N_("removed your verification")},
+  {"subscribed-post", N_("posted")},
 };
 
 /* User-facing notification types (config keys) and the reasons they cover (TYPE_REASONS). */
@@ -134,7 +135,7 @@ reason_text (const gchar *reason)
 
   for (i = 0; i < G_N_ELEMENTS (REASONS); i++)
     if (strcmp (reason, REASONS[i].reason) == 0)
-      return REASONS[i].text;
+      return _(REASONS[i].text);
   return reason;
 }
 
@@ -849,7 +850,8 @@ am_notify_summary_item (const GPtrArray *items, const gchar *web_client, gint co
       base[--n] = '\0';
   }
   last = items->pdata[items->len - 1];
-  item->summary = g_strdup_printf ("%d new notifications", count);
+  item->summary = g_strdup_printf (ngettext ("%d new notification", "%d new notifications", (gulong) count),
+                                   count);
   item->body = g_string_free (body, FALSE);
   item->url = g_strconcat (base, "/notifications", NULL);
   item->indexed_at = g_strdup (last->indexed_at);
