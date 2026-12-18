@@ -1,3 +1,4 @@
+#define _DEFAULT_SOURCE  /* lstat (publish-file) is POSIX, not C11 */
 #include "cli.h"
 
 #include <errno.h>
