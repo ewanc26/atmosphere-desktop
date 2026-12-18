@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: atmosphere-desktop\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-18 18:12+0000\n"
+"POT-Creation-Date: 2026-12-18 18:18+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -464,90 +464,94 @@ msgstr[1] ""
 msgid "Could not read the queue: %s"
 msgstr ""
 
-#: src/composer.c:417
+#: src/composer.c:405
+msgid "Wait for the queue to be sent, then close the window."
+msgstr ""
+
+#: src/composer.c:423
 #, c-format
 msgid "Could not discard the draft: %s"
 msgstr ""
 
-#: src/composer.c:428
+#: src/composer.c:434
 msgid "The restored draft was discarded."
 msgstr ""
 
-#: src/composer.c:462
+#: src/composer.c:468
 #, c-format
 msgid "Not posted: %s"
 msgstr ""
 
-#: src/composer.c:475
+#: src/composer.c:481
 #, c-format
 msgid "Posted: %s"
 msgstr ""
 
-#: src/composer.c:544
+#: src/composer.c:550
 msgid "Posting…"
 msgstr ""
 
-#: src/composer.c:573
+#: src/composer.c:579
 #, c-format
 msgid "Not sent: %s"
 msgstr ""
 
-#: src/composer.c:575
+#: src/composer.c:581
 msgid ""
 "Stopped at an authentication failure; the rest stay queued. Sign in again, "
 "then send the queue again."
 msgstr ""
 
-#: src/composer.c:578
+#: src/composer.c:584
 #, c-format
 msgid "Sent %u, kept %u for a later retry, refused %u."
 msgstr ""
 
-#: src/composer.c:598
+#: src/composer.c:604
 msgid "the queue could not be sent"
 msgstr ""
 
-#: src/composer.c:615
+#: src/composer.c:621
 msgid "Sending the queue…"
 msgstr ""
 
-#: src/composer.c:671
+#: src/composer.c:677
 msgid "Cancel"
 msgstr ""
 
-#: src/composer.c:672
+#: src/composer.c:678
 msgid "Post"
 msgstr ""
 
-#: src/composer.c:673
+#: src/composer.c:679
 msgid "Discard draft"
 msgstr ""
 
-#: src/composer.c:678
+#: src/composer.c:684
 msgid "New post"
 msgstr ""
 
-#: src/composer.c:703
+#: src/composer.c:709
 #, c-format
 msgid "Describe %s (alt text)"
 msgstr ""
 
-#: src/composer.c:724
+#: src/composer.c:730
 #, c-format
 msgid "Only the first %u image can be posted."
 msgid_plural "Only the first %u images can be posted."
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/composer.c:753
+#: src/composer.c:759
 msgid "Send queued posts"
 msgstr ""
 
-#: src/composer.c:766
+#: src/composer.c:772
 msgid "Restored your unsent draft."
 msgstr ""
 
-#: src/composer.c:861
+#: src/composer.c:867
 msgid "the post window needs GTK 4, which this build does not include"
 msgstr ""
 
