@@ -174,6 +174,9 @@ atmosphere-desktop drafts list             list the drafts saved on this machine
 atmosphere-desktop drafts show ID          show one draft's text, times and images
 atmosphere-desktop drafts save [--text T]  save a draft ("--text" or standard input) and print its ID
 atmosphere-desktop drafts discard ID       delete a draft
+atmosphere-desktop queue list               list posts waiting in the offline queue, and any refused ones
+atmosphere-desktop queue flush              send the queued posts now, oldest first (the only way they are sent)
+atmosphere-desktop queue discard ID         remove a queued post without sending it
 atmosphere-desktop open <at://...>         open an at:// link (--print to just show the address)
 atmosphere-desktop publish-document --title T --site URI [--path P] [--confirm]
                                           # a standard.site document record, metadata only
@@ -352,8 +355,41 @@ by other users, or is a symbolic link, is not read; `list` skips it with a
 message. Drafts hold no credentials: the app password and tokens stay in the
 Secret Service. An image in a draft is stored as a path to the file you chose;
 the file is not copied, so a draft whose image is moved or deleted will not
-attach it. Drafts are not yet queued for retry or autosaved from the post
-window; see issue #18.
+attach it. Drafts are not yet autosaved from the post window; see issue #18.
+
+### Offline queue
+
+A text-only `post` that fails because you are offline, or the server is busy,
+is saved to the queue rather than lost. The command says so and exits 75. A
+post with images is not queued: it fails as before, so re-run it when you are
+back online. Queued posts are kept as one 0600 JSON file each in `queue/`
+under the state directory, in a 0700 directory, replaced atomically like a
+draft. Each stores its text, creation time, attempts, next attempt time and an
+idempotency key. Facets and the locale language are worked out when the post
+is sent, not when it is queued.
+
+Nothing is sent automatically. `queue flush` is the only path that sends a
+queued post, and it is an explicit user action. It sends the oldest first
+and handles each outcome as follows:
+
+- Network or server trouble (temporary errors): the post stays queued and is
+  retried on a later `queue flush`, after an exponential back-off (1 minute,
+  then 2, 4 and so on, capped at 6 hours).
+- Authentication failure (signed out, app password refused, no keyring): the
+  run stops at once and the rest stay queued. No retry is made until you sign
+  in and flush again.
+- Rejected by the server (a bad record or a refused request): the post is
+  marked `failed`, kept in `queue list` with the reason, and never resent.
+  `queue discard ID` removes it.
+
+Each post is sent with its idempotency key as the record key, so a
+retry of a post the server had already accepted should be refused as a
+duplicate, not posted twice. That server behaviour is not yet tested against a
+live PDS (it needs the AIAB sandbox), so a duplicate refusal would show as
+`failed` even though the post exists: check your profile before you discard it. The queue holds no credentials:
+the session comes from the keyring when you flush. Code is in `src/queue.c`, tests in
+`tests/c/test_queue.c`. Background sending on the daemon, composer autosave
+and queue controls in the post window come in later slices of #18.
 
 ### Links and search
 

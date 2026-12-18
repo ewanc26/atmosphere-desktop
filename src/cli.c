@@ -20,6 +20,7 @@
 #include "daemon.h"
 #include "draft.h"
 #include "post.h"
+#include "queue.h"
 #include "document.h"
 #include "search.h"
 #include "session.h"
@@ -1017,6 +1018,41 @@ post_text (const gchar *arg, GError **error)
   return g_string_free (text, FALSE);
 }
 
+/* The failures a queued post can be retried after: no network, or a temporary server refusal. */
+static gboolean
+is_network_failure (const GError *error)
+{
+  return g_error_matches (error, AM_ERROR, AM_ERROR_NETWORK) || g_error_matches (error, AM_ERROR, AM_ERROR_TEMPORARY);
+}
+
+/* A post that failed for network reasons is saved to the queue (queue.c), not lost. Nothing is
+ * sent again until the user runs queue flush. Consumes error. */
+static gint
+queue_after_failure (const gchar *text, GError *error)
+{
+  gchar *dir = state_dir_default ();
+  GError *queue_error = NULL;
+  AmQueueItem *item = am_queue_add (dir, text, &queue_error);
+  gint code;
+
+  if (item == NULL)
+    {
+      g_printerr ("atmosphere-desktop: %s\n", queue_error->message);
+      g_error_free (queue_error);
+      code = report (error);
+    }
+  else
+    {
+      g_printerr (_("atmosphere-desktop: %s\nSaved to the queue as %s. Send it with 'atmosphere-desktop queue flush'.\n"),
+                  error->message, item->id);
+      g_error_free (error);
+      code = EX_TEMPFAIL;
+      am_queue_item_free (item);
+    }
+  g_free (dir);
+  return code;
+}
+
 /* post: publish one post with optional images, as cli.cmd_post. paths, alts and langs are
  * the --image, --alt and --lang values (NULL when none). The account's session is used; the
  * post goes out only on this explicit command. Prints the post's web address. */
@@ -1094,7 +1130,11 @@ cmd_post (const CliGlobal *g, GVariant *cfg, const gchar *text_arg, gchar **path
   uri = am_post_publish (session, client, text, images, langs, NULL, &error);
   if (uri == NULL)
     {
-      code = report (error);
+      /* A text-only post that failed for network reasons is kept in the queue, not lost. */
+      if (images->len == 0 && is_network_failure (error))
+        code = queue_after_failure (text, error);
+      else
+        code = report (error);
       goto out;
     }
   notify_posted (cfg, text, uri);
@@ -1617,6 +1657,147 @@ out:
   return code;
 }
 
+/* ---- the offline queue ---------------------------------------------------- */
+
+/* The session and client a flush sends through. */
+typedef struct
+{
+  AmSession *session;
+  AmAtprotoClient *client;
+} QueueSender;
+
+/* am_queue_flush's send: the item's text, under its idempotency key as the record key. */
+static gboolean
+queue_send (const AmQueueItem *item, gchar **uri, gpointer user_data, GError **error)
+{
+  QueueSender *s = user_data;
+
+  *uri = am_post_publish_keyed (s->session, s->client, item->text, NULL, item->key, error);
+  return *uri != NULL;
+}
+
+/* queue flush: send every queued post now, oldest first, through the account's session. This is
+ * the only path that sends a queued post. Nothing is sent when the queue has nothing waiting, so
+ * the keyring is not touched. */
+static gint
+cmd_queue_flush (const CliGlobal *g, GVariant *cfg, const gchar *dir)
+{
+  GPtrArray *items;
+  AmQueueFlushResult result;
+  QueueSender sender = { NULL, NULL };
+  AmKeyring *store = NULL;
+  Endpoints e = { 0 };
+  GError *error = NULL;
+  gchar *did = NULL;
+  gint64 now;
+  guint waiting = 0;
+  gint code = 0;
+  guint i;
+
+  items = am_queue_list (dir, &error);
+  if (items == NULL)
+    return report (error);
+  for (i = 0; i < items->len; i++)
+    {
+      const AmQueueItem *q = g_ptr_array_index (items, i);
+
+      waiting += g_strcmp0 (q->status, AM_QUEUE_QUEUED) == 0;
+    }
+  g_ptr_array_unref (items);
+  if (waiting == 0)
+    {
+      g_print (_("Nothing is waiting in the queue.\n"));
+      return 0;
+    }
+
+  /* Checked before the keyring is touched, as post does. */
+  if (!linked_did (cfg, &did))
+    {
+      g_free (did);
+      return EX_NOPERM;
+    }
+  g_free (did);
+  store = am_keyring_new (&error);
+  if (store == NULL)
+    return report (error);
+  sender.session = open_session (g, cfg, store, &error);
+  if (sender.session == NULL)
+    {
+      code = report (error);
+      goto out;
+    }
+  make_endpoints (g, cfg, &e);
+  sender.client = make_client (&e);
+
+  now = g_get_real_time () / G_USEC_PER_SEC;
+  if (!am_queue_flush (dir, queue_send, &sender, now, &result, &error))
+    {
+      code = report (error);
+      goto out;
+    }
+  g_print (_("Sent %u, kept %u for a later retry, refused %u.\n"), result.sent, result.retried, result.rejected);
+  if (result.stopped_auth)
+    {
+      g_printerr (_("atmosphere-desktop: stopped at an authentication failure; the rest stay queued. "
+                    "Sign in again, then run 'atmosphere-desktop queue flush'.\n"));
+      code = EX_NOPERM;
+    }
+
+out:
+  am_atproto_client_free (sender.client);
+  endpoints_clear (&e);
+  if (sender.session != NULL)
+    am_session_free (sender.session);
+  if (store != NULL)
+    am_keyring_free (store);
+  return code;
+}
+
+/* queue list | flush | discard ID: the offline queue (queue.c). Only flush sends anything. */
+static gint
+cmd_queue (const CliGlobal *g, GVariant *cfg, const gchar *action, const gchar *id)
+{
+  gchar *dir = state_dir_default ();
+  GError *error = NULL;
+  gint code = 0;
+
+  if (g_strcmp0 (action, "list") == 0)
+    {
+      GPtrArray *items = am_queue_list (dir, &error);
+      guint i;
+
+      if (items == NULL)
+        {
+          code = report (error);
+          goto out;
+        }
+      for (i = 0; i < items->len; i++)
+        {
+          const AmQueueItem *q = g_ptr_array_index (items, i);
+          gchar *preview = draft_preview (q->text);
+
+          g_print ("%s\t%s\t%u\t%" G_GINT64_FORMAT "\t%s\n", q->id, q->status, q->attempts, q->next_attempt, preview);
+          if (q->last_error != NULL)
+            g_print (_("  last error: %s\n"), q->last_error);
+          g_free (preview);
+        }
+      g_ptr_array_unref (items);
+    }
+  else if (g_strcmp0 (action, "discard") == 0)
+    {
+      if (!am_queue_discard (dir, id, &error))
+        code = report (error);
+      else
+        g_print (_("Discarded queued post %s.\n"), id);
+    }
+  else
+    code = cmd_queue_flush (g, cfg, dir);
+
+out:
+  g_free (dir);
+  return code;
+}
+
 /* ---- the daemon ----------------------------------------------------------- */
 
 void
@@ -1964,7 +2145,7 @@ print_usage (FILE *out)
 {
   fprintf (out, _("usage: atmosphere-desktop [--plc-url PLC_URL] [--resolver-url RESOLVER_URL] "
                   "[--ca-file CA_FILE] COMMAND ...\n"
-                  "commands: set, sync, status, unlink, login, logout, post, compose, open, drafts, notifications, plugin, daemon\n"));
+                  "commands: set, sync, status, unlink, login, logout, post, compose, open, drafts, queue, notifications, plugin, daemon\n"));
 }
 
 /* Parse a subcommand's own options, leaving its positional arguments in argv. params is the
@@ -2093,10 +2274,31 @@ run_command (const CliGlobal *g, GVariant **cfg, const gchar *cmd, gint argc, gc
       if (!parse_sub (cmd, draft_entries, "list|show|discard|save ...", &n, &av))
         return 2;
     }
+  else if (g_strcmp0 (cmd, "queue") == 0)
+    {
+      if (!parse_sub (cmd, none, "list|flush|discard ...", &n, &av))
+        return 2;
+    }
   else if (!parse_sub (cmd, none, NULL, &n, &av))
     return 2;
 
   npos = n - 1;
+  if (g_strcmp0 (cmd, "queue") == 0)
+    {
+      gint rc;
+
+      if (npos < 1)
+        rc = usage_error (_("the following arguments are required: action"));
+      else if (g_strcmp0 (av[1], "list") == 0 || g_strcmp0 (av[1], "flush") == 0)
+        rc = npos != 1 ? usage_error (_("unrecognized arguments")) : cmd_queue (g, *cfg, av[1], NULL);
+      else if (g_strcmp0 (av[1], "discard") == 0)
+        rc = npos < 2 ? usage_error (_("the following arguments are required: id"))
+             : npos > 2 ? usage_error (_("unrecognized arguments"))
+             : cmd_queue (g, *cfg, av[1], av[2]);
+      else
+        rc = usage_error (_("argument action: invalid choice (choose from list, flush, discard)"));
+      return rc;
+    }
   if (g_strcmp0 (cmd, "drafts") == 0)
     {
       static const gchar *const actions[] = { "list", "show", "discard", "save", NULL };
