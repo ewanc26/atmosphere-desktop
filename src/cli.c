@@ -7,6 +7,7 @@
 #include <termios.h>
 #include <unistd.h>
 #include <gio/gio.h>
+#include <glib/gi18n.h>
 #include <glib/gstdio.h>
 #include <json-glib/json-glib.h>
 #include <json-glib/json-gvariant.h>
@@ -375,7 +376,7 @@ linked_did (GVariant *cfg, gchar **did)
 {
   *did = cfg_string (cfg, "did");
   if (*did == NULL)
-    g_printerr ("atmosphere-desktop: no account linked; run 'atmosphere-desktop set <did>' first\n");
+    g_printerr (_("atmosphere-desktop: no account linked; run 'atmosphere-desktop set <did>' first\n"));
   return *did != NULL;
 }
 
@@ -421,7 +422,7 @@ report (GError *error)
 
   if (am_atproto_error_is_temporary (error))
     {
-      g_printerr ("atmosphere-desktop: nothing changed, will retry later: %s\n", error->message);
+      g_printerr (_("atmosphere-desktop: nothing changed, will retry later: %s\n"), error->message);
       code = EX_TEMPFAIL;
     }
   else if (g_error_matches (error, AM_ERROR, AM_ERROR_AUTH) || is_keyring_error (error))
@@ -487,10 +488,10 @@ cmd_set (const CliGlobal *g, GVariant **cfg, const gchar *arg)
           if (g_error_matches (error, AM_ERROR, AM_ERROR_PROFILE) || g_error_matches (error, AM_ERROR, AM_ERROR_XRPC)
               || g_error_matches (error, AM_ERROR, AM_ERROR_AUTH) || am_atproto_error_is_temporary (error))
             {
-              g_printerr ("atmosphere-desktop: could not resolve the handle '%s' (%s).\n"
-                          "Give your account's DID instead (did:plc:... or did:web:...): it needs no "
-                          "handle lookup. It is the part after at:// in a link to any of your posts or "
-                          "your profile record.\n", actor, error->message);
+              g_printerr (_("atmosphere-desktop: could not resolve the handle '%s' (%s).\n"
+                            "Give your account's DID instead (did:plc:... or did:web:...): it needs no "
+                            "handle lookup. It is the part after at:// in a link to any of your posts or "
+                            "your profile record.\n"), actor, error->message);
               code = am_atproto_error_is_temporary (error) ? EX_TEMPFAIL : EX_USAGE;
               g_error_free (error);
               goto out;
@@ -501,7 +502,7 @@ cmd_set (const CliGlobal *g, GVariant **cfg, const gchar *arg)
     }
   else if (!did_supported (actor))
     {
-      g_printerr ("atmosphere-desktop: '%s' is not a supported DID (did:plc:... or did:web:...)\n", actor);
+      g_printerr (_("atmosphere-desktop: '%s' is not a supported DID (did:plc:... or did:web:...)\n"), actor);
       code = EX_USAGE;
       goto out;
     }
@@ -531,9 +532,9 @@ cmd_set (const CliGlobal *g, GVariant **cfg, const gchar *arg)
       goto out;
     }
   if (ident.handle != NULL)
-    g_print ("Linked to %s (@%s). Run 'atmosphere-desktop sync' to apply.\n", ident.did, ident.handle);
+    g_print (_("Linked to %s (@%s). Run 'atmosphere-desktop sync' to apply.\n"), ident.did, ident.handle);
   else
-    g_print ("Linked to %s. Run 'atmosphere-desktop sync' to apply.\n", ident.did);
+    g_print (_("Linked to %s. Run 'atmosphere-desktop sync' to apply.\n"), ident.did);
 
 out:
   am_atproto_identity_clear (&ident);
@@ -601,11 +602,11 @@ cmd_sync (const CliGlobal *g, GVariant *cfg, gboolean dry_run, gboolean force)
 
   label = result.handle != NULL ? g_strdup_printf ("@%s", result.handle) : g_strdup (did);
   for (i = 0; i < result.warnings->len; i++)
-    g_printerr ("atmosphere-desktop: warning: %s\n", (const gchar *) g_ptr_array_index (result.warnings, i));
+    g_printerr (_("atmosphere-desktop: warning: %s\n"), (const gchar *) g_ptr_array_index (result.warnings, i));
   if (result.changes->len == 0 && result.errors->len == 0)
-    g_print ("%s: up to date\n", label);
+    g_print (_("%s: up to date\n"), label);
   for (i = 0; i < result.changes->len; i++)
-    g_print ("%s: %s %s\n", label, dry_run ? "would change" : "changed",
+    g_print (dry_run ? _("%s: would change %s\n") : _("%s: changed %s\n"), label,
              (const gchar *) g_ptr_array_index (result.changes, i));
   for (i = 0; i < result.errors->len; i++)
     {
@@ -639,15 +640,15 @@ cmd_status (GVariant *cfg)
   static const gchar *const keys[] = { "handle", "display_name", "avatar_cid", NULL };
   gint i;
 
-  g_print ("config: %s\n", config);
-  g_print ("linked DID: %s\n", did != NULL && *did != '\0' ? did : "(none)");
+  g_print (_("config: %s\n"), config);
+  g_print (_("linked DID: %s\n"), did != NULL && *did != '\0' ? did : _("(none)"));
   for (i = 0; keys[i] != NULL; i++)
     {
       gchar *value = am_sync_state_string (state, keys[i]);
       gchar *label = g_strdup (keys[i]);
 
       g_strdelimit (label, "_", ' ');
-      g_print ("last synced %s: %s\n", label, value != NULL && *value != '\0' ? value : "-");
+      g_print (_("last synced %s: %s\n"), label, value != NULL && *value != '\0' ? value : "-");
       g_free (label);
       g_free (value);
     }
@@ -674,7 +675,7 @@ cmd_unlink (GVariant **cfg)
     }
   g_free (path);
   if (code == 0)
-    g_print ("Unlinked. The current name and picture are left as they are.\n");
+    g_print (_("Unlinked. The current name and picture are left as they are.\n"));
   return code;
 }
 
@@ -734,7 +735,7 @@ open_session (const CliGlobal *g, GVariant *cfg, AmKeyring *store, GError **erro
 
   if ((did = cfg_string (cfg, "did")) == NULL)
     {
-      g_set_error (error, AM_ERROR, AM_ERROR_AUTH, "no account linked; run 'atmosphere-desktop set <did>' first");
+      g_set_error (error, AM_ERROR, AM_ERROR_AUTH, _("no account linked; run 'atmosphere-desktop set <did>' first"));
       return NULL;
     }
   make_endpoints (g, cfg, &e);
@@ -792,13 +793,13 @@ cmd_login (const CliGlobal *g, GVariant *cfg, gboolean app_password, gboolean pa
         password = read_password_line ();
       else
         {
-          g_printerr ("Use an app password (Settings > Privacy and security > App passwords), "
-                      "not your main password.\n");
-          password = prompt_password ("App password: ");
+          g_printerr (_("Use an app password (Settings > Privacy and security > App passwords), "
+                        "not your main password.\n"));
+          password = prompt_password (_("App password: "));
         }
       if (password == NULL || *password == '\0')
         {
-          g_printerr ("atmosphere-desktop: no password given\n");
+          g_printerr (_("atmosphere-desktop: no password given\n"));
           code = EX_USAGE;
           g_free (password);
           am_keyring_free (store);
@@ -813,13 +814,13 @@ cmd_login (const CliGlobal *g, GVariant *cfg, gboolean app_password, gboolean pa
           goto out;
         }
       am_session_free (session);
-      g_print ("Signed in as %s with an app password. It is kept in your desktop keyring.\n", did);
+      g_print (_("Signed in as %s with an app password. It is kept in your desktop keyring.\n"), did);
     }
   else
     {
       AmOAuthSession *session;
 
-      g_printerr ("Opening your browser to sign in. Approve the request there.\n");
+      g_printerr (_("Opening your browser to sign in. Approve the request there.\n"));
       session = am_oauth_sign_in (&ident, store, e.plc_url, e.ca_file, appview, open_url_cb, NULL, &error);
       if (session == NULL)
         {
@@ -828,7 +829,7 @@ cmd_login (const CliGlobal *g, GVariant *cfg, gboolean app_password, gboolean pa
           goto out;
         }
       am_oauth_session_free (session);
-      g_print ("Signed in as %s with OAuth. The session is kept in your desktop keyring.\n", did);
+      g_print (_("Signed in as %s with OAuth. The session is kept in your desktop keyring.\n"), did);
     }
   am_keyring_free (store);
 
@@ -891,7 +892,7 @@ cmd_logout (const CliGlobal *g, GVariant *cfg)
     }
   am_keyring_free (store);
   forget_notification_state ();
-  g_print ("Signed out; the keyring entry is removed.\n");
+  g_print (_("Signed out; the keyring entry is removed.\n"));
   g_free (did);
   return code;
 }
@@ -1042,7 +1043,7 @@ cmd_post (const CliGlobal *g, GVariant *cfg, const gchar *text_arg, gchar **path
     return report (error);
   if (n_alts > n_paths)
     {
-      g_printerr ("atmosphere-desktop: more --alt texts than --image files\n");
+      g_printerr (_("atmosphere-desktop: more --alt texts than --image files\n"));
       g_free (text);
       return EX_USAGE;
     }
@@ -1138,14 +1139,14 @@ cmd_publish_document (const CliGlobal *g, GVariant *cfg, const gchar *title, con
   (void) g;
   if (title == NULL || site == NULL)
     {
-      g_printerr ("atmosphere-desktop: the following arguments are required: %s\n",
+      g_printerr (_("atmosphere-desktop: the following arguments are required: %s\n"),
                   title == NULL ? "--title" : "--site");
       return EX_USAGE;
     }
   if (!confirm)
     {
-      g_print ("Title: %s\nSite: %s\nPath: %s\n", title, site, path != NULL ? path : "(none)");
-      g_print ("Nothing was written. Run again with --confirm to publish this document record.\n");
+      g_print (_("Title: %s\nSite: %s\nPath: %s\n"), title, site, path != NULL ? path : _("(none)"));
+      g_print (_("Nothing was written. Run again with --confirm to publish this document record.\n"));
       return 0;
     }
 
@@ -1308,7 +1309,7 @@ cmd_notifications_check (const CliGlobal *g, GVariant *cfg)
 
   if (did == NULL)
     {
-      g_set_error (&error, AM_ERROR, AM_ERROR_AUTH, "no account linked; run 'atmosphere-desktop set <did>' first");
+      g_set_error (&error, AM_ERROR, AM_ERROR_AUTH, _("no account linked; run 'atmosphere-desktop set <did>' first"));
       code = report (error);
       goto done;
     }
@@ -1369,7 +1370,7 @@ cmd_notifications_check (const CliGlobal *g, GVariant *cfg)
       g_print ("\n");
     }
   if (n == 0)
-    g_print ("No new notifications.\n");
+    g_print (_("No new notifications.\n"));
 
 done:
   g_ptr_array_unref (shown.items);
@@ -1403,7 +1404,7 @@ cmd_notifications_status (GVariant *cfg)
       on = g_variant_get_boolean (on_v);
       g_variant_unref (on_v);
     }
-  g_print ("notifications: %s\n", on ? "on" : "off");
+  g_print (_("notifications: %s\n"), on ? _("on") : _("off"));
   for (i = 0; NOTIFICATION_TYPES[i] != NULL; i++)
     {
       gboolean enabled = TRUE;
@@ -1414,7 +1415,7 @@ cmd_notifications_status (GVariant *cfg)
           enabled = g_variant_get_boolean (value);
           g_variant_unref (value);
         }
-      g_print ("  %s: %s\n", NOTIFICATION_TYPES[i], enabled ? "on" : "off");
+      g_print (_("  %s: %s\n"), NOTIFICATION_TYPES[i], enabled ? _("on") : _("off"));
     }
   quiet = am_notify_quiet_hours (cfg, &start, &end);
   if (quiet)
@@ -1422,15 +1423,15 @@ cmd_notifications_status (GVariant *cfg)
       gchar *a = format_clock (start);
       gchar *b = format_clock (end);
 
-      g_print ("quiet hours: %s\xe2\x80\x93%s (local time)\n", a, b);
+      g_print (_("quiet hours: %s\xe2\x80\x93%s (local time)\n"), a, b);
       g_free (a);
       g_free (b);
     }
   else
-    g_print ("quiet hours: off\n");
+    g_print (_("quiet hours: off\n"));
   drop = held != NULL ? g_strdup (g_variant_get_string (held, NULL)) : NULL;
-  g_print ("held during quiet hours and Do Not Disturb: %s\n",
-           drop != NULL && g_strcmp0 (drop, "drop") == 0 ? "dropped" : "summarised afterwards");
+  g_print (_("held during quiet hours and Do Not Disturb: %s\n"),
+           drop != NULL && g_strcmp0 (drop, "drop") == 0 ? _("dropped") : _("summarised afterwards"));
   g_free (drop);
   if (held != NULL)
     g_variant_unref (held);
@@ -1459,7 +1460,7 @@ cmd_notifications_type (GVariant **cfg, const gchar *action, const gchar *kind)
     g_variant_unref (old);
   if (!am_cli_save_config (*cfg, &error))
     return report (error);
-  g_print ("Notifications for %s %sd.\n", kind, action);
+  g_print (g_strcmp0 (action, "enable") == 0 ? _("Notifications for %s enabled.\n") : _("Notifications for %s disabled.\n"), kind);
   return 0;
 }
 
@@ -1472,7 +1473,7 @@ cmd_notifications (const CliGlobal *g, GVariant **cfg, const gchar *action, cons
         {
           gchar *choices = types_list ();
 
-          g_printerr ("atmosphere-desktop: %s needs a notification type: %s\n", action, choices);
+          g_printerr (_("atmosphere-desktop: %s needs a notification type: %s\n"), action, choices);
           g_free (choices);
           return EX_USAGE;
         }
@@ -1480,7 +1481,7 @@ cmd_notifications (const CliGlobal *g, GVariant **cfg, const gchar *action, cons
     }
   if (kind != NULL)
     {
-      g_printerr ("atmosphere-desktop: 'notifications %s' takes no type\n", action);
+      g_printerr (_("atmosphere-desktop: 'notifications %s' takes no type\n"), action);
       return EX_USAGE;
     }
   if (g_strcmp0 (action, "on") == 0 || g_strcmp0 (action, "off") == 0)
@@ -1511,10 +1512,9 @@ cmd_notifications (const CliGlobal *g, GVariant **cfg, const gchar *action, cons
       *cfg = next;
       if (!am_cli_save_config (*cfg, &error))
         return report (error);
-      g_print ("Desktop notifications %s. %s\n", action,
-               g_strcmp0 (action, "on") == 0
-               ? "Run 'make enable' (or restart the daemon) to apply."
-               : "The daemon stops polling when it next restarts.");
+      g_print (g_strcmp0 (action, "on") == 0
+               ? _("Desktop notifications on. Run 'make enable' (or restart the daemon) to apply.\n")
+               : _("Desktop notifications off. The daemon stops polling when it next restarts.\n"));
       return 0;
     }
   if (g_strcmp0 (action, "status") == 0)
@@ -1579,7 +1579,7 @@ daemon_poll (gpointer user_data, GError **error)
   did = cfg_string (cfg, "did");
   if (did == NULL)
     {
-      g_set_error (error, AM_ERROR, AM_ERROR_AUTH, "no account linked; run 'atmosphere-desktop set <did>' first");
+      g_set_error (error, AM_ERROR, AM_ERROR_AUTH, _("no account linked; run 'atmosphere-desktop set <did>' first"));
       return -1;
     }
   if (p->session != NULL && g_strcmp0 (p->session_did, did) != 0)
@@ -1705,7 +1705,7 @@ cmd_daemon (const CliGlobal *g, GVariant *cfg)
       p->notifier = am_notifier_new (open_url_cb, NULL, AM_NOTIFY_APP_NAME, &error);
       if (p->notifier == NULL)
         {
-          g_printerr ("atmosphere-desktop: notifications are on but unavailable: %s\n", error->message);
+          g_printerr (_("atmosphere-desktop: notifications are on but unavailable: %s\n"), error->message);
           g_clear_error (&error);
         }
       else
@@ -1713,7 +1713,7 @@ cmd_daemon (const CliGlobal *g, GVariant *cfg)
           p->cursor = am_notify_cursor_new (p->state_dir, &error);
           if (p->cursor == NULL)
             {
-              g_printerr ("atmosphere-desktop: notifications are on but unavailable: %s\n", error->message);
+              g_printerr (_("atmosphere-desktop: notifications are on but unavailable: %s\n"), error->message);
               g_clear_error (&error);
               g_clear_pointer (&p->notifier, am_notifier_free);
             }
@@ -1778,17 +1778,17 @@ plugin_list (const gchar *dir, const gchar * const *enabled)
   guint i;
 
   if (infos->len == 0)
-    g_print ("No plugins in %s.\n", dir);
+    g_print (_("No plugins in %s.\n"), dir);
   for (i = 0; i < infos->len; i++)
     {
       const AmPluginInfo *info = infos->pdata[i];
       gchar *protocol = info->protocol >= 0 ? g_strdup_printf ("%d", info->protocol) : g_strdup ("-");
 
-      g_print ("%s  manifest: %s  protocol: %s  hooks: %s  enabled: %s",
+      g_print (_("%s  manifest: %s  protocol: %s  hooks: %s  enabled: %s"),
                info->file, info->name, protocol, info->hooks[0] != '\0' ? info->hooks : "-",
-               g_strv_contains (enabled, info->file) ? "yes" : "no");
+               g_strv_contains (enabled, info->file) ? _("yes") : _("no"));
       if (info->refusal != NULL)
-        g_print ("  refused: %s", info->refusal);
+        g_print (_("  refused: %s"), info->refusal);
       g_print ("\n");
       g_free (protocol);
     }
@@ -1809,20 +1809,20 @@ plugin_set (GVariant **cfg, const gchar *dir, const gchar *action, const gchar *
 
   if (!am_plugin_name_valid (name))
     {
-      g_printerr ("atmosphere-desktop plugin %s: error: %s is not a plugin name (a plain file name, no path)\n",
+      g_printerr (_("atmosphere-desktop plugin %s: error: %s is not a plugin name (a plain file name, no path)\n"),
                   action, name);
       g_ptr_array_unref (names);
       return 2;
     }
   if (enable && !am_plugins_has (dir, name))
     {
-      g_printerr ("atmosphere-desktop plugin enable: error: no plugin named %s in %s\n", name, dir);
+      g_printerr (_("atmosphere-desktop plugin enable: error: no plugin named %s in %s\n"), name, dir);
       g_ptr_array_unref (names);
       return 1;
     }
   if (enable == listed)
     {
-      g_print ("Plugin %s is already %s.\n", name, enable ? "enabled" : "disabled");
+      g_print (enable ? _("Plugin %s is already enabled.\n") : _("Plugin %s is already disabled.\n"), name);
       g_ptr_array_unref (names);
       return 0;
     }
@@ -1841,9 +1841,12 @@ plugin_set (GVariant **cfg, const gchar *dir, const gchar *action, const gchar *
   *cfg = next;
   if (!am_cli_save_config (*cfg, &error))
     return report (error);
-  g_print ("Plugin %s %s. Restart the daemon for this to take effect: "
-           "systemctl --user restart atmosphere-desktop-daemon.service\n",
-           name, enable ? "enabled" : "disabled");
+  g_print (enable
+           ? _("Plugin %s enabled. Restart the daemon for this to take effect: "
+               "systemctl --user restart atmosphere-desktop-daemon.service\n")
+           : _("Plugin %s disabled. Restart the daemon for this to take effect: "
+               "systemctl --user restart atmosphere-desktop-daemon.service\n"),
+           name);
   return 0;
 }
 
@@ -1864,9 +1867,9 @@ cmd_plugin (GVariant **cfg, const gchar *action, const gchar *name)
 static void
 print_usage (FILE *out)
 {
-  fprintf (out, "usage: atmosphere-desktop [--plc-url PLC_URL] [--resolver-url RESOLVER_URL] "
-           "[--ca-file CA_FILE] COMMAND ...\n"
-           "commands: set, sync, status, unlink, login, logout, post, compose, open, notifications, plugin, daemon\n");
+  fprintf (out, _("usage: atmosphere-desktop [--plc-url PLC_URL] [--resolver-url RESOLVER_URL] "
+                  "[--ca-file CA_FILE] COMMAND ...\n"
+                  "commands: set, sync, status, unlink, login, logout, post, compose, open, notifications, plugin, daemon\n"));
 }
 
 /* Parse a subcommand's own options, leaving its positional arguments in argv. params is the
@@ -1883,7 +1886,7 @@ parse_sub (const gchar *name, GOptionEntry *entries, const gchar *params, gint *
   ok = g_option_context_parse (ctx, argc, argv, &error);
   if (!ok)
     {
-      g_printerr ("atmosphere-desktop %s: error: %s\n", name, error->message);
+      g_printerr (_("atmosphere-desktop %s: error: %s\n"), name, error->message);
       g_error_free (error);
     }
   g_option_context_free (ctx);
@@ -1894,7 +1897,7 @@ static gint
 usage_error (const gchar *message)
 {
   print_usage (stderr);
-  g_printerr ("atmosphere-desktop: error: %s\n", message);
+  g_printerr (_("atmosphere-desktop: error: %s\n"), message);
   return 2;
 }
 
@@ -1992,7 +1995,7 @@ run_command (const CliGlobal *g, GVariant **cfg, const gchar *cmd, gint argc, gc
   if (g_strcmp0 (cmd, "publish-document") == 0)
     {
       if (npos != 0)
-        return usage_error ("unrecognized arguments");
+        return usage_error (_("unrecognized arguments"));
       return cmd_publish_document (g, *cfg, doc_title, doc_site, doc_path, doc_confirm);
     }
   if (g_strcmp0 (cmd, "post") == 0)
@@ -2004,7 +2007,7 @@ run_command (const CliGlobal *g, GVariant **cfg, const gchar *cmd, gint argc, gc
           g_strfreev (post_images);
           g_strfreev (post_alts);
           g_strfreev (post_langs);
-          return usage_error ("unrecognized arguments");
+          return usage_error (_("unrecognized arguments"));
         }
       rc = cmd_post (g, *cfg, npos == 1 ? av[1] : NULL, post_images, post_alts, post_langs);
       g_strfreev (post_images);
@@ -2015,13 +2018,13 @@ run_command (const CliGlobal *g, GVariant **cfg, const gchar *cmd, gint argc, gc
   if (g_strcmp0 (cmd, "set") == 0)
     {
       if (npos != 1)
-        return usage_error (npos < 1 ? "the following arguments are required: did" : "unrecognized arguments");
+        return usage_error (npos < 1 ? _("the following arguments are required: did") : _("unrecognized arguments"));
       return cmd_set (g, cfg, av[1]);
     }
   if (g_strcmp0 (cmd, "open") == 0)
     {
       if (npos != 1)
-        return usage_error (npos < 1 ? "the following arguments are required: uri" : "unrecognized arguments");
+        return usage_error (npos < 1 ? _("the following arguments are required: uri") : _("unrecognized arguments"));
       return cmd_open (g, *cfg, av[1], print_only);
     }
   if (g_strcmp0 (cmd, "compose") == 0)
@@ -2038,11 +2041,11 @@ run_command (const CliGlobal *g, GVariant **cfg, const gchar *cmd, gint argc, gc
       gint i;
 
       if (npos < 1 || npos > 2)
-        return usage_error (npos < 1 ? "the following arguments are required: action" : "unrecognized arguments");
+        return usage_error (npos < 1 ? _("the following arguments are required: action") : _("unrecognized arguments"));
       for (i = 0; actions[i] != NULL; i++)
         valid = valid || g_strcmp0 (av[1], actions[i]) == 0;
       if (!valid)
-        return usage_error ("argument action: invalid choice (choose from on, off, check, status, enable, disable)");
+        return usage_error (_("argument action: invalid choice (choose from on, off, check, status, enable, disable)"));
       return cmd_notifications (g, cfg, av[1], npos == 2 ? av[2] : NULL);
     }
   if (g_strcmp0 (cmd, "plugin") == 0)
@@ -2050,17 +2053,17 @@ run_command (const CliGlobal *g, GVariant **cfg, const gchar *cmd, gint argc, gc
       gboolean list = npos >= 1 && g_strcmp0 (av[1], "list") == 0;
 
       if (npos < 1)
-        return usage_error ("the following arguments are required: action");
+        return usage_error (_("the following arguments are required: action"));
       if (!list && g_strcmp0 (av[1], "enable") != 0 && g_strcmp0 (av[1], "disable") != 0)
-        return usage_error ("argument action: invalid choice (choose from list, enable, disable)");
+        return usage_error (_("argument action: invalid choice (choose from list, enable, disable)"));
       if (list && npos != 1)
-        return usage_error ("unrecognized arguments");
+        return usage_error (_("unrecognized arguments"));
       if (!list && npos != 2)
-        return usage_error ("the following arguments are required: name");
+        return usage_error (_("the following arguments are required: name"));
       return cmd_plugin (cfg, av[1], list ? NULL : av[2]);
     }
   if (npos != 0)
-    return usage_error ("unrecognized arguments");
+    return usage_error (_("unrecognized arguments"));
   if (g_strcmp0 (cmd, "sync") == 0)
     return cmd_sync (g, *cfg, dry_run, force);
   if (g_strcmp0 (cmd, "status") == 0)
@@ -2075,7 +2078,7 @@ run_command (const CliGlobal *g, GVariant **cfg, const gchar *cmd, gint argc, gc
     return cmd_logout (g, *cfg);
   message = g_strdup_printf ("invalid choice: '%s'", cmd);
   print_usage (stderr);
-  g_printerr ("atmosphere-desktop: error: %s\n", message);
+  g_printerr (_("atmosphere-desktop: error: %s\n"), message);
   g_free (message);
   return 2;
 }
@@ -2117,8 +2120,8 @@ am_cli_main (gint argc, gchar **argv)
   if (help)
     {
       print_usage (stdout);
-      g_print ("\n AT Protocol (Bluesky) on the Linux desktop: account sync, notifications, posting,\n"
-               " at:// links and account search.\n");
+      g_print (_("\n AT Protocol (Bluesky) on the Linux desktop: account sync, notifications, posting,\n"
+                 " at:// links and account search.\n"));
       code = 0;
       goto out;
     }
@@ -2130,7 +2133,7 @@ am_cli_main (gint argc, gchar **argv)
     }
   if (argc < 2)
     {
-      code = usage_error ("the following arguments are required: command");
+      code = usage_error (_("the following arguments are required: command"));
       goto out;
     }
 

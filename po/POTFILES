@@ -1,2 +1,3 @@
+src/cli.c
 src/composer.c
 src/notify.c

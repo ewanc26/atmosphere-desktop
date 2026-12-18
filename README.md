@@ -486,8 +486,8 @@ See `tests/e2e/README.md`.
 
 ### Translations
 
-Source strings are English (en-GB). The post window and the notification texts
-are translated with gettext; Scottish Gaelic (`gd`) is the first language. The
+Source strings are English (en-GB). The post window, the notification texts and the
+command-line output are translated with gettext; Scottish Gaelic (`gd`) is the first language. The
 catalogues are `po/*.po`, the template is `po/atmosphere-desktop.pot`, the
 sources that contain strings are listed in `po/POTFILES`, and the languages in
 `po/LINGUAS`. `make install` puts the compiled catalogues under `share/locale`
