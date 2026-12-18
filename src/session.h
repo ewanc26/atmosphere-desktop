@@ -44,6 +44,7 @@ struct wf_mod_opts;
  * Free with am_moderation_opts_free. */
 gboolean am_session_moderation_load (AmSession *session, struct wf_mod_opts *opts, GError **error);
 void am_moderation_opts_free (struct wf_mod_opts *opts);
+void am_session_set_accept_labelers (AmSession *session, const struct wf_mod_opts *opts);
 
 /* An XRPC call. params and body are a{sv} or NULL (Session.call). */
 GVariant *am_session_call (AmSession *session, const gchar *nsid, GVariant *params, GVariant *body,

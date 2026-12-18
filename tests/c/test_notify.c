@@ -54,8 +54,10 @@ handle_pds (const AmFakeRequest *request, AmFakeReply *reply, gpointer user_data
 {
   FakePds *fake = user_data;
 
-  if (g_str_has_prefix (request->target, "/xrpc/com.atproto.server.createSession"))
+  if (g_str_has_prefix (request->target, "/xrpc/com.atproto.server.createSession") ||
+      g_str_has_prefix (request->target, "/xrpc/com.atproto.server.getSession"))
     {
+      /* getSession answers too: label moderation restores the session with it (wf_agent_restore). */
       reply->status = 200;
       reply->body = g_strdup_printf ("{\"did\":\"%s\",\"handle\":\"alice.test\","
                                      "\"accessJwt\":\"access1\",\"refreshJwt\":\"refresh1\"}", DID);
@@ -85,6 +87,18 @@ handle_pds (const AmFakeRequest *request, AmFakeReply *reply, gpointer user_data
     {
       reply->status = fake->list_status != 0 ? fake->list_status : 200;
       reply->body = g_strdup_printf ("{\"blocks\":[%s]}", fake->blocks != NULL ? fake->blocks : "");
+    }
+  else if (g_str_has_prefix (request->target, "/xrpc/com.atproto.repo.getRecord"))
+    {
+      /* A labeler service record for label moderation (one per subscribed labeler). */
+      reply->status = 200;
+      reply->body = g_strdup ("{\"uri\":\"at://did:plc:ar7c4by46qjdydhdevvrndac/app.bsky.labeler.service/self\","
+                              "\"cid\":\"bafyreilabeler\",\"value\":{\"$type\":\"app.bsky.labeler.service\","
+                              "\"policies\":{\"labelValues\":[\"graphic-media\"],\"labelValueDefinitions\":["
+                              "{\"identifier\":\"graphic-media\",\"blurs\":\"media\",\"severity\":\"alert\","
+                              "\"defaultSetting\":\"warn\",\"adultOnly\":false,\"locales\":[{\"lang\":\"en\","
+                              "\"name\":\"Graphic Media\",\"description\":\"Graphic media\"}]}]},"
+                              "\"createdAt\":\"2026-12-15T00:00:00Z\"}}");
     }
   else if (g_str_has_prefix (request->target, "/xrpc/app.bsky.actor.getPreferences"))
     {
@@ -261,6 +275,7 @@ poll_notes (Fixture *f, gchar *notes, gboolean hold, gboolean drop, const gchar 
     {
       /* A failed poll reports -1; the error is checked by the caller that expects one. */
       g_assert_cmpint (result, ==, -1);
+      g_test_message ("DEBUG poll error: %s", error->message);
       g_error_free (error);
     }
   return result;
@@ -1785,7 +1800,7 @@ test_sign_in_loads_and_reset_unloads (Fixture *f, gconstpointer data)
   g_assert_cmpuint (list_requests (f), >=, 6);
 }
 
-/* One reply whose author carries a content label (graphic-media), as listNotifications
+/* One reply whose author carries an account label (!hide), as listNotifications
  * sends a labelled profile. */
 static gchar *
 note_labelled_author (guint at)
@@ -1793,23 +1808,52 @@ note_labelled_author (guint at)
   return g_strdup_printf ("{\"uri\":\"at://%s/app.bsky.feed.post/l%u\",\"reason\":\"reply\","
                           "\"indexedAt\":\"2026-12-15T10:00:%02uZ\",\"author\":{\"did\":\"%s\","
                           "\"handle\":\"bob.test\",\"labels\":[{\"src\":\"did:plc:ar7c4by46qjdydhdevvrndac\","
-                          "\"uri\":\"at://%s\",\"val\":\"graphic-media\","
+                          "\"uri\":\"at://%s\",\"val\":\"!hide\","
                           "\"cts\":\"2026-12-15T09:00:00Z\"}]},\"record\":{\"text\":\"hello there\"}}",
                           OTHER, at, at, OTHER, OTHER);
 }
 
-/* Label moderation: with the default preferences, graphic-media is a warning, and a
+/* Label moderation: with the default preferences, an account labelled !hide is hidden, and a
  * warned author is left out of a notification (its text may sit on the lock screen).
  * The unlabelled author in the same poll still shows. */
 static void
 test_warned_author_is_hidden_plain_author_shown (Fixture *f, gconstpointer data)
 {
   (void) data;
+  /* Labels count only from a labeler the user subscribes to (labelersPref). */
+  f->pds.prefs = g_strdup ("{\"preferences\":[{\"$type\":\"app.bsky.actor.defs#labelersPref\","
+                           "\"labelers\":[{\"did\":\"did:plc:ar7c4by46qjdydhdevvrndac\"}]}]}");
   g_assert_cmpint (poll_notes (f, g_strdup (""), FALSE, FALSE, NULL, NULL), ==, 0);
   /* poll_notes takes the string; notes_join frees its parts and joins them with commas. */
   g_assert_cmpint (poll_notes (f, notes_join (note_labelled_author (1), note ("reply", 2), NULL),
                                FALSE, FALSE, NULL, NULL), ==, 1);
   g_assert_cmpuint (f->shown->len, ==, 1);
+}
+
+/* The notification query names the labelers the user subscribes to, so the server
+ * applies their labels (atproto-accept-labelers). */
+static void
+test_accept_labelers_header_names_the_subscribed_labelers (Fixture *f, gconstpointer data)
+{
+  static const gchar *const LABELER = "did:plc:ar7c4by46qjdydhdevvrndac";
+  gboolean seen = FALSE;
+  guint i;
+
+  (void) data;
+  f->pds.prefs = g_strdup_printf ("{\"preferences\":[{\"$type\":\"app.bsky.actor.defs#labelersPref\","
+                                  "\"labelers\":[{\"did\":\"%s\"}]}]}", LABELER);
+  g_assert_cmpint (poll_notes (f, g_strdup (""), FALSE, FALSE, NULL, NULL), ==, 0);
+  for (i = 0; i < am_fake_server_count (f->server); i++)
+    {
+      const AmFakeRequest *req = am_fake_server_request (f->server, i);
+
+      if (g_str_has_prefix (req->target, "/xrpc/" NOTIF_NSID))
+        {
+          g_assert_cmpstr (g_hash_table_lookup (req->headers, "atproto-accept-labelers"), ==, LABELER);
+          seen = TRUE;
+        }
+    }
+  g_assert_true (seen);
 }
 
 int
@@ -1892,6 +1936,8 @@ main (int argc, char **argv)
               test_unreadable_preferences_fail_closed, fixture_teardown);
   g_test_add ("/notify/labels/warned-author-hidden", Fixture, NULL, fixture_setup,
               test_warned_author_is_hidden_plain_author_shown, fixture_teardown);
+  g_test_add ("/notify/labels/accept-labelers-header", Fixture, NULL, fixture_setup,
+              test_accept_labelers_header_names_the_subscribed_labelers, fixture_teardown);
   g_test_add_func ("/notify/quiet-hours/window", test_quiet_hours);
   g_test_add_func ("/notify/quiet-hours/unusable-is-off", test_unusable_quiet_hours_are_off);
   g_test_add_func ("/notify/dnd/detection", test_desktop_dnd_detection);

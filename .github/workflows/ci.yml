@@ -10,7 +10,7 @@ permissions:
 
 env:
   # libwolfram is required. Pinned to a commit; raise it on purpose, not by drift.
-  WOLFRAM_REF: d3d1e0ebfa269f175c749eee47dcbab79b06081b  # wolfram main after #378 (wf_agent_restore); 0.59.0 or later
+  WOLFRAM_REF: 0d849702bfa0cdfcbf8deb676c77c476b5e63276  # wolfram main after #378 (wf_agent_restore); 0.59.0 or later
 
 jobs:
   c:
