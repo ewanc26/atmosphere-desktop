@@ -10,7 +10,7 @@ is in `meson.build` and printed by
 
 - Labeler header on notification queries (#53). The notification query sends `atproto-accept-labelers` with the labelers you subscribe to, so the server applies their labels. App-password sessions only: an OAuth session keeps its own client, without the header.
 - Label moderation for notifications (#7). A notification whose author carries a label that your moderation preferences hide, blur or warn is not shown, so no warned text reaches the desktop or the lock screen. The preferences and labeler definitions are loaded through libwolfram (`wf_agent_moderate_init_opts`) once per poll, from an app-password session, with `wf_agent_restore`, which refreshes only when the access token is refused. If the preferences cannot be read, an author with labels is left out and an unlabelled author still shows. OAuth sessions have no libwolfram token data, so label moderation is off for them. Labels from labelers you have not subscribed to are ignored, as libwolfram decides. Not yet: the last-known preferences kept for offline use (part of #7).
-- - Plugin list, enable and disable (#89). `atmosphere-desktop plugin list` shows
+- Plugin list, enable and disable (#89). `atmosphere-desktop plugin list` shows
   each plugin in the plugins directory with its manifest name, protocol, hooks
   and whether it is enabled, or why the loader would refuse it. It reads the
   manifests only and never runs a plugin. `plugin enable NAME` and
