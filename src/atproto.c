@@ -9,9 +9,13 @@
 #include <wolfram/syntax.h>
 #include <wolfram/xrpc.h>
 
+#include "links.h"
+
 #define LOOKUP_MAX_BYTES 4096
 #define HTTP_DEADLINE_MS (AM_ATPROTO_DEADLINE * 1000L)
 #define PROFILE_COLLECTION "app.bsky.actor.profile"
+#define DOCUMENT_COLLECTION "site.standard.document"
+#define PUBLICATION_COLLECTION "site.standard.publication"
 
 struct _AmAtprotoClient
 {
@@ -835,4 +839,125 @@ am_atproto_avatar (AmAtprotoClient *client, const AmAtprotoProfile *profile, GEr
       return NULL;
     }
   return body;
+}
+
+/* Read one record from the PDS of its repo and return its value. The parser owns the value:
+ * the caller unrefs it. identity is already resolved and is the repo's own identity. */
+static gboolean
+fetch_record (AmAtprotoClient *client, const AmAtprotoIdentity *identity, const gchar *collection,
+              const gchar *rkey, JsonParser **parser, JsonObject **value, GError **error)
+{
+  wf_xrpc_param params[3] = { { "repo", identity->did }, { "collection", collection }, { "rkey", rkey } };
+  Refusal refusal = { 0, NULL };
+  GError *local = NULL;
+  GBytes *body;
+  JsonObject *object;
+  const gchar *data;
+  gsize len = 0;
+
+  body = xrpc_query (identity->pds, client->ca_file, "com.atproto.repo.getRecord", params, 3,
+                     AM_ATPROTO_MAX_JSON_BYTES, &refusal, &local);
+  if (body == NULL)
+    {
+      g_propagate_error (error, local);
+      refusal_clear (&refusal);
+      return FALSE;
+    }
+  *parser = json_parser_new ();
+  data = g_bytes_get_data (body, &len);
+  object = parse_object (*parser, data, len, identity->did, error);
+  if (object == NULL)
+    {
+      g_bytes_unref (body);
+      g_object_unref (*parser);
+      *parser = NULL;
+      return FALSE;
+    }
+  *value = member_object (object, "value");
+  g_bytes_unref (body);
+  if (*value == NULL)
+    {
+      g_set_error (error, AM_ERROR, AM_ERROR_PROFILE, "record has no value");
+      g_object_unref (*parser);
+      *parser = NULL;
+      return FALSE;
+    }
+  return TRUE;
+}
+
+gchar *
+am_atproto_document_web_url (AmAtprotoClient *client, const AmAtprotoIdentity *identity, const gchar *uri,
+                             GError **error)
+{
+  GError *local = NULL;
+  AmAtprotoIdentity site_identity = { NULL, NULL, NULL };
+  JsonParser *parser = NULL;
+  JsonParser *site_parser = NULL;
+  JsonObject *value = NULL;
+  JsonObject *site_value = NULL;
+  g_autofree gchar *authority = NULL;
+  g_autofree gchar *collection = NULL;
+  g_autofree gchar *rkey = NULL;
+  g_autofree gchar *site_authority = NULL;
+  g_autofree gchar *site_collection = NULL;
+  g_autofree gchar *site_rkey = NULL;
+  g_autofree gchar *base = NULL;
+  g_autofree gchar *trimmed = NULL;
+  const gchar *site;
+  const gchar *path;
+  gchar *result = NULL;
+  size_t n;
+
+  if (!am_links_parse_at_uri (uri, &authority, &collection, &rkey, error))
+    return NULL;
+  if (collection == NULL || strcmp (collection, DOCUMENT_COLLECTION) != 0 || rkey == NULL)
+    return NULL;
+  if (strcmp (authority, identity->did) != 0)
+    {
+      g_set_error (error, AM_ERROR, AM_ERROR_PROFILE, "document is not in the identity's repo");
+      return NULL;
+    }
+  if (!fetch_record (client, identity, DOCUMENT_COLLECTION, rkey, &parser, &value, error))
+    return NULL;
+
+  site = member_string (value, "site");
+  path = member_string (value, "path");
+  if (site == NULL)
+    goto out;
+  if (g_str_has_prefix (site, "https://"))
+    base = g_strdup (site);
+  else if (am_links_parse_at_uri (site, &site_authority, &site_collection, &site_rkey, &local) &&
+           site_collection != NULL && strcmp (site_collection, PUBLICATION_COLLECTION) == 0 &&
+           site_rkey != NULL &&
+           am_atproto_resolve_did (client, site_authority, &site_identity, &local) &&
+           fetch_record (client, &site_identity, PUBLICATION_COLLECTION, site_rkey, &site_parser, &site_value,
+                         &local))
+    {
+      /* A publication record names its web address in its url field. Any failure here
+       * falls back to the record viewer, so it is not an error for the caller. */
+      const gchar *url = member_string (site_value, "url");
+
+      if (url != NULL && g_str_has_prefix (url, "https://"))
+        base = g_strdup (url);
+    }
+  g_clear_error (&local);
+  if (base == NULL)
+    goto out;
+
+  trimmed = g_strdup (base);
+  n = strlen (trimmed);
+  while (n > 0 && trimmed[n - 1] == '/')
+    trimmed[--n] = '\0';
+  if (path != NULL && path[0] != '\0')
+    result = g_strdup_printf ("%s%s%s", trimmed, path[0] == '/' ? "" : "/", path);
+  else
+    result = g_strdup (trimmed);
+
+out:
+  if (site_parser != NULL)
+    g_object_unref (site_parser);
+  if (parser != NULL)
+    g_object_unref (parser);
+  am_atproto_identity_clear (&site_identity);
+  return result;
 }
