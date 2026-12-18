@@ -9,6 +9,7 @@
 #include "atproto.h"
 
 #define SEARCH_NSID "app.bsky.actor.searchActorsTypeahead"
+#define POSTS_NSID "app.bsky.feed.searchPosts"
 #define HTTP_DEADLINE_MS (AM_ATPROTO_DEADLINE * 1000L)
 
 struct _AmSearcher
@@ -104,6 +105,63 @@ am_search_query_from_strv (const gchar *const *terms)
   query = query_from_text (joined->str);
   g_string_free (joined, TRUE);
   return query;
+}
+
+/* A hashtag: one word after the #, with no other # and no whitespace inside. */
+static gchar *
+hashtag_from_text (const gchar *terms)
+{
+  gchar *text;
+  gchar *rest;
+
+  if (terms == NULL || !g_utf8_validate (terms, -1, NULL))
+    return NULL;
+  text = strip_utf8 (terms);
+  if (!g_str_has_prefix (text, AM_SEARCH_HASHTAG_PREFIX))
+    {
+      g_free (text);
+      return NULL;
+    }
+  rest = strip_utf8 (text + strlen (AM_SEARCH_HASHTAG_PREFIX));
+  g_free (text);
+  if (*rest == '\0' || *rest == '#')
+    {
+      g_free (rest);
+      return NULL;
+    }
+  for (const gchar *p = rest; *p != '\0'; p = g_utf8_next_char (p))
+    if (is_space (g_utf8_get_char (p)))
+      {
+        g_free (rest);
+        return NULL;
+      }
+  return rest;
+}
+
+gchar *
+am_search_hashtag_query_from (const gchar *terms)
+{
+  return hashtag_from_text (terms);
+}
+
+gchar *
+am_search_hashtag_query_from_strv (const gchar *const *terms)
+{
+  GString *joined;
+  gchar *tag;
+
+  if (terms == NULL)
+    return NULL;
+  joined = g_string_new (NULL);
+  for (const gchar *const *t = terms; *t != NULL; t++)
+    {
+      if (joined->len > 0)
+        g_string_append_c (joined, ' ');
+      g_string_append (joined, *t);
+    }
+  tag = hashtag_from_text (joined->str);
+  g_string_free (joined, TRUE);
+  return tag;
 }
 
 /* The transport for the search host, set up as the atproto transport: https only for an
@@ -228,22 +286,20 @@ out:
   return actors;
 }
 
-GPtrArray *
-am_searcher_search (AmSearcher *searcher, const gchar *text, GError **error)
+/* One GET of a search NSID with q and limit, through the search transport. Returns the
+ * client, which the caller frees after reading res, or NULL with error set. *usable is TRUE
+ * for a 2xx reply; any other reply leaves res to be freed but unread. */
+static wf_xrpc_client *
+search_get (AmSearcher *searcher, const gchar *nsid, const gchar *text, wf_response *res,
+            gboolean *usable, GError **error)
 {
   wf_xrpc_client *client;
   wf_xrpc_param params[2];
   gchar *limit;
-  wf_response res;
   wf_status status;
-  GPtrArray *actors;
 
-  if (searcher == NULL || text == NULL)
-    {
-      g_set_error (error, AM_ERROR, AM_ERROR_INVALID_INPUT, "%s: no search text", G_STRFUNC);
-      return NULL;
-    }
-
+  memset (res, 0, sizeof *res);
+  *usable = FALSE;
   client = transport_new (searcher->search_url, searcher->ca_file);
   if (client == NULL)
     {
@@ -257,13 +313,33 @@ am_searcher_search (AmSearcher *searcher, const gchar *text, GError **error)
   params[1].name = "limit";
   params[1].value = limit;
 
-  memset (&res, 0, sizeof res);
-  status = wf_xrpc_query_params (client, SEARCH_NSID, params, G_N_ELEMENTS (params), &res);
+  status = wf_xrpc_query_params (client, nsid, params, G_N_ELEMENTS (params), res);
   g_free (limit);
+  *usable = status == WF_OK && res->status >= 200 && res->status < 300;
+  return client;
+}
+
+GPtrArray *
+am_searcher_search (AmSearcher *searcher, const gchar *text, GError **error)
+{
+  wf_xrpc_client *client;
+  wf_response res;
+  gboolean usable;
+  GPtrArray *actors;
+
+  if (searcher == NULL || text == NULL)
+    {
+      g_set_error (error, AM_ERROR, AM_ERROR_INVALID_INPUT, "%s: no search text", G_STRFUNC);
+      return NULL;
+    }
+
+  client = search_get (searcher, SEARCH_NSID, text, &res, &usable, error);
+  if (client == NULL)
+    return NULL;
 
   /* Python's Searcher.search returns [] on every ProfileError: offline, a refusal and an
    * unreadable reply all give no actors, not a failure. */
-  if (status == WF_OK && res.status >= 200 && res.status < 300)
+  if (usable)
     actors = parse_actors (searcher, res.body != NULL ? res.body : "", res.body != NULL ? res.body_len : 0);
   else
     actors = g_ptr_array_new_with_free_func ((GDestroyNotify) g_variant_unref);
@@ -271,6 +347,96 @@ am_searcher_search (AmSearcher *searcher, const gchar *text, GError **error)
   wf_response_free (&res);
   wf_xrpc_client_free (client);
   return actors;
+}
+
+/* A searchPosts body: an object with a "posts" array. A post is kept only when its uri and
+ * author handle are strings; its text is "" when it has none. Anything else is no posts. */
+static GPtrArray *
+parse_posts (const gchar *body, gsize len)
+{
+  GPtrArray *posts = g_ptr_array_new_with_free_func ((GDestroyNotify) g_variant_unref);
+  JsonParser *parser = json_parser_new ();
+  JsonNode *root;
+  JsonArray *list;
+
+  if (!json_parser_load_from_data (parser, body, (gssize) len, NULL))
+    goto out;
+  root = json_parser_get_root (parser);
+  if (root == NULL || !JSON_NODE_HOLDS_OBJECT (root))
+    goto out;
+  if (!json_object_has_member (json_node_get_object (root), "posts"))
+    goto out;
+  if (json_node_get_node_type (json_object_get_member (json_node_get_object (root), "posts")) != JSON_NODE_ARRAY)
+    goto out;
+  list = json_node_get_array (json_object_get_member (json_node_get_object (root), "posts"));
+  for (guint i = 0; i < json_array_get_length (list); i++)
+    {
+      JsonNode *node = json_array_get_element (list, i);
+      JsonObject *object;
+      JsonObject *author;
+      JsonObject *record = NULL;
+      const gchar *uri;
+      const gchar *handle;
+      const gchar *text = NULL;
+      GVariantBuilder builder;
+
+      if (!JSON_NODE_HOLDS_OBJECT (node))
+        continue;
+      object = json_node_get_object (node);
+      uri = get_string_member (object, "uri");
+      if (uri == NULL || !json_object_has_member (object, "author") ||
+          !JSON_NODE_HOLDS_OBJECT (json_object_get_member (object, "author")))
+        continue;
+      author = json_object_get_object_member (object, "author");
+      handle = get_string_member (author, "handle");
+      if (handle == NULL)
+        continue;
+      if (json_object_has_member (object, "record") && JSON_NODE_HOLDS_OBJECT (json_object_get_member (object, "record")))
+        record = json_object_get_object_member (object, "record");
+      if (record != NULL)
+        text = get_string_member (record, "text");
+
+      g_variant_builder_init (&builder, G_VARIANT_TYPE ("a{sv}"));
+      g_variant_builder_add (&builder, "{sv}", "uri", g_variant_new_string (uri));
+      g_variant_builder_add (&builder, "{sv}", "handle", g_variant_new_string (handle));
+      g_variant_builder_add (&builder, "{sv}", "text", g_variant_new_string (text != NULL ? text : ""));
+      g_ptr_array_add (posts, g_variant_builder_end (&builder));
+    }
+
+out:
+  g_object_unref (parser);
+  return posts;
+}
+
+GPtrArray *
+am_searcher_search_posts (AmSearcher *searcher, const gchar *tag, GError **error)
+{
+  wf_xrpc_client *client;
+  wf_response res;
+  gboolean usable;
+  g_autofree gchar *q = NULL;
+  GPtrArray *posts;
+
+  if (searcher == NULL || tag == NULL)
+    {
+      g_set_error (error, AM_ERROR, AM_ERROR_INVALID_INPUT, "%s: no hashtag", G_STRFUNC);
+      return NULL;
+    }
+
+  q = g_strconcat (AM_SEARCH_HASHTAG_PREFIX, tag, NULL);
+  client = search_get (searcher, POSTS_NSID, q, &res, &usable, error);
+  if (client == NULL)
+    return NULL;
+
+  /* As am_searcher_search: offline, a refusal and an unreadable reply give no posts. */
+  if (usable)
+    posts = parse_posts (res.body != NULL ? res.body : "", res.body != NULL ? res.body_len : 0);
+  else
+    posts = g_ptr_array_new_with_free_func ((GDestroyNotify) g_variant_unref);
+
+  wf_response_free (&res);
+  wf_xrpc_client_free (client);
+  return posts;
 }
 
 GVariant *

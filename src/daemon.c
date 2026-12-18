@@ -26,6 +26,7 @@ typedef struct
   SearchKind kind;
   gchar *text;                        /* owned: the query, already gated by @ */
   gchar *terms;                       /* owned: the terms as typed, gated by the plugins */
+  gboolean hashtag;                   /* TRUE: text is a tag, searched as posts; no actors, no plugins */
   GPtrArray *actors;                  /* the worker's result */
   GPtrArray *rows;                    /* the plugins' rows (AmPluginRow *) */
   GError *error;                      /* the worker's failure */
@@ -294,14 +295,48 @@ on_name_lost (GDBusConnection *connection, const gchar *name, gpointer user_data
 /* Runs on the search worker. The result comes back to the main context. */
 static gboolean search_done (gpointer data);
 
+/* The posts of a hashtag search as result rows (AmPluginRow): the post's text as the title,
+ * its author's handle as the subtitle, and its at:// URI, which opens in the web client. */
+static GPtrArray *
+post_rows (GPtrArray *posts)
+{
+  GPtrArray *rows = g_ptr_array_new_with_free_func (am_plugin_row_free);
+
+  for (guint i = 0; posts != NULL && i < posts->len; i++)
+    {
+      GVariant *post = g_ptr_array_index (posts, i);
+      const gchar *uri = NULL, *handle = NULL, *text = NULL;
+      AmPluginRow *row;
+
+      if (!g_variant_lookup (post, "uri", "&s", &uri) || !g_variant_lookup (post, "handle", "&s", &handle))
+        continue;
+      g_variant_lookup (post, "text", "&s", &text);
+      row = g_new0 (AmPluginRow, 1);
+      row->title = g_strdup (text != NULL && *text != '\0' ? text : uri);
+      row->subtitle = g_strconcat ("@", handle, NULL);
+      row->uri = g_strdup (uri);
+      g_ptr_array_add (rows, row);
+    }
+  return rows;
+}
+
 static void
 search_worker (gpointer data, gpointer user_data)
 {
   SearchJob *job = data;
   AmDaemon *d = user_data;
 
-  job->actors = am_searcher_search (d->searcher, job->text, &job->error);
-  job->rows = am_plugins_search (d->plugins, job->terms);
+  if (job->hashtag)
+    {
+      g_autoptr (GPtrArray) posts = am_searcher_search_posts (d->searcher, job->text, &job->error);
+
+      job->rows = post_rows (posts);
+    }
+  else
+    {
+      job->actors = am_searcher_search (d->searcher, job->text, &job->error);
+      job->rows = am_plugins_search (d->plugins, job->terms);
+    }
   g_main_context_invoke_full (d->context, G_PRIORITY_DEFAULT, search_done, job, NULL);
 }
 
@@ -444,7 +479,8 @@ search_done (gpointer data)
 /* text is the query after the @ prefix (already gated); terms are the words as typed, for
  * the plugins, which gate them the same way. Both are taken. */
 static void
-start_search (AmDaemon *d, GDBusMethodInvocation *invocation, SearchKind kind, gchar *text, gchar *terms)
+start_search (AmDaemon *d, GDBusMethodInvocation *invocation, SearchKind kind, gchar *text, gchar *terms,
+              gboolean hashtag)
 {
   SearchJob *job = g_new0 (SearchJob, 1);
 
@@ -453,6 +489,7 @@ start_search (AmDaemon *d, GDBusMethodInvocation *invocation, SearchKind kind, g
   job->kind = kind;
   job->text = text;
   job->terms = terms;
+  job->hashtag = hashtag;
   g_thread_pool_push (d->search_pool, job, NULL);
 }
 
@@ -662,12 +699,15 @@ gnome_method_call (GDBusConnection *connection, const gchar *sender, const gchar
     {
       g_auto (GStrv) terms = last_strv (parameters);
       g_autofree gchar *text = am_search_query_from_strv ((const gchar * const *) terms);
+      g_autofree gchar *tag = text == NULL ? am_search_hashtag_query_from_strv ((const gchar * const *) terms) : NULL;
 
-      if (text == NULL)
-        g_dbus_method_invocation_return_value (invocation, g_variant_new ("(@as)", g_variant_new_strv (NULL, 0)));
-      else
+      if (text != NULL)
         start_search (d, invocation, SEARCH_GNOME_IDS, g_steal_pointer (&text),
-                      terms != NULL ? g_strjoinv (" ", terms) : g_strdup (""));
+                      terms != NULL ? g_strjoinv (" ", terms) : g_strdup (""), FALSE);
+      else if (tag != NULL)
+        start_search (d, invocation, SEARCH_GNOME_IDS, g_steal_pointer (&tag), g_strdup (""), TRUE);
+      else
+        g_dbus_method_invocation_return_value (invocation, g_variant_new ("(@as)", g_variant_new_strv (NULL, 0)));
     }
   else if (g_strcmp0 (method_name, "GetResultMetas") == 0)
     {
@@ -779,15 +819,17 @@ krunner_method_call (GDBusConnection *connection, const gchar *sender, const gch
 
       g_variant_get (parameters, "(&s)", &query);
       text = am_search_query_from (query);
-      if (text == NULL)
+      if (text != NULL)
+        start_search (d, invocation, SEARCH_KRUNNER_MATCH, g_steal_pointer (&text), g_strdup (query), FALSE);
+      else if ((text = am_search_hashtag_query_from (query)) != NULL)
+        start_search (d, invocation, SEARCH_KRUNNER_MATCH, g_steal_pointer (&text), g_strdup (query), TRUE);
+      else
         {
           GVariantBuilder rows;
 
           g_variant_builder_init (&rows, G_VARIANT_TYPE ("a(sssida{sv})"));
           g_dbus_method_invocation_return_value (invocation, g_variant_new ("(@a(sssida{sv}))", g_variant_builder_end (&rows)));
         }
-      else
-        start_search (d, invocation, SEARCH_KRUNNER_MATCH, g_steal_pointer (&text), g_strdup (query));
     }
   else if (g_strcmp0 (method_name, "Run") == 0)
     {

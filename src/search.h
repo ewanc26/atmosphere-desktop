@@ -10,6 +10,7 @@ G_BEGIN_DECLS
 #define AM_SEARCH_DEFAULT_URL "https://public.api.bsky.app"
 #define AM_SEARCH_PREFIX "@"
 #define AM_SEARCH_MIN_CHARS 2
+#define AM_SEARCH_HASHTAG_PREFIX "#"
 #define AM_SEARCH_LIMIT 8
 #define AM_SEARCH_GNOME_PATH "/uk/ewancroft/AtmosphereDesktop/SearchProvider"
 #define AM_SEARCH_KRUNNER_PATH "/uk/ewancroft/AtmosphereDesktop/krunner"
@@ -25,6 +26,15 @@ gchar *am_search_query_from (const gchar *terms);
  * Shell passes its terms (query_from with a list). NULL terms give NULL. */
 gchar *am_search_query_from_strv (const gchar *const *terms);
 
+/* The tag after a # prefix (without the #), or NULL if the terms do not start with # or
+ * the tag is empty, has a space in it, or starts with another #. Unicode whitespace is
+ * stripped from the ends. Returns a new string. Only a tag is ever searched as posts:
+ * am_search_query_from never returns a # query, so the two cannot mix. */
+gchar *am_search_hashtag_query_from (const gchar *terms);
+
+/* As am_search_hashtag_query_from, for a list of terms joined with single spaces. */
+gchar *am_search_hashtag_query_from_strv (const gchar *const *terms);
+
 /* A searcher that asks search_url (Searcher.__init__). The URL's trailing slashes are
  * dropped. ca_file may be NULL for the system trust store. Free with am_searcher_free. */
 AmSearcher *am_searcher_new (const gchar *search_url, const gchar *ca_file);
@@ -34,6 +44,13 @@ AmSearcher *am_searcher_new (const gchar *search_url, const gchar *ca_file);
  * Offline, refused or unreadable replies give an empty array and no error. text NULL is
  * AM_ERROR_INVALID_INPUT and sends nothing. Every actor is kept in the searcher's cache. */
 GPtrArray *am_searcher_search (AmSearcher *searcher, const gchar *text, GError **error);
+
+/* Search posts for a hashtag (am_search_hashtag_query_from), sent to app.bsky.feed.searchPosts
+ * as "#tag" on the same search host. Returns a GPtrArray of a{sv} posts, each with "uri" (an
+ * at:// URI), "handle" and "text" ("" if none). Offline, refused or unreadable replies give an
+ * empty array and no error, as am_searcher_search. The caller frees it. tag NULL is
+ * AM_ERROR_INVALID_INPUT and sends nothing. Posts are not kept in the cache. */
+GPtrArray *am_searcher_search_posts (AmSearcher *searcher, const gchar *tag, GError **error);
 
 /* The last actor seen for a DID, or NULL. Borrowed; valid until the next search or free
  * (Searcher.cache lookup). */
