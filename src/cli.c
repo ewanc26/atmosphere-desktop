@@ -18,6 +18,7 @@
 #include "atproto.h"
 #include "composer.h"
 #include "daemon.h"
+#include "draft.h"
 #include "post.h"
 #include "document.h"
 #include "search.h"
@@ -1522,6 +1523,100 @@ cmd_notifications (const CliGlobal *g, GVariant **cfg, const gchar *action, cons
   return cmd_notifications_check (g, *cfg);
 }
 
+/* ---- drafts ---------------------------------------------------------------- */
+
+/* The first line of a draft's text, for the list. New string. */
+static gchar *
+draft_preview (const gchar *text)
+{
+  const gchar *nl = strchr (text, '\n');
+
+  return nl != NULL ? g_strndup (text, (gsize) (nl - text)) : g_strdup (text);
+}
+
+/* drafts list | show ID | discard ID | save [--text T]: the local draft store (draft.c). Nothing
+ * here leaves the machine. */
+static gint
+cmd_drafts (const gchar *action, const gchar *id, const gchar *text_arg)
+{
+  gchar *dir = state_dir_default ();
+  GError *error = NULL;
+  gint code = 0;
+
+  if (g_strcmp0 (action, "list") == 0)
+    {
+      GPtrArray *drafts = am_draft_list (dir, &error);
+      guint i;
+
+      if (drafts == NULL)
+        {
+          code = report (error);
+          goto out;
+        }
+      for (i = 0; i < drafts->len; i++)
+        {
+          const AmDraft *d = g_ptr_array_index (drafts, i);
+          gchar *preview = draft_preview (d->text);
+
+          g_print ("%s\t%s\t%s\n", d->id, d->updated, preview);
+          g_free (preview);
+        }
+      g_ptr_array_unref (drafts);
+    }
+  else if (g_strcmp0 (action, "show") == 0)
+    {
+      AmDraft *d = am_draft_load (dir, id, &error);
+      guint i;
+
+      if (d == NULL)
+        {
+          code = report (error);
+          goto out;
+        }
+      g_print (_("id: %s\ncreated: %s\nupdated: %s\n"), d->id, d->created, d->updated);
+      for (i = 0; i < d->images->len; i++)
+        {
+          const AmDraftImage *img = g_ptr_array_index (d->images, i);
+
+          g_print (_("image: %s\n"), img->path);
+          if (img->alt != NULL && *img->alt != '\0')
+            g_print (_("alt: %s\n"), img->alt);
+        }
+      g_print ("\n%s\n", d->text);
+      am_draft_free (d);
+    }
+  else if (g_strcmp0 (action, "discard") == 0)
+    {
+      if (!am_draft_discard (dir, id, &error))
+        code = report (error);
+      else
+        g_print (_("Discarded draft %s.\n"), id);
+    }
+  else
+    {
+      /* save: the text from --text, or all of standard input (as post - does). */
+      gchar *text = text_arg != NULL ? g_strdup (text_arg) : post_text ("-", &error);
+      AmDraft *d;
+
+      if (text == NULL)
+        {
+          code = report (error);
+          goto out;
+        }
+      d = am_draft_new ();
+      d->text = text;
+      if (!am_draft_save (dir, d, &error))
+        code = report (error);
+      else
+        g_print (_("Saved draft %s.\n"), d->id);
+      am_draft_free (d);
+    }
+
+out:
+  g_free (dir);
+  return code;
+}
+
 /* ---- the daemon ----------------------------------------------------------- */
 
 void
@@ -1869,7 +1964,7 @@ print_usage (FILE *out)
 {
   fprintf (out, _("usage: atmosphere-desktop [--plc-url PLC_URL] [--resolver-url RESOLVER_URL] "
                   "[--ca-file CA_FILE] COMMAND ...\n"
-                  "commands: set, sync, status, unlink, login, logout, post, compose, open, notifications, plugin, daemon\n"));
+                  "commands: set, sync, status, unlink, login, logout, post, compose, open, drafts, notifications, plugin, daemon\n"));
 }
 
 /* Parse a subcommand's own options, leaving its positional arguments in argv. params is the
@@ -1923,6 +2018,11 @@ run_command (const CliGlobal *g, GVariant **cfg, const gchar *cmd, gint argc, gc
   gchar *compose_text = NULL;
   GOptionEntry compose_entries[] = {
     { "text", 0, 0, G_OPTION_ARG_STRING, &compose_text, "starting text", "TEXT" },
+    G_OPTION_ENTRY_NULL
+  };
+  gchar *draft_text = NULL;
+  GOptionEntry draft_entries[] = {
+    { "text", 0, 0, G_OPTION_ARG_STRING, &draft_text, "the draft's text, for save (default: standard input)", "TEXT" },
     G_OPTION_ENTRY_NULL
   };
   gchar *doc_title = NULL;
@@ -1988,10 +2088,44 @@ run_command (const CliGlobal *g, GVariant **cfg, const gchar *cmd, gint argc, gc
       if (!parse_sub (cmd, publish_entries, "", &n, &av))
         return 2;
     }
+  else if (g_strcmp0 (cmd, "drafts") == 0)
+    {
+      if (!parse_sub (cmd, draft_entries, "list|show|discard|save ...", &n, &av))
+        return 2;
+    }
   else if (!parse_sub (cmd, none, NULL, &n, &av))
     return 2;
 
   npos = n - 1;
+  if (g_strcmp0 (cmd, "drafts") == 0)
+    {
+      static const gchar *const actions[] = { "list", "show", "discard", "save", NULL };
+      gboolean valid = FALSE;
+      gint want;
+      gint i;
+      gint rc;
+
+      for (i = 0; actions[i] != NULL; i++)
+        valid = valid || (npos >= 1 && g_strcmp0 (av[1], actions[i]) == 0);
+      if (npos < 1)
+        rc = usage_error (_("the following arguments are required: action"));
+      else if (!valid)
+        rc = usage_error (_("argument action: invalid choice (choose from list, show, discard, save)"));
+      else
+        {
+          want = g_strcmp0 (av[1], "show") == 0 || g_strcmp0 (av[1], "discard") == 0 ? 2 : 1;
+          if (npos < want)
+            rc = usage_error (_("the following arguments are required: id"));
+          else if (npos > want)
+            rc = usage_error (_("unrecognized arguments"));
+          else if (draft_text != NULL && g_strcmp0 (av[1], "save") != 0)
+            rc = usage_error (_("--text is only for drafts save"));
+          else
+            rc = cmd_drafts (av[1], npos == 2 ? av[2] : NULL, draft_text);
+        }
+      g_free (draft_text);
+      return rc;
+    }
   if (g_strcmp0 (cmd, "publish-document") == 0)
     {
       if (npos != 0)
