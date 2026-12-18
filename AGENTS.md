@@ -40,7 +40,8 @@ Guidance for AI coding agents working in **atmosphere-desktop**.
   `wf_space_uri_parse`; the first DID of a space link is the space authority,
   so the two must not be mixed.
 - Desktop search must only send queries the user marked with `@` (an account
-  search) or `#` (a hashtag search of posts). An unmarked query is never sent.
+  search), `#` (a hashtag search of posts) or `%` (a starter-pack search). An
+  unmarked query is never sent.
 - Notifications from an author with a label the user hides, blurs or warns
   about are never shown. Label moderation goes through libwolfram
   (`wf_agent_moderate_init_opts`); if its preferences cannot be read, an author

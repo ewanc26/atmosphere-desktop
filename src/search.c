@@ -4,12 +4,15 @@
 #include <gio/gio.h>
 #include <json-glib/json-glib.h>
 
+#include <wolfram/syntax.h>
 #include <wolfram/xrpc.h>
 
 #include "atproto.h"
 
 #define SEARCH_NSID "app.bsky.actor.searchActorsTypeahead"
 #define POSTS_NSID "app.bsky.feed.searchPosts"
+#define SKELETON_NSID "app.bsky.unspecced.searchStarterPacksSkeleton"
+#define STARTER_PACKS_NSID "app.bsky.graph.getStarterPacks"
 #define HTTP_DEADLINE_MS (AM_ATPROTO_DEADLINE * 1000L)
 
 struct _AmSearcher
@@ -164,6 +167,57 @@ am_search_hashtag_query_from_strv (const gchar *const *terms)
   return tag;
 }
 
+/* The starter-pack text: whatever follows the % (stripped), which must not be empty. */
+static gchar *
+starter_pack_from_text (const gchar *terms)
+{
+  gchar *text;
+  gchar *rest;
+
+  if (terms == NULL || !g_utf8_validate (terms, -1, NULL))
+    return NULL;
+  text = strip_utf8 (terms);
+  if (!g_str_has_prefix (text, AM_SEARCH_STARTER_PACK_PREFIX))
+    {
+      g_free (text);
+      return NULL;
+    }
+  rest = strip_utf8 (text + strlen (AM_SEARCH_STARTER_PACK_PREFIX));
+  g_free (text);
+  if (*rest == '\0')
+    {
+      g_free (rest);
+      return NULL;
+    }
+  return rest;
+}
+
+gchar *
+am_search_starter_pack_query_from (const gchar *terms)
+{
+  return starter_pack_from_text (terms);
+}
+
+gchar *
+am_search_starter_pack_query_from_strv (const gchar *const *terms)
+{
+  GString *joined;
+  gchar *text;
+
+  if (terms == NULL)
+    return NULL;
+  joined = g_string_new (NULL);
+  for (const gchar *const *t = terms; *t != NULL; t++)
+    {
+      if (joined->len > 0)
+        g_string_append_c (joined, ' ');
+      g_string_append (joined, *t);
+    }
+  text = starter_pack_from_text (joined->str);
+  g_string_free (joined, TRUE);
+  return text;
+}
+
 /* The transport for the search host, set up as the atproto transport: https only for an
  * https base, at most five redirects, the response size limit, the deadline and the app's
  * user agent. */
@@ -286,16 +340,14 @@ out:
   return actors;
 }
 
-/* One GET of a search NSID with q and limit, through the search transport. Returns the
+/* One GET of an NSID with the given parameters, through the search transport. Returns the
  * client, which the caller frees after reading res, or NULL with error set. *usable is TRUE
  * for a 2xx reply; any other reply leaves res to be freed but unread. */
 static wf_xrpc_client *
-search_get (AmSearcher *searcher, const gchar *nsid, const gchar *text, wf_response *res,
-            gboolean *usable, GError **error)
+xrpc_get (AmSearcher *searcher, const gchar *nsid, const wf_xrpc_param *params, size_t count,
+          wf_response *res, gboolean *usable, GError **error)
 {
   wf_xrpc_client *client;
-  wf_xrpc_param params[2];
-  gchar *limit;
   wf_status status;
 
   memset (res, 0, sizeof *res);
@@ -307,15 +359,28 @@ search_get (AmSearcher *searcher, const gchar *nsid, const gchar *text, wf_respo
       return NULL;
     }
 
+  status = wf_xrpc_query_params (client, nsid, params, count, res);
+  *usable = status == WF_OK && res->status >= 200 && res->status < 300;
+  return client;
+}
+
+/* A search NSID with q and limit (AM_SEARCH_LIMIT unless limit is given). See xrpc_get. */
+static wf_xrpc_client *
+search_get (AmSearcher *searcher, const gchar *nsid, const gchar *text, wf_response *res,
+            gboolean *usable, GError **error)
+{
+  wf_xrpc_client *client;
+  wf_xrpc_param params[2];
+  gchar *limit;
+
   limit = g_strdup_printf ("%d", AM_SEARCH_LIMIT);
   params[0].name = "q";
   params[0].value = text;
   params[1].name = "limit";
   params[1].value = limit;
 
-  status = wf_xrpc_query_params (client, nsid, params, G_N_ELEMENTS (params), res);
+  client = xrpc_get (searcher, nsid, params, G_N_ELEMENTS (params), res, usable, error);
   g_free (limit);
-  *usable = status == WF_OK && res->status >= 200 && res->status < 300;
   return client;
 }
 
@@ -437,6 +502,161 @@ am_searcher_search_posts (AmSearcher *searcher, const gchar *tag, GError **error
   wf_response_free (&res);
   wf_xrpc_client_free (client);
   return posts;
+}
+
+/* The URIs of a skeleton body: an object with a "starterPacks" array, each an object whose
+ * uri is a valid at:// URI (wf_syntax_aturi_parse). Anything else adds no URIs. At most
+ * AM_SEARCH_STARTER_PACKS_MAX are added. */
+static void
+parse_skeleton_uris (const gchar *body, gsize len, GPtrArray *uris)
+{
+  JsonParser *parser = json_parser_new ();
+  JsonNode *root;
+  JsonArray *list;
+
+  if (!json_parser_load_from_data (parser, body, (gssize) len, NULL))
+    goto out;
+  root = json_parser_get_root (parser);
+  if (root == NULL || !JSON_NODE_HOLDS_OBJECT (root))
+    goto out;
+  if (!json_object_has_member (json_node_get_object (root), "starterPacks"))
+    goto out;
+  if (json_node_get_node_type (json_object_get_member (json_node_get_object (root), "starterPacks")) != JSON_NODE_ARRAY)
+    goto out;
+  list = json_node_get_array (json_object_get_member (json_node_get_object (root), "starterPacks"));
+  for (guint i = 0; i < json_array_get_length (list) && uris->len < AM_SEARCH_STARTER_PACKS_MAX; i++)
+    {
+      JsonNode *node = json_array_get_element (list, i);
+      const gchar *uri;
+      wf_syntax_aturi parsed;
+
+      if (!JSON_NODE_HOLDS_OBJECT (node))
+        continue;
+      uri = get_string_member (json_node_get_object (node), "uri");
+      if (uri == NULL || !wf_syntax_aturi_parse (uri, &parsed))
+        continue;
+      wf_syntax_aturi_free (&parsed);
+      g_ptr_array_add (uris, g_strdup (uri));
+    }
+
+out:
+  g_object_unref (parser);
+}
+
+/* A getStarterPacks body: an object with a "starterPacks" array. A pack is kept only when its
+ * uri and creator handle are strings; its name is "" when the record has none. Each kept pack
+ * is appended to packs as an a{sv} with "uri", "handle" and "name". */
+static void
+parse_starter_packs (const gchar *body, gsize len, GPtrArray *packs)
+{
+  JsonParser *parser = json_parser_new ();
+  JsonNode *root;
+  JsonArray *list;
+
+  if (!json_parser_load_from_data (parser, body, (gssize) len, NULL))
+    goto out;
+  root = json_parser_get_root (parser);
+  if (root == NULL || !JSON_NODE_HOLDS_OBJECT (root))
+    goto out;
+  if (!json_object_has_member (json_node_get_object (root), "starterPacks"))
+    goto out;
+  if (json_node_get_node_type (json_object_get_member (json_node_get_object (root), "starterPacks")) != JSON_NODE_ARRAY)
+    goto out;
+  list = json_node_get_array (json_object_get_member (json_node_get_object (root), "starterPacks"));
+  for (guint i = 0; i < json_array_get_length (list); i++)
+    {
+      JsonNode *node = json_array_get_element (list, i);
+      JsonObject *object;
+      JsonObject *creator;
+      JsonObject *record = NULL;
+      const gchar *uri;
+      const gchar *handle;
+      const gchar *name = NULL;
+      GVariantBuilder builder;
+
+      if (!JSON_NODE_HOLDS_OBJECT (node))
+        continue;
+      object = json_node_get_object (node);
+      uri = get_string_member (object, "uri");
+      if (uri == NULL || !json_object_has_member (object, "creator") ||
+          !JSON_NODE_HOLDS_OBJECT (json_object_get_member (object, "creator")))
+        continue;
+      creator = json_object_get_object_member (object, "creator");
+      handle = get_string_member (creator, "handle");
+      if (handle == NULL)
+        continue;
+      if (json_object_has_member (object, "record") && JSON_NODE_HOLDS_OBJECT (json_object_get_member (object, "record")))
+        record = json_object_get_object_member (object, "record");
+      if (record != NULL)
+        name = get_string_member (record, "name");
+
+      g_variant_builder_init (&builder, G_VARIANT_TYPE ("a{sv}"));
+      g_variant_builder_add (&builder, "{sv}", "uri", g_variant_new_string (uri));
+      g_variant_builder_add (&builder, "{sv}", "handle", g_variant_new_string (handle));
+      g_variant_builder_add (&builder, "{sv}", "name", g_variant_new_string (name != NULL ? name : ""));
+      g_ptr_array_add (packs, g_variant_builder_end (&builder));
+    }
+
+out:
+  g_object_unref (parser);
+}
+
+GPtrArray *
+am_searcher_search_starter_packs (AmSearcher *searcher, const gchar *text, GError **error)
+{
+  wf_xrpc_client *client;
+  wf_response res;
+  gboolean usable;
+  g_autoptr (GPtrArray) uris = g_ptr_array_new_with_free_func (g_free);
+  g_autofree gchar *limit = NULL;
+  wf_xrpc_param params[2];
+  GPtrArray *packs;
+
+  if (searcher == NULL || text == NULL)
+    {
+      g_set_error (error, AM_ERROR, AM_ERROR_INVALID_INPUT, "%s: no starter-pack text", G_STRFUNC);
+      return NULL;
+    }
+
+  /* Step 1: the skeleton, which gives the URIs of the matching packs. */
+  limit = g_strdup_printf ("%d", AM_SEARCH_STARTER_PACKS_MAX);
+  params[0].name = "q";
+  params[0].value = text;
+  params[1].name = "limit";
+  params[1].value = limit;
+  client = xrpc_get (searcher, SKELETON_NSID, params, G_N_ELEMENTS (params), &res, &usable, error);
+  if (client == NULL)
+    return NULL;
+  if (usable)
+    parse_skeleton_uris (res.body != NULL ? res.body : "", res.body != NULL ? res.body_len : 0, uris);
+  wf_response_free (&res);
+  wf_xrpc_client_free (client);
+
+  /* Step 2: the packs themselves, AM_SEARCH_STARTER_PACK_BATCH URIs a request. As the
+   * typeahead, a batch that is refused or unreadable gives no packs and no error. */
+  packs = g_ptr_array_new_with_free_func ((GDestroyNotify) g_variant_unref);
+  for (guint start = 0; start < uris->len; start += AM_SEARCH_STARTER_PACK_BATCH)
+    {
+      guint n = MIN (AM_SEARCH_STARTER_PACK_BATCH, uris->len - start);
+      g_autofree wf_xrpc_param *uri_params = g_new0 (wf_xrpc_param, n);
+
+      for (guint i = 0; i < n; i++)
+        {
+          uri_params[i].name = "uris";
+          uri_params[i].value = g_ptr_array_index (uris, start + i);
+        }
+      client = xrpc_get (searcher, STARTER_PACKS_NSID, uri_params, n, &res, &usable, error);
+      if (client == NULL)
+        {
+          g_ptr_array_unref (packs);
+          return NULL;
+        }
+      if (usable)
+        parse_starter_packs (res.body != NULL ? res.body : "", res.body != NULL ? res.body_len : 0, packs);
+      wf_response_free (&res);
+      wf_xrpc_client_free (client);
+    }
+  return packs;
 }
 
 GVariant *

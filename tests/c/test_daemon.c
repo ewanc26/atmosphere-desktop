@@ -25,6 +25,13 @@
   "{\"did\":\"" DID "\",\"handle\":\"alice.test\",\"displayName\":\" Alice \",\"avatar\":null}," \
   "{\"did\":\"did:plc:bbbbbbbbbbbbbbbbbbbbbbbb\",\"displayName\":\"No handle\"}]}"
 
+#define PACK_URI "at://" DID "/app.bsky.graph.starterpack/3kaaaaaaaaaaa"
+
+/* The starter-pack skeleton (URIs only) and the hydrated pack for it. */
+#define SKELETON_JSON "{\"starterPacks\":[{\"uri\":\"" PACK_URI "\"}]}"
+#define HYDRATE_JSON "{\"starterPacks\":[{\"uri\":\"" PACK_URI "\",\"cid\":\"bafyreiabc\"," \
+  "\"record\":{\"name\":\"Rust starter\"},\"creator\":{\"did\":\"" DID "\",\"handle\":\"alice.test\"}}]}"
+
 typedef struct
 {
   AmDaemon *daemon;
@@ -51,11 +58,20 @@ fake_appview (const AmFakeRequest *request, AmFakeReply *reply, gpointer user_da
 {
   gint *searches = user_data;
 
-  if (g_str_has_prefix (request->target, "/xrpc/app.bsky.actor.searchActorsTypeahead"))
-    g_atomic_int_inc (searches);
   reply->status = 200;
   reply->headers = g_strdup ("Content-Type: application/json\r\n");
-  reply->body = g_strdup (TYPEAHEAD_JSON);
+  if (g_str_has_prefix (request->target, "/xrpc/app.bsky.actor.searchActorsTypeahead"))
+    {
+      g_atomic_int_inc (searches);
+      reply->body = g_strdup (TYPEAHEAD_JSON);
+    }
+  else if (g_str_has_prefix (request->target, "/xrpc/app.bsky.unspecced.searchStarterPacksSkeleton"))
+    {
+      g_atomic_int_inc (searches);
+      reply->body = g_strdup (SKELETON_JSON);
+    }
+  else
+    reply->body = g_strdup (HYDRATE_JSON);
 }
 
 /* The opener the daemon uses in place of a browser: it records the URL only. */
@@ -227,6 +243,16 @@ bus_body (gpointer user_data)
     g_assert_cmpint (g_atomic_int_get (&f->searches), ==, 3);
   }
   g_variant_unref (call (conn, AM_DAEMON_KRUNNER_PATH, KRUNNER_IFACE, "Actions", NULL, "(a(sss))"));
+
+  /* Starter packs: a % query goes to the skeleton (one search), then hydrates, and the pack is
+   * the one row, whose id is its at:// URI. */
+  {
+    g_auto (GStrv) ids = gnome_ids (conn, "GetInitialResultSet", "%rust");
+
+    g_assert_cmpuint (g_strv_length (ids), ==, 1);
+    g_assert_cmpstr (ids[0], ==, PACK_URI);
+    g_assert_cmpint (g_atomic_int_get (&f->searches), ==, 4);
+  }
 
   /* Opening: a profile from KRunner and from the search provider, and a search page. */
   g_variant_unref (call (conn, AM_DAEMON_KRUNNER_PATH, KRUNNER_IFACE, "Run",

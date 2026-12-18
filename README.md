@@ -49,6 +49,7 @@ extension for one of them.
 | `at://` links | Any `at://` link opens in your web client (a standard.site document opens at its canonical address), from browsers, chat apps or `xdg-open` | `x-scheme-handler/at` | No |
 | Account search | Type `@` and a name in GNOME's Activities search or KRunner | GNOME `SearchProvider2`, KDE `krunner1` | No |
 | Hashtag search | Type `#` and a tag in the same places; the matching public posts open in your web client | GNOME `SearchProvider2`, KDE `krunner1` | No |
+| Starter-pack search | Type `%` and a query in the same places; the matching starter packs (up to ten) open in your web client | GNOME `SearchProvider2`, KDE `krunner1` | No |
 | Credentials | Your app password is kept in the desktop keyring | Secret Service (GNOME Keyring; KWallet and KeePassXC also provide it) | n/a |
 
 Search and the file manager actions are the only desktop-specific parts,
@@ -341,11 +342,15 @@ Further settings live in `~/.config/atmosphere-desktop/config.json`:
   are refused, and only `https` addresses are ever opened.
 - **Search only leaves your computer when you ask it to.** Desktop search sees
   everything you type (KRunner passes every query to every runner), so the
-  service itself drops anything not starting with `@` or `#` before it reaches
-  the network. Searching for files and apps is never sent anywhere.
+  service itself drops anything not starting with `@`, `#` or `%` before it
+  reaches the network. Searching for files and apps is never sent anywhere.
 - `@name` searches accounts. `#tag` (one word, no spaces) searches public posts
   for that hashtag through the search API, and each post opens at its web
   address. Only the tag is sent, as `#tag`.
+- `%query` searches starter packs through the search API: up to ten matching
+  packs are listed, each titled with its name and subtitled with its creator's
+  handle, and each opens at its web address. Only the query is sent, as
+  the search text after the `%`.
 
 ### Exit codes
 
@@ -374,7 +379,7 @@ When several things go wrong at once, the most serious code wins.
   - your PLC directory and PDS, for your identity and profile;
   - your PDS (and through it the AppView) when you post or when notifications
     are on;
-  - the search API, only for `@` and `#` searches;
+  - the search API, only for `@`, `#` and `%` searches;
   - the fallback resolver, only for handles that cannot be resolved over
     HTTPS.
 - **Nothing is written to your account** except posts and images you choose
