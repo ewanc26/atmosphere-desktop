@@ -484,6 +484,44 @@ test_order_is_oldest_first (void)
   g_free (root);
 }
 
+/* The count the composer shows: queued items only, so a refused post is not counted as waiting. */
+static void
+test_count_waiting (void)
+{
+  gchar *root = scratch_root ();
+  GError *error = NULL;
+  guint count = 99;
+  AmQueueItem *added;
+  Fake *f;
+  AmQueueFlushResult result;
+
+  g_assert_true (am_queue_count_waiting (root, &count, &error));
+  g_assert_no_error (error);
+  g_assert_cmpuint (count, ==, 0);
+
+  added = am_queue_add (root, "one", &error);
+  g_assert_no_error (error);
+  am_queue_item_free (added);
+  added = am_queue_add (root, "two", &error);
+  g_assert_no_error (error);
+  am_queue_item_free (added);
+  g_assert_true (am_queue_count_waiting (root, &count, &error));
+  g_assert_cmpuint (count, ==, 2);
+
+  /* Both refused: they are marked failed, so nothing is waiting. */
+  f = fake_new (SEND_REJECT);
+  g_assert_true (am_queue_flush (root, fake_send, f, T0, &result, &error));
+  g_assert_no_error (error);
+  g_assert_cmpuint (result.rejected, ==, 2);
+  g_assert_true (am_queue_count_waiting (root, &count, &error));
+  g_assert_cmpuint (count, ==, 0);
+  fake_free (f);
+
+  remove_tree (root);
+  g_free (root);
+}
+
+
 int
 main (int argc, char **argv)
 {
@@ -500,5 +538,6 @@ main (int argc, char **argv)
   g_test_add_func ("/queue/auth-stops", test_auth_failure_stops_without_retry);
   g_test_add_func ("/queue/rejected", test_rejected_post_is_not_resent);
   g_test_add_func ("/queue/order", test_order_is_oldest_first);
+  g_test_add_func ("/queue/count-waiting", test_count_waiting);
   return g_test_run ();
 }

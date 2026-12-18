@@ -920,6 +920,9 @@ typedef struct
   GVariant *cfg;          /* borrowed: the config, for the post hook */
 } ComposeCtx;
 
+/* The queue flush for the window, defined with the queue commands below. */
+static gboolean compose_flush (gpointer data, AmQueueFlushResult *result, GError **error);
+
 static gchar *
 compose_publish (const gchar *text, GPtrArray *images, gpointer data, GError **error)
 {
@@ -956,8 +959,10 @@ cmd_compose (const CliGlobal *g, GVariant *cfg, const gchar *text, const gchar *
   AmSession *session;
   AmAtprotoClient *client;
   ComposeCtx ctx;
+  AmComposerOptions options = { NULL, NULL, NULL };
   Endpoints e = { 0 };
   gchar *web_client;
+  gchar *dir;
   GError *error = NULL;
   gint code;
 
@@ -981,11 +986,16 @@ cmd_compose (const CliGlobal *g, GVariant *cfg, const gchar *text, const gchar *
   ctx.session = session;
   ctx.client = client;
   ctx.cfg = cfg;
+  dir = state_dir_default ();
+  options.state_dir = dir;
+  options.flush = compose_flush;
+  options.flush_data = &ctx;
   code = am_composer_run (compose_publish, &ctx, (const gchar * const *) files, text ? text : "",
-                          compose_web_url, web_client, &error);
+                          compose_web_url, web_client, &options, &error);
   if (error != NULL)
     code = report (error);
 
+  g_free (dir);
   g_free (web_client);
   am_atproto_client_free (client);
   am_session_free (session);
@@ -1676,13 +1686,25 @@ queue_send (const AmQueueItem *item, gchar **uri, gpointer user_data, GError **e
   return *uri != NULL;
 }
 
+/* The composer's flush button: am_queue_flush through the window's session, as queue flush does. */
+static gboolean
+compose_flush (gpointer data, AmQueueFlushResult *result, GError **error)
+{
+  ComposeCtx *ctx = data;
+  QueueSender sender = { ctx->session, ctx->client };
+  gchar *dir = state_dir_default ();
+  gboolean ok = am_queue_flush (dir, queue_send, &sender, g_get_real_time () / G_USEC_PER_SEC, result, error);
+
+  g_free (dir);
+  return ok;
+}
+
 /* queue flush: send every queued post now, oldest first, through the account's session. This is
  * the only path that sends a queued post. Nothing is sent when the queue has nothing waiting, so
  * the keyring is not touched. */
 static gint
 cmd_queue_flush (const CliGlobal *g, GVariant *cfg, const gchar *dir)
 {
-  GPtrArray *items;
   AmQueueFlushResult result;
   QueueSender sender = { NULL, NULL };
   AmKeyring *store = NULL;
@@ -1692,18 +1714,9 @@ cmd_queue_flush (const CliGlobal *g, GVariant *cfg, const gchar *dir)
   gint64 now;
   guint waiting = 0;
   gint code = 0;
-  guint i;
 
-  items = am_queue_list (dir, &error);
-  if (items == NULL)
+  if (!am_queue_count_waiting (dir, &waiting, &error))
     return report (error);
-  for (i = 0; i < items->len; i++)
-    {
-      const AmQueueItem *q = g_ptr_array_index (items, i);
-
-      waiting += g_strcmp0 (q->status, AM_QUEUE_QUEUED) == 0;
-    }
-  g_ptr_array_unref (items);
   if (waiting == 0)
     {
       g_print (_("Nothing is waiting in the queue.\n"));

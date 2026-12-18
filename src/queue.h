@@ -52,6 +52,10 @@ AmQueueItem *am_queue_load (const gchar *state_dir, const gchar *id, GError **er
  * stderr and skipped. With no queue directory the array is empty. Free with g_ptr_array_unref. */
 GPtrArray *am_queue_list (const gchar *state_dir, GError **error);
 
+/* How many items are waiting to be sent (status queued; failed items are not counted). With no queue
+ * directory, 0. */
+gboolean am_queue_count_waiting (const gchar *state_dir, guint *count, GError **error);
+
 /* Remove an item's file. */
 gboolean am_queue_discard (const gchar *state_dir, const gchar *id, GError **error);
 

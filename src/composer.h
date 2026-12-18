@@ -7,6 +7,7 @@
 #include <glib.h>
 #include "am-error.h"
 #include "post.h"
+#include "queue.h"
 
 G_BEGIN_DECLS
 
@@ -33,9 +34,22 @@ gboolean am_composer_can_post (const gchar *text, guint n_images);
 /* Images shown in the window: the first four (AM_POST_MAX_IMAGES). */
 guint am_composer_visible_images (guint n_images);
 
+/* Sends the offline queue now (the same flush as queue flush). Called only when the user clicks the button. */
+typedef gboolean (*AmComposerFlushFunc) (gpointer user_data, AmQueueFlushResult *result, GError **error);
+
+/* What the window needs beyond posting. With state_dir NULL, or options NULL, there is no autosave, no
+ * restore and no queue controls. */
+typedef struct
+{
+  const gchar *state_dir;      /* the state directory holding drafts/ and queue/ */
+  AmComposerFlushFunc flush;   /* NULL hides the flush button */
+  gpointer flush_data;
+} AmComposerOptions;
+
 /* Run the post window (run). Returns the exit code: 0 once posted, 1 otherwise. Without GTK 4 in the build
  * it returns 1 with AM_ERROR_UNAVAILABLE. */
 gint am_composer_run (AmComposerPublishFunc publish, gpointer publish_data, const gchar * const *paths,
-                      const gchar *text, AmComposerWebUrlFunc web_url, gpointer web_url_data, GError **error);
+                      const gchar *text, AmComposerWebUrlFunc web_url, gpointer web_url_data,
+                      const AmComposerOptions *options, GError **error);
 
 G_END_DECLS
