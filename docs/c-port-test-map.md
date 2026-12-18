@@ -174,6 +174,8 @@ Deferred, by blocker:
 | `Notifications.test_first_run_sets_cursor_without_showing` | covered: `/notify/poll/first-run-sets-cursor` |
 | `Notifications.test_first_run_with_no_notifications_still_shows_the_first_ones` | covered: `/notify/poll/first-run-empty-shows-next` |
 | `Notifications.test_only_new_shown_once` | covered: `/notify/poll/only-new-shown-once` |
+| `Notifications.test_warned_author_is_hidden_plain_author_shown` | covered: `/notify/labels/warned-author-hidden` |
+| `Notifications.test_accept_labelers_header_names_the_subscribed_labelers` | covered: `/notify/labels/accept-labelers-header` |
 | `Notifications.test_is_read_is_ignored` | covered: `/notify/poll/is-read-ignored` |
 | `Notifications.test_like_links_to_liked_post_without_body` | covered: `/notify/poll/like-links-to-liked-post` |
 | `Notifications.test_burst_is_summarised` | covered: `/notify/poll/burst-summarised` |

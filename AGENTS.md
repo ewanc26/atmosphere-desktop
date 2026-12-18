@@ -40,6 +40,11 @@ Guidance for AI coding agents working in **atmosphere-desktop**.
   `wf_space_uri_parse`; the first DID of a space link is the space authority,
   so the two must not be mixed.
 - Desktop search must only send queries the user marked with `@`.
+- Notifications from an author with a label the user hides, blurs or warns
+  about are never shown. Label moderation goes through libwolfram
+  (`wf_agent_moderate_init_opts`); if its preferences cannot be read, an author
+  with labels is left out (fail closed). The notification query names the
+  subscribed labelers (`atproto-accept-labelers`) for app-password sessions only.
 - AT Protocol testing uses the Atmosphere in a Box (AIAB) sandbox, a private PLC
   and PDS network from the aiab repo, never real accounts.
 - Run end-to-end tests only in throwaway VMs or the AIAB sandbox (see
