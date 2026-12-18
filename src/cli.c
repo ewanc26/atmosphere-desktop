@@ -1616,6 +1616,7 @@ cmd_daemon (const CliGlobal *g, GVariant *cfg)
   p->g.ca_file = g_strdup (g->ca_file);
   p->state_dir = state_dir_default ();
   make_endpoints (g, cfg, &e);
+  dc.atproto = make_client (&e);
   search_url = cfg_string (cfg, "search_url");
   if (search_url == NULL)
     search_url = g_strdup (AM_SEARCH_DEFAULT_URL);
