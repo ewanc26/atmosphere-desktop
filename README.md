@@ -342,6 +342,30 @@ Further settings live in `~/.config/atmosphere-desktop/config.json`:
 - Limits are checked first: 300 characters, four images, 2000 characters of
   alt text each.
 
+### Post window
+
+The post window (`atmosphere-desktop compose`, or the desktop entry) keeps
+what you have typed safe until you post it or discard it:
+
+- **Autosave.** While the text has changed, it is saved as a local draft every
+  ten seconds, and again when the window closes. Nothing is sent. An empty
+  window removes its saved draft, so a cleared window does not come back. The
+  draft is removed once the post is sent. Images given on the command line
+  are not saved: the draft holds the text only.
+- **Restore.** When the window opens with no text of its own (no text argument
+  and no text files), the newest unsent draft is loaded into it, with the
+  notice "Restored your unsent draft." and a **Discard draft** button that
+  removes the draft and clears the window. If the window opens with text, that
+  text is used and no draft is restored; the saved draft stays in `drafts list`
+  until you discard it.
+- **Queue.** The window shows how many posts are waiting in the offline queue,
+  with a **Send queued posts** button. It does the same explicit flush as
+  `queue flush`, on a worker thread, and reports the result in the window. It
+  never runs by itself.
+
+The Post button is off while a post or a queue flush is in flight.
+
+
 ### Drafts
 
 `drafts save` keeps text on this machine for later, and `drafts list`,
@@ -355,7 +379,7 @@ by other users, or is a symbolic link, is not read; `list` skips it with a
 message. Drafts hold no credentials: the app password and tokens stay in the
 Secret Service. An image in a draft is stored as a path to the file you chose;
 the file is not copied, so a draft whose image is moved or deleted will not
-attach it. Drafts are not yet autosaved from the post window; see issue #18.
+attach it. The post window autosaves its text as a draft (see "Post window" above).
 
 ### Offline queue
 
@@ -388,8 +412,7 @@ duplicate, not posted twice. That server behaviour is not yet tested against a
 live PDS (it needs the AIAB sandbox), so a duplicate refusal would show as
 `failed` even though the post exists: check your profile before you discard it. The queue holds no credentials:
 the session comes from the keyring when you flush. Code is in `src/queue.c`, tests in
-`tests/c/test_queue.c`. Background sending on the daemon, composer autosave
-and queue controls in the post window come in later slices of #18.
+`tests/c/test_queue.c`. Background sending on the daemon comes in a later slice of #18.
 
 ### Links and search
 

@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: atmosphere-desktop\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-18 17:52+0000\n"
+"POT-Creation-Date: 2026-12-18 18:12+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -86,7 +86,7 @@ msgstr ""
 msgid "linked DID: %s\n"
 msgstr ""
 
-#: src/cli.c:646 src/cli.c:1189
+#: src/cli.c:646 src/cli.c:1199
 msgid "(none)"
 msgstr ""
 
@@ -100,7 +100,7 @@ msgstr ""
 msgid "Unlinked. The current name and picture are left as they are.\n"
 msgstr ""
 
-#: src/cli.c:740 src/cli.c:1353 src/cli.c:1858
+#: src/cli.c:740 src/cli.c:1363 src/cli.c:1871
 #, c-format
 msgid "no account linked; run 'atmosphere-desktop set <did>' first"
 msgstr ""
@@ -143,24 +143,24 @@ msgstr ""
 msgid "Signed out; the keyring entry is removed.\n"
 msgstr ""
 
-#: src/cli.c:1046
+#: src/cli.c:1056
 #, c-format
 msgid ""
 "atmosphere-desktop: %s\n"
 "Saved to the queue as %s. Send it with 'atmosphere-desktop queue flush'.\n"
 msgstr ""
 
-#: src/cli.c:1083
+#: src/cli.c:1093
 #, c-format
 msgid "atmosphere-desktop: more --alt texts than --image files\n"
 msgstr ""
 
-#: src/cli.c:1183
+#: src/cli.c:1193
 #, c-format
 msgid "atmosphere-desktop: the following arguments are required: %s\n"
 msgstr ""
 
-#: src/cli.c:1189
+#: src/cli.c:1199
 #, c-format
 msgid ""
 "Title: %s\n"
@@ -168,93 +168,93 @@ msgid ""
 "Path: %s\n"
 msgstr ""
 
-#: src/cli.c:1190
+#: src/cli.c:1200
 #, c-format
 msgid ""
 "Nothing was written. Run again with --confirm to publish this document "
 "record.\n"
 msgstr ""
 
-#: src/cli.c:1414
+#: src/cli.c:1424
 #, c-format
 msgid "No new notifications.\n"
 msgstr ""
 
-#: src/cli.c:1448
+#: src/cli.c:1458
 #, c-format
 msgid "notifications: %s\n"
 msgstr ""
 
-#: src/cli.c:1448 src/cli.c:1459
+#: src/cli.c:1458 src/cli.c:1469
 msgid "on"
 msgstr ""
 
-#: src/cli.c:1448 src/cli.c:1459
+#: src/cli.c:1458 src/cli.c:1469
 msgid "off"
 msgstr ""
 
-#: src/cli.c:1459
+#: src/cli.c:1469
 #, c-format
 msgid "  %s: %s\n"
 msgstr ""
 
-#: src/cli.c:1467
+#: src/cli.c:1477
 #, c-format
 msgid "quiet hours: %s–%s (local time)\n"
 msgstr ""
 
-#: src/cli.c:1472
+#: src/cli.c:1482
 #, c-format
 msgid "quiet hours: off\n"
 msgstr ""
 
-#: src/cli.c:1474
+#: src/cli.c:1484
 #, c-format
 msgid "held during quiet hours and Do Not Disturb: %s\n"
 msgstr ""
 
-#: src/cli.c:1475
+#: src/cli.c:1485
 msgid "dropped"
 msgstr ""
 
-#: src/cli.c:1475
+#: src/cli.c:1485
 msgid "summarised afterwards"
 msgstr ""
 
-#: src/cli.c:1504
+#: src/cli.c:1514
 #, c-format
 msgid "Notifications for %s enabled.\n"
 msgstr ""
 
-#: src/cli.c:1504
+#: src/cli.c:1514
 #, c-format
 msgid "Notifications for %s disabled.\n"
 msgstr ""
 
-#: src/cli.c:1517
+#: src/cli.c:1527
 #, c-format
 msgid "atmosphere-desktop: %s needs a notification type: %s\n"
 msgstr ""
 
-#: src/cli.c:1525
+#: src/cli.c:1535
 #, c-format
 msgid "atmosphere-desktop: 'notifications %s' takes no type\n"
 msgstr ""
 
-#: src/cli.c:1557
+#: src/cli.c:1567
 #, c-format
 msgid ""
 "Desktop notifications on. Run 'make enable' (or restart the daemon) to "
 "apply.\n"
 msgstr ""
 
-#: src/cli.c:1558
+#: src/cli.c:1568
 #, c-format
 msgid ""
 "Desktop notifications off. The daemon stops polling when it next restarts.\n"
 msgstr ""
 
-#: src/cli.c:1616
+#: src/cli.c:1626
 #, c-format
 msgid ""
 "id: %s\n"
@@ -262,118 +262,118 @@ msgid ""
 "updated: %s\n"
 msgstr ""
 
-#: src/cli.c:1621
+#: src/cli.c:1631
 #, c-format
 msgid "image: %s\n"
 msgstr ""
 
-#: src/cli.c:1623
+#: src/cli.c:1633
 #, c-format
 msgid "alt: %s\n"
 msgstr ""
 
-#: src/cli.c:1633
+#: src/cli.c:1643
 #, c-format
 msgid "Discarded draft %s.\n"
 msgstr ""
 
-#: src/cli.c:1651
+#: src/cli.c:1661
 #, c-format
 msgid "Saved draft %s.\n"
 msgstr ""
 
-#: src/cli.c:1709
+#: src/cli.c:1722
 #, c-format
 msgid "Nothing is waiting in the queue.\n"
 msgstr ""
 
-#: src/cli.c:1738
+#: src/cli.c:1751
 #, c-format
 msgid "Sent %u, kept %u for a later retry, refused %u.\n"
 msgstr ""
 
-#: src/cli.c:1741
+#: src/cli.c:1754
 #, c-format
 msgid ""
 "atmosphere-desktop: stopped at an authentication failure; the rest stay "
 "queued. Sign in again, then run 'atmosphere-desktop queue flush'.\n"
 msgstr ""
 
-#: src/cli.c:1781
+#: src/cli.c:1794
 #, c-format
 msgid "  last error: %s\n"
 msgstr ""
 
-#: src/cli.c:1791
+#: src/cli.c:1804
 #, c-format
 msgid "Discarded queued post %s.\n"
 msgstr ""
 
-#: src/cli.c:1984 src/cli.c:1992
+#: src/cli.c:1997 src/cli.c:2005
 #, c-format
 msgid "atmosphere-desktop: notifications are on but unavailable: %s\n"
 msgstr ""
 
-#: src/cli.c:2057
+#: src/cli.c:2070
 #, c-format
 msgid "No plugins in %s.\n"
 msgstr ""
 
-#: src/cli.c:2063
+#: src/cli.c:2076
 #, c-format
 msgid "%s  manifest: %s  protocol: %s  hooks: %s  enabled: %s"
 msgstr ""
 
-#: src/cli.c:2065
+#: src/cli.c:2078
 msgid "yes"
 msgstr ""
 
-#: src/cli.c:2065
+#: src/cli.c:2078
 msgid "no"
 msgstr ""
 
-#: src/cli.c:2067
+#: src/cli.c:2080
 #, c-format
 msgid "  refused: %s"
 msgstr ""
 
-#: src/cli.c:2088
+#: src/cli.c:2101
 #, c-format
 msgid ""
 "atmosphere-desktop plugin %s: error: %s is not a plugin name (a plain file "
 "name, no path)\n"
 msgstr ""
 
-#: src/cli.c:2095
+#: src/cli.c:2108
 #, c-format
 msgid "atmosphere-desktop plugin enable: error: no plugin named %s in %s\n"
 msgstr ""
 
-#: src/cli.c:2101
+#: src/cli.c:2114
 #, c-format
 msgid "Plugin %s is already enabled.\n"
 msgstr ""
 
-#: src/cli.c:2101
+#: src/cli.c:2114
 #, c-format
 msgid "Plugin %s is already disabled.\n"
 msgstr ""
 
-#: src/cli.c:2121
+#: src/cli.c:2134
 #, c-format
 msgid ""
 "Plugin %s enabled. Restart the daemon for this to take effect: systemctl --"
 "user restart atmosphere-desktop-daemon.service\n"
 msgstr ""
 
-#: src/cli.c:2123
+#: src/cli.c:2136
 #, c-format
 msgid ""
 "Plugin %s disabled. Restart the daemon for this to take effect: systemctl --"
 "user restart atmosphere-desktop-daemon.service\n"
 msgstr ""
 
-#: src/cli.c:2146
+#: src/cli.c:2159
 #, c-format
 msgid ""
 "usage: atmosphere-desktop [--plc-url PLC_URL] [--resolver-url RESOLVER_URL] "
@@ -382,64 +382,64 @@ msgid ""
 "drafts, queue, notifications, plugin, daemon\n"
 msgstr ""
 
-#: src/cli.c:2165
+#: src/cli.c:2178
 #, c-format
 msgid "atmosphere-desktop %s: error: %s\n"
 msgstr ""
 
-#: src/cli.c:2176 src/cli.c:2417
+#: src/cli.c:2189 src/cli.c:2430
 #, c-format
 msgid "atmosphere-desktop: error: %s\n"
 msgstr ""
 
-#: src/cli.c:2291 src/cli.c:2313 src/cli.c:2380 src/cli.c:2392
+#: src/cli.c:2304 src/cli.c:2326 src/cli.c:2393 src/cli.c:2405
 msgid "the following arguments are required: action"
 msgstr ""
 
-#: src/cli.c:2293 src/cli.c:2296 src/cli.c:2322 src/cli.c:2334 src/cli.c:2346
-#: src/cli.c:2357 src/cli.c:2363 src/cli.c:2380 src/cli.c:2396 src/cli.c:2402
+#: src/cli.c:2306 src/cli.c:2309 src/cli.c:2335 src/cli.c:2347 src/cli.c:2359
+#: src/cli.c:2370 src/cli.c:2376 src/cli.c:2393 src/cli.c:2409 src/cli.c:2415
 msgid "unrecognized arguments"
 msgstr ""
 
-#: src/cli.c:2295 src/cli.c:2320
+#: src/cli.c:2308 src/cli.c:2333
 msgid "the following arguments are required: id"
 msgstr ""
 
-#: src/cli.c:2299
+#: src/cli.c:2312
 msgid "argument action: invalid choice (choose from list, flush, discard)"
 msgstr ""
 
-#: src/cli.c:2315
+#: src/cli.c:2328
 msgid "argument action: invalid choice (choose from list, show, discard, save)"
 msgstr ""
 
-#: src/cli.c:2324
+#: src/cli.c:2337
 msgid "--text is only for drafts save"
 msgstr ""
 
-#: src/cli.c:2357
+#: src/cli.c:2370
 msgid "the following arguments are required: did"
 msgstr ""
 
-#: src/cli.c:2363
+#: src/cli.c:2376
 msgid "the following arguments are required: uri"
 msgstr ""
 
-#: src/cli.c:2384
+#: src/cli.c:2397
 msgid ""
 "argument action: invalid choice (choose from on, off, check, status, enable, "
 "disable)"
 msgstr ""
 
-#: src/cli.c:2394
+#: src/cli.c:2407
 msgid "argument action: invalid choice (choose from list, enable, disable)"
 msgstr ""
 
-#: src/cli.c:2398
+#: src/cli.c:2411
 msgid "the following arguments are required: name"
 msgstr ""
 
-#: src/cli.c:2459
+#: src/cli.c:2472
 #, c-format
 msgid ""
 "\n"
@@ -448,49 +448,106 @@ msgid ""
 " at:// links and account search.\n"
 msgstr ""
 
-#: src/cli.c:2472
+#: src/cli.c:2485
 msgid "the following arguments are required: command"
 msgstr ""
 
 #: src/composer.c:294
 #, c-format
+msgid "%u post waiting in the queue"
+msgid_plural "%u posts waiting in the queue"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/composer.c:328
+#, c-format
+msgid "Could not read the queue: %s"
+msgstr ""
+
+#: src/composer.c:417
+#, c-format
+msgid "Could not discard the draft: %s"
+msgstr ""
+
+#: src/composer.c:428
+msgid "The restored draft was discarded."
+msgstr ""
+
+#: src/composer.c:462
+#, c-format
 msgid "Not posted: %s"
 msgstr ""
 
-#: src/composer.c:307
+#: src/composer.c:475
 #, c-format
 msgid "Posted: %s"
 msgstr ""
 
-#: src/composer.c:374
+#: src/composer.c:544
 msgid "Posting…"
 msgstr ""
 
-#: src/composer.c:439
+#: src/composer.c:573
+#, c-format
+msgid "Not sent: %s"
+msgstr ""
+
+#: src/composer.c:575
+msgid ""
+"Stopped at an authentication failure; the rest stay queued. Sign in again, "
+"then send the queue again."
+msgstr ""
+
+#: src/composer.c:578
+#, c-format
+msgid "Sent %u, kept %u for a later retry, refused %u."
+msgstr ""
+
+#: src/composer.c:598
+msgid "the queue could not be sent"
+msgstr ""
+
+#: src/composer.c:615
+msgid "Sending the queue…"
+msgstr ""
+
+#: src/composer.c:671
 msgid "Cancel"
 msgstr ""
 
-#: src/composer.c:440
+#: src/composer.c:672
 msgid "Post"
 msgstr ""
 
-#: src/composer.c:445
+#: src/composer.c:673
+msgid "Discard draft"
+msgstr ""
+
+#: src/composer.c:678
 msgid "New post"
 msgstr ""
 
-#: src/composer.c:470
+#: src/composer.c:703
 #, c-format
 msgid "Describe %s (alt text)"
 msgstr ""
 
-#: src/composer.c:491
+#: src/composer.c:724
 #, c-format
 msgid "Only the first %u image can be posted."
 msgid_plural "Only the first %u images can be posted."
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/composer.c:563
+#: src/composer.c:753
+msgid "Send queued posts"
+msgstr ""
+
+#: src/composer.c:766
+msgid "Restored your unsent draft."
+msgstr ""
+
+#: src/composer.c:861
 msgid "the post window needs GTK 4, which this build does not include"
 msgstr ""
 
