@@ -18,6 +18,7 @@
 #include "composer.h"
 #include "daemon.h"
 #include "post.h"
+#include "document.h"
 #include "search.h"
 #include "session.h"
 #include "keyring.h"
@@ -1121,6 +1122,63 @@ out:
   return code;
 }
 
+/* Publish a standard.site document record with metadata only. Without --confirm nothing is
+ * written: the metadata is shown and the command says how to publish it. */
+static gint
+cmd_publish_document (const CliGlobal *g, GVariant *cfg, const gchar *title, const gchar *site, const gchar *path,
+                      gboolean confirm)
+{
+  AmKeyring *store = NULL;
+  AmSession *session = NULL;
+  GError *error = NULL;
+  gchar *did = NULL;
+  gchar *uri;
+  gint code = 0;
+
+  (void) g;
+  if (title == NULL || site == NULL)
+    {
+      g_printerr ("atmosphere-desktop: the following arguments are required: %s\n",
+                  title == NULL ? "--title" : "--site");
+      return EX_USAGE;
+    }
+  if (!confirm)
+    {
+      g_print ("Title: %s\nSite: %s\nPath: %s\n", title, site, path != NULL ? path : "(none)");
+      g_print ("Nothing was written. Run again with --confirm to publish this document record.\n");
+      return 0;
+    }
+
+  /* Checked before the keyring is touched, as Python's open_session does. */
+  if (!linked_did (cfg, &did))
+    return EX_NOPERM;
+  store = am_keyring_new (&error);
+  if (store == NULL)
+    return report (error);
+  session = open_session (g, cfg, store, &error);
+  if (session == NULL)
+    {
+      code = report (error);
+      goto out;
+    }
+  uri = am_document_publish (session, title, site, path, &error);
+  if (uri == NULL)
+    {
+      code = report (error);
+      goto out;
+    }
+  g_print ("%s\n", uri);
+  g_free (uri);
+
+out:
+  g_free (did);
+  if (session != NULL)
+    am_session_free (session);
+  if (store != NULL)
+    am_keyring_free (store);
+  return code;
+}
+
 static gint
 cmd_open (const CliGlobal *g, GVariant *cfg, const gchar *uri, gboolean print_only)
 {
@@ -1864,6 +1922,17 @@ run_command (const CliGlobal *g, GVariant **cfg, const gchar *cmd, gint argc, gc
     { "text", 0, 0, G_OPTION_ARG_STRING, &compose_text, "starting text", "TEXT" },
     G_OPTION_ENTRY_NULL
   };
+  gchar *doc_title = NULL;
+  gchar *doc_site = NULL;
+  gchar *doc_path = NULL;
+  gboolean doc_confirm = FALSE;
+  GOptionEntry publish_entries[] = {
+    { "title", 0, 0, G_OPTION_ARG_STRING, &doc_title, "the document title", "TEXT" },
+    { "site", 0, 0, G_OPTION_ARG_STRING, &doc_site, "the publication (at://) or site (https://) address", "URI" },
+    { "path", 0, 0, G_OPTION_ARG_STRING, &doc_path, "the path under the site, e.g. hello", "PATH" },
+    { "confirm", 0, 0, G_OPTION_ARG_NONE, &doc_confirm, "write the record; without it, only the metadata is shown", NULL },
+    G_OPTION_ENTRY_NULL
+  };
   gchar **post_images = NULL;
   gchar **post_alts = NULL;
   gchar **post_langs = NULL;
@@ -1911,10 +1980,21 @@ run_command (const CliGlobal *g, GVariant **cfg, const gchar *cmd, gint argc, gc
       if (!parse_sub (cmd, post_entries, "[TEXT]", &n, &av))
         return 2;
     }
+  else if (g_strcmp0 (cmd, "publish-document") == 0)
+    {
+      if (!parse_sub (cmd, publish_entries, "", &n, &av))
+        return 2;
+    }
   else if (!parse_sub (cmd, none, NULL, &n, &av))
     return 2;
 
   npos = n - 1;
+  if (g_strcmp0 (cmd, "publish-document") == 0)
+    {
+      if (npos != 0)
+        return usage_error ("unrecognized arguments");
+      return cmd_publish_document (g, *cfg, doc_title, doc_site, doc_path, doc_confirm);
+    }
   if (g_strcmp0 (cmd, "post") == 0)
     {
       gint rc;

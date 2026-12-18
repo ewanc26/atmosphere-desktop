@@ -169,6 +169,8 @@ atmosphere-desktop logout                  sign out and remove it from the keyri
 atmosphere-desktop post "text" [-i IMG -a ALT]...   publish a post ("-" reads standard input)
 atmosphere-desktop compose [FILES...]      open the post window, optionally with files attached
 atmosphere-desktop open <at://...>         open an at:// link (--print to just show the address)
+atmosphere-desktop publish-document --title T --site URI [--path P] [--confirm]
+                                          # a standard.site document record, metadata only
 atmosphere-desktop notifications on|off|check|status
 atmosphere-desktop notifications enable|disable TYPE   replies, mentions, quotes, likes,
                                            reposts, follows, posts or verification

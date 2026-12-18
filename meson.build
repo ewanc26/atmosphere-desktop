@@ -50,6 +50,7 @@ am_core = static_library('am_core',
     'src/oauth.c', 'src/oauth.h',
     'src/atproto.c', 'src/atproto.h',
     'src/post.c', 'src/post.h',
+    'src/document.c', 'src/document.h',
     'src/media.c', 'src/media.h',
     'src/composer.c', 'src/composer.h',
     'src/cli.c', 'src/cli.h', 'src/cli-internal.h',
@@ -71,6 +72,13 @@ test_links = executable('test_links', 'tests/c/test_links.c',
   include_directories: src_inc,
   dependencies: [glib_dep, gio_dep, wolfram_dep])
 test('C links', test_links)
+
+# A standard.site document record: its fields and the refusals. No network.
+test_document = executable('test_document', 'tests/c/test_document.c',
+  link_with: am_core,
+  include_directories: src_inc,
+  dependencies: [glib_dep, gio_dep, wolfram_dep])
+test('C document', test_document)
 
 # The Secret Service cases run on a private bus with a throwaway keyring: see
 # tests/c/private-bus.sh. They are never run against the login keyring.
