@@ -16,6 +16,8 @@
 #include "am-error.h"
 #include "notify.h"
 #include "am-fake-server.h"
+#include <wolfram/xrpc.h>
+#include <stdlib.h>
 
 #define DID "did:plc:aaaaaaaaaaaaaaaaaaaaaaaa"
 #define DID_DOC "{\"id\":\"" DID "\",\"alsoKnownAs\":[\"at://alice.test\"],\"service\":[" \
@@ -411,23 +413,202 @@ test_set_refuses_unsupported_did (void)
 }
 
 /* Handle resolution (Python's test_handle_is_resolved_when_possible,
- * test_unresolvable_handle_asks_for_did, test_handle_lookup_offline_is_temporary). A real handle
- * is looked up by libwolfram's DNS TXT query first (wf_handle_resolve), and that query has no
- * seam a local fake can stand in for, so the two cases that need a lookup answer are skipped
- * with the reason. The refusal path runs without a lookup: a handle libwolfram rejects as
- * syntax never reaches DNS, and it takes the same "not resolved" branch as a failed lookup. */
+ * test_unresolvable_handle_asks_for_did, test_handle_lookup_offline_is_temporary).
+ * libwolfram resolves a handle by DNS TXT and the HTTPS well-known file in parallel;
+ * both have test seams (wf_handle_set_dns_txt_resolver and wf_xrpc_set_handler on the
+ * transport). atproto.c creates the transport, so the app installs the handler on it
+ * through a test-only seam. Each case runs in a subprocess: the seams are process-wide
+ * and libwolfram's handle race uses worker threads. No real DNS or network is used;
+ * the DID document is answered for the local fake PLC's URL. */
+
+typedef struct
+{
+  const gchar *did;            /* DID to answer for a handle lookup, or NULL */
+  wf_status dns_status;        /* status the DNS TXT seam returns */
+  wf_status well_known_status; /* status the well-known seam returns */
+  const gchar *plc_url;        /* only answer DID requests for this base */
+  const gchar *doc;            /* DID document JSON for the PLC */
+} HandleFake;
+
+static wf_status
+fake_dns_txt (void *userdata, const char *qname, char **out_did)
+{
+  HandleFake *fake = userdata;
+
+  g_assert_cmpstr (qname, ==, "_atproto.alice.test");
+  if (fake->dns_status == WF_OK && fake->did != NULL)
+    {
+      *out_did = malloc (strlen (fake->did) + 1);
+      if (*out_did == NULL)
+        return WF_ERR_ALLOC;
+      memcpy (*out_did, fake->did, strlen (fake->did) + 1);
+      return WF_OK;
+    }
+  return fake->dns_status;
+}
+
+/* A handler reply: libwolfram takes WF_OK for 2xx and WF_ERR_HTTP for other statuses,
+ * and frees out->body with free(). */
+static wf_status
+fake_reply (wf_response *out, long status, const gchar *body)
+{
+  memset (out, 0, sizeof *out);
+  out->status = status;
+  if (body != NULL)
+    {
+      size_t len = strlen (body);
+
+      out->body = malloc (len + 1);
+      if (out->body == NULL)
+        return WF_ERR_ALLOC;
+      memcpy (out->body, body, len + 1);
+      out->body_len = len;
+    }
+  return status >= 200 && status < 300 ? WF_OK : WF_ERR_HTTP;
+}
+
+static wf_status
+fake_handle_xrpc (void *userdata, const char *method, const char *url, const char *content_type,
+                  const char *body, size_t body_len, const wf_http_header *headers, size_t header_count,
+                  wf_response *out)
+{
+  HandleFake *fake = userdata;
+  const gchar *suffix;
+
+  (void) method;
+  (void) content_type;
+  (void) body;
+  (void) body_len;
+  (void) headers;
+  (void) header_count;
+  if (g_str_has_suffix (url, "/.well-known/atproto-did"))
+    {
+      if (fake->well_known_status == WF_OK && fake->did != NULL)
+        return fake_reply (out, 200, fake->did);
+      if (fake->well_known_status != WF_ERR_HTTP)
+        {
+          memset (out, 0, sizeof *out);
+          return fake->well_known_status;
+        }
+      return fake_reply (out, 404, "not found");
+    }
+  /* A DID document lookup against the local fake PLC. */
+  if (fake->plc_url != NULL && g_str_has_prefix (url, fake->plc_url))
+    {
+      suffix = url + strlen (fake->plc_url);
+      if (*suffix == '/')
+        suffix++;
+      if (g_str_has_prefix (suffix, "did:plc:") && fake->doc != NULL)
+        return fake_reply (out, 200, fake->doc);
+    }
+  return fake_reply (out, 404, "not found");
+}
+
+static void
+test_handle_is_resolved_when_possible_child (void)
+{
+  gchar *root;
+  gchar *path;
+  gchar *url;
+  gchar *config;
+  GVariant *cfg;
+  const gchar *did = NULL;
+  AmFakeServer *plc;
+  HandleFake fake = { 0 };
+
+  if (!g_test_subprocess ())
+    return;
+  root = fresh_home ();
+  path = am_cli_config_path ();
+  plc = am_fake_server_new (NULL, NULL);
+  url = am_fake_server_url (plc);
+  config = g_strdup_printf ("{\"plc_url\": \"%s\"}", url);
+
+  fake.did = DID;
+  fake.dns_status = WF_OK;
+  fake.well_known_status = WF_OK;
+  fake.plc_url = url;
+  fake.doc = DID_DOC;
+  wf_handle_set_dns_txt_resolver (fake_dns_txt, &fake);
+  am_atproto_set_transport_handler_for_test (fake_handle_xrpc, &fake);
+
+  make_parent_dir (path);
+  g_file_set_contents (path, config, -1, NULL);
+  g_assert_cmpint (cli ("set", "alice.test", NULL), ==, 0);
+
+  cfg = config_now ();
+  g_assert_true (g_variant_lookup (cfg, "did", "&s", &did));
+  g_assert_cmpstr (did, ==, DID);
+  g_variant_unref (cfg);
+
+  am_atproto_set_transport_handler_for_test (NULL, NULL);
+  wf_handle_set_dns_txt_resolver (NULL, NULL);
+  g_free (config);
+  g_free (url);
+  am_fake_server_free (plc);
+  g_free (path);
+  g_free (root);
+}
+
 static void
 test_handle_is_resolved_when_possible (void)
 {
-  g_test_skip ("libwolfram resolves a handle by DNS TXT first (wf_handle_resolve); no DNS seam in the C tests, "
-               "so a local fake cannot answer it and no real DNS is queried");
+  g_test_trap_subprocess ("/cli/handle/is-resolved-when-possible/child", 0, 0);
+  g_test_trap_assert_passed ();
+  g_test_trap_assert_stdout ("*Linked to " DID " (@alice.test).*");
+}
+
+static void
+test_handle_lookup_offline_is_temporary_child (void)
+{
+  gchar *root;
+  gchar *path;
+  gchar *url;
+  gchar *config;
+  AmFakeServer *plc;
+  HandleFake fake = { 0 };
+
+  if (!g_test_subprocess ())
+    return;
+  root = fresh_home ();
+  path = am_cli_config_path ();
+  plc = am_fake_server_new (NULL, NULL);
+  url = am_fake_server_url (plc);
+  /* No resolver fallback: the wire handle lookup's offline status is reported. */
+  config = g_strdup_printf ("{\"plc_url\": \"%s\", \"resolver_url\": \"\"}", url);
+
+  fake.dns_status = WF_ERR_NETWORK;
+  fake.well_known_status = WF_ERR_NETWORK;
+  fake.plc_url = url;
+  wf_handle_set_dns_txt_resolver (fake_dns_txt, &fake);
+  am_atproto_set_transport_handler_for_test (fake_handle_xrpc, &fake);
+
+  make_parent_dir (path);
+  g_file_set_contents (path, config, -1, NULL);
+  g_assert_cmpint (cli ("set", "alice.test", NULL), ==, EX_TEMPFAIL);
+  {
+    GVariant *cfg = config_now ();
+    const gchar *did = NULL;
+
+    g_assert_false (g_variant_lookup (cfg, "did", "&s", &did));
+    g_variant_unref (cfg);
+  }
+
+  am_atproto_set_transport_handler_for_test (NULL, NULL);
+  wf_handle_set_dns_txt_resolver (NULL, NULL);
+  g_free (config);
+  g_free (url);
+  am_fake_server_free (plc);
+  g_free (path);
+  g_free (root);
 }
 
 static void
 test_handle_lookup_offline_is_temporary (void)
 {
-  g_test_skip ("the offline result needs a DNS lookup to fail with a network status (wf_handle_resolve); "
-               "no DNS seam in the C tests, and no real DNS is queried");
+  g_test_trap_subprocess ("/cli/handle/lookup-offline-is-temporary/child", 0, 0);
+  g_test_trap_assert_passed ();
+  g_test_trap_assert_stderr ("*Give your account's DID instead*");
 }
 
 static void
@@ -1431,9 +1612,11 @@ main (int argc, char **argv)
   g_test_add_func ("/cli/unlink/clears-notification-state", test_unlink_clears_notification_state);
   g_test_add_func ("/cli/set/refuses-unsupported-did", test_set_refuses_unsupported_did);
   g_test_add_func ("/cli/set/did-needs-no-handle-lookup", test_set_did_needs_no_handle_lookup);
+  g_test_add_func ("/cli/handle/is-resolved-when-possible/child", test_handle_is_resolved_when_possible_child);
   g_test_add_func ("/cli/handle/is-resolved-when-possible", test_handle_is_resolved_when_possible);
   g_test_add_func ("/cli/handle/unresolvable-asks-for-did/child", test_unresolvable_handle_asks_for_did_child);
   g_test_add_func ("/cli/handle/unresolvable-asks-for-did", test_unresolvable_handle_asks_for_did);
+  g_test_add_func ("/cli/handle/lookup-offline-is-temporary/child", test_handle_lookup_offline_is_temporary_child);
   g_test_add_func ("/cli/handle/lookup-offline-is-temporary", test_handle_lookup_offline_is_temporary);
   g_test_add_func ("/cli/accounts/need-a-linked-account", test_accounts_need_a_linked_account);
   g_test_add_func ("/cli/sync/needs-a-linked-account", test_sync_needs_a_linked_account);

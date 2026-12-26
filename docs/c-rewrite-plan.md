@@ -211,9 +211,11 @@ The `cli`, the launcher and the systemd units are ported last, in E.
   Transport tests in `tests/test_atproto.py`.
 - Tests for the handle path in `cli`: `tests/c/test_cli.c` covers the refusal of
   an unresolvable handle (an invalid one, which never reaches DNS). The two cases
-  that need a DNS answer (a resolved handle, and an offline lookup) are skipped
-  with the reason. libwolfram resolves handles by DNS TXT before any resolver, and
-  it has no DNS seam, so no local fake can answer them.
+  that need a DNS answer (a resolved handle, and an offline lookup) were deferred
+  until libwolfram gained a DNS TXT resolver seam and an XRPC handler seam; they
+  are now covered as `/cli/handle/is-resolved-when-possible` and
+  `/cli/handle/lookup-offline-is-temporary`. The rest of the 13 handle cases remain
+  deferred in `docs/c-port-test-map.md` (#85).
 - Every other module: not started.
 
 ## Landing and testing
