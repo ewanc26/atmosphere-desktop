@@ -21,8 +21,6 @@
 static gchar *example_path;      /* the built word-filter executable */
 static gchar *example_manifest;  /* examples/plugins/word-filter/word-filter.json */
 
-/* ----- helpers ---------------------------------------------------------- */
-
 static gchar *
 make_tmp (void)
 {
@@ -98,8 +96,6 @@ load_one (const gchar *dir, const gchar *name, guint timeout_ms)
 
   return am_plugins_load (dir, enabled, timeout_ms);
 }
-
-/* ----- the loader -------------------------------------------------------- */
 
 static void
 test_loader_accepts_a_good_plugin (void)
@@ -282,8 +278,6 @@ test_config_lists_plugins (void)
   g_variant_unref (config);
   g_variant_unref (empty);
 }
-
-/* ----- protocol 1 and the failure rules ---------------------------------- */
 
 static void
 test_reply_drops_and_keeps (void)
@@ -473,8 +467,6 @@ test_payload_has_no_credential_keys (void)
   g_free (dir);
 }
 
-/* ----- the search hook --------------------------------------------------- */
-
 #define SEARCH_MANIFEST "{\"name\":\"finder\",\"protocol\":1,\"hooks\":[\"search\"]}"
 #define GOOD_URI "at://alice.test/app.bsky.feed.post/3kabc"
 
@@ -597,8 +589,6 @@ test_search_timeout_disables_plugin (void)
   g_free (dir);
 }
 
-/* ----- the post hook ----------------------------------------------------- */
-
 #define POST_MANIFEST "{\"name\":\"poster\",\"protocol\":1,\"hooks\":[\"post\"]}"
 
 /* The post request has exactly kind, text and uri (with protocol and hook), and none of the
@@ -716,8 +706,6 @@ test_post_bad_reply_disables_plugin (void)
   remove_tree (dir);
   g_free (dir);
 }
-
-/* ----- the example plugin ------------------------------------------------ */
 
 static void
 test_example_plugin_drops_the_matching_case (void)

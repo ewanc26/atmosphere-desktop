@@ -17,8 +17,6 @@
 #define BACKOFF_MAX_SECONDS (6 * 60 * 60)
 #define BACKOFF_MAX_SHIFT 20
 
-/* ---- lifecycle ------------------------------------------------------------ */
-
 void
 am_queue_item_free (AmQueueItem *item)
 {
@@ -32,8 +30,6 @@ am_queue_item_free (AmQueueItem *item)
   g_free (item->last_error);
   g_free (item);
 }
-
-/* ---- paths and checks ----------------------------------------------------- */
 
 static gboolean
 id_valid (const gchar *id)
@@ -98,8 +94,6 @@ now_iso (void)
   g_date_time_unref (now);
   return text;
 }
-
-/* ---- JSON ----------------------------------------------------------------- */
 
 static void
 add_string_member (JsonBuilder *b, const gchar *name, const gchar *value)
@@ -222,8 +216,6 @@ out:
   g_object_unref (parser);
   return q;
 }
-
-/* ---- files ---------------------------------------------------------------- */
 
 /* Read a queue file, refusing anything that is not a plain file the owner alone can read.
  * O_NOFOLLOW makes a symlink an error rather than a read through it. */
@@ -366,8 +358,6 @@ item_save (const gchar *state_dir, const AmQueueItem *q, GError **error)
   g_free (data);
   return ok;
 }
-
-/* ---- the public API ------------------------------------------------------- */
 
 AmQueueItem *
 am_queue_add (const gchar *state_dir, const gchar *text, GError **error)

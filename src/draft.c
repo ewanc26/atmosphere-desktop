@@ -14,8 +14,6 @@
 #define DRAFT_SUFFIX ".json"
 #define DRAFT_ID_MAX 64
 
-/* ---- lifecycle ------------------------------------------------------------ */
-
 static void
 image_free (gpointer p)
 {
@@ -58,8 +56,6 @@ am_draft_add_image (AmDraft *draft, const gchar *path, const gchar *alt)
   img->alt = g_strdup (alt);
   g_ptr_array_add (draft->images, img);
 }
-
-/* ---- paths and checks ----------------------------------------------------- */
 
 gboolean
 am_draft_id_valid (const gchar *id)
@@ -125,8 +121,6 @@ now_iso (void)
   g_date_time_unref (now);
   return text;
 }
-
-/* ---- JSON ----------------------------------------------------------------- */
 
 static void
 add_string_member (JsonBuilder *b, const gchar *name, const gchar *value)
@@ -266,8 +260,6 @@ out:
   return draft;
 }
 
-/* ---- files ---------------------------------------------------------------- */
-
 /* Read a draft file, refusing anything that is not a plain file the owner alone can read.
  * O_NOFOLLOW makes a symlink an error rather than a read through it. */
 static gboolean
@@ -382,8 +374,6 @@ write_atomic (const gchar *path, const gchar *data, gsize len, GError **error)
   g_free (dir);
   return ok;
 }
-
-/* ---- the public API ------------------------------------------------------- */
 
 static gboolean
 image_ok (const AmDraftImage *img, GError **error)
@@ -571,8 +561,6 @@ am_draft_discard (const gchar *state_dir, const gchar *id, GError **error)
   g_free (path);
   return ok;
 }
-
-/* ---- restoring the composer's draft --------------------------------------- */
 
 static gboolean
 text_blank (const gchar *text)

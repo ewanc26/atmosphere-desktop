@@ -46,8 +46,6 @@ static const gunichar BIDI_CHARS[] = {
   0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069, 0x200e, 0x200f
 };
 
-/* ---- paths ------------------------------------------------------------- */
-
 static gchar *
 home_dir (void)
 {
@@ -120,8 +118,6 @@ am_sync_paths_face_icon (const AmSyncPaths *paths)
 {
   return g_build_filename (paths->home, FACE_ICON_NAME, NULL);
 }
-
-/* ---- results and hashing ------------------------------------------------ */
 
 void
 am_sync_result_init (AmSyncResult *result)
@@ -246,8 +242,6 @@ out:
   g_free (tmpl);
   return FALSE;
 }
-
-/* ---- state ------------------------------------------------------------- */
 
 /* A state value: a string, or NULL for JSON null. */
 static GVariant *
@@ -419,8 +413,6 @@ dict_set (GVariantDict *dict, const gchar *key, const gchar *value)
 {
   g_variant_dict_insert_value (dict, key, state_value (value));
 }
-
-/* ---- names and images --------------------------------------------------- */
 
 static gboolean
 is_bidi (gunichar c)
@@ -652,8 +644,6 @@ am_sync_prepare_image (const guint8 *data, gsize len, GError **error)
   g_object_unref (pix);
   return result;
 }
-
-/* ---- the sync run ------------------------------------------------------- */
 
 /* The lock file, held for the whole run (_Lock). */
 typedef struct
