@@ -148,8 +148,6 @@ fixture_teardown (Fixture *f, gconstpointer unused)
   am_fake_server_free (f->server);
 }
 
-/* -- identity and DID resolution ------------------------------------------------ */
-
 static void
 test_resolve_did_reads_handle_and_pds (Fixture *f, gconstpointer unused)
 {
@@ -314,8 +312,6 @@ test_verified_handle_needs_a_claimed_handle (Fixture *f, gconstpointer unused)
   g_assert_cmpuint (am_fake_server_count (f->server), ==, 0);
   am_atproto_identity_clear (&no_handle);
 }
-
-/* -- profiles -------------------------------------------------------------------- */
 
 static void
 test_profile_fields (Fixture *f, gconstpointer unused)
@@ -581,8 +577,6 @@ test_null_and_missing_did_fields (Fixture *f, gconstpointer unused)
   g_assert_false (am_atproto_resolve_did (f->client, DID, &got, &error));
   ASSERT_ERROR (error, AM_ERROR_PROFILE);
 }
-
-/* -- avatars and CIDs ------------------------------------------------------------ */
 
 static void
 png_profile (Fixture *f, AmAtprotoProfile *profile)

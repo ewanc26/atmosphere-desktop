@@ -186,8 +186,6 @@ am_daemon_quit (AmDaemon *d)
     g_main_loop_quit (d->loop);
 }
 
-/* -- sources ---------------------------------------------------------------- */
-
 /* Attach source to the daemon's context, not the default one: the loop runs that context. */
 static guint
 attach_source (AmDaemon *d, GSource *source, GSourceFunc func)
@@ -218,8 +216,6 @@ remove_source (AmDaemon *d, guint *id)
     g_source_destroy (source);
   *id = 0;
 }
-
-/* -- the idle timer and the bus name -------------------------------------- */
 
 static gboolean
 idle_quit (gpointer user_data)
@@ -298,8 +294,6 @@ on_name_lost (GDBusConnection *connection, const gchar *name, gpointer user_data
   g_free (msg);
   g_main_loop_quit (d->loop);
 }
-
-/* -- worker threads ------------------------------------------------------ */
 
 /* Runs on the search worker. The result comes back to the main context. */
 static gboolean search_done (gpointer data);
@@ -380,8 +374,6 @@ search_worker (gpointer data, gpointer user_data)
     }
   g_main_context_invoke_full (d->context, G_PRIORITY_DEFAULT, search_done, job, NULL);
 }
-
-/* -- replies --------------------------------------------------------------- */
 
 static void
 return_failed (GDBusMethodInvocation *invocation, const gchar *message)
@@ -534,8 +526,6 @@ start_search (AmDaemon *d, GDBusMethodInvocation *invocation, SearchKind kind, g
   g_thread_pool_push (d->search_pool, job, NULL);
 }
 
-/* -- notifications poll ----------------------------------------------------- */
-
 static gboolean poll_tick (gpointer user_data);
 static gboolean refresh_tick (gpointer user_data);
 
@@ -661,8 +651,6 @@ start_notifications (gpointer user_data)
   return poll_tick (d);
 }
 
-/* -- open ----------------------------------------------------------------- */
-
 static gboolean
 open_link (AmDaemon *d, const gchar *url, GError **error)
 {
@@ -721,8 +709,6 @@ last_strv (GVariant *params)
   g_variant_get (last, "^as", &strv);
   return strv;
 }
-
-/* -- GNOME Shell SearchProvider2 -------------------------------------------- */
 
 static void
 gnome_method_call (GDBusConnection *connection, const gchar *sender, const gchar *object_path,
@@ -833,8 +819,6 @@ gnome_method_call (GDBusConnection *connection, const gchar *sender, const gchar
     g_dbus_method_invocation_return_dbus_error (invocation, "org.freedesktop.DBus.Error.UnknownMethod", method_name);
 }
 
-/* -- KRunner ---------------------------------------------------------------- */
-
 static void
 krunner_method_call (GDBusConnection *connection, const gchar *sender, const gchar *object_path,
                      const gchar *interface_name, const gchar *method_name, GVariant *parameters,
@@ -898,8 +882,6 @@ krunner_method_call (GDBusConnection *connection, const gchar *sender, const gch
   else
     g_dbus_method_invocation_return_dbus_error (invocation, "org.freedesktop.DBus.Error.UnknownMethod", method_name);
 }
-
-/* -- the main loop --------------------------------------------------------- */
 
 /* Stop the workers, wait for the ones running, and run the replies they queued. */
 static void

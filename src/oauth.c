@@ -99,8 +99,6 @@ new_transport (const gchar *base, const gchar *ca_file)
   return transport;
 }
 
-/* ----- XRPC call helpers ---------------------------------------------- */
-
 static void
 append_item (GString *query, const gchar *key, GVariant *item)
 {
@@ -219,8 +217,6 @@ am_call_reply (const guint8 *json, gsize len, GError **error)
     }
   return value;
 }
-
-/* ----- loopback redirect ---------------------------------------------- */
 
 /* Percent-encoding as Python's urlencode does it: spaces become '+'. */
 static gchar *
@@ -465,8 +461,6 @@ am_oauth_callback_server_wait (AmOAuthCallbackServer *server, gdouble timeout_se
   g_mutex_unlock (&server->mutex);
   return result;
 }
-
-/* ----- sign-in -------------------------------------------------------- */
 
 /* The public loopback client has no hosted metadata, so the app builds it from
  * the values in its client_id, as the Python version does. */
@@ -728,8 +722,6 @@ out:
   g_free (session_json);
   return session;
 }
-
-/* ----- the session ---------------------------------------------------- */
 
 AmOAuthSession *
 am_oauth_session_open (const AmAtprotoIdentity *ident, AmKeyring *store, const gchar *plc_url,

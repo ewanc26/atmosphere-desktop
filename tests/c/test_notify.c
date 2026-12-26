@@ -33,8 +33,6 @@
 #define NOTIF_PATH "/org/freedesktop/Notifications"
 #define NOTIF_IFACE "org.freedesktop.Notifications"
 
-/* ----- the fake AppView and PDS ------------------------------------------ */
-
 typedef struct
 {
   gchar *notes;                 /* the JSON members of "notifications", without brackets */
@@ -160,8 +158,6 @@ notes_join (gchar *first, ...)
 }
 
 #define JOIN(...) notes_join (__VA_ARGS__, NULL)
-
-/* ----- fixture ----------------------------------------------------------- */
 
 typedef struct
 {
@@ -331,8 +327,6 @@ shown_at (Fixture *f, guint i)
 {
   return g_ptr_array_index (f->shown, i);
 }
-
-/* ----- the Notifications cases ------------------------------------------ */
 
 static void
 test_first_run_sets_cursor_without_showing (Fixture *f, gconstpointer data)
@@ -1466,10 +1460,6 @@ test_closed_notification_forgets_its_link (void)
   g_ptr_array_unref (opened);
   fake_stop (&fake);
 }
-
-/* ----- entry ------------------------------------------------------------- */
-
-/* ----- muted and blocked accounts ----------------------------------------- */
 
 #define THIRD "did:plc:thirdthirdthirdthird333"
 

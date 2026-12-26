@@ -62,8 +62,6 @@ entry_free (gpointer data)
   g_free (entry);
 }
 
-/* ----- the loader ------------------------------------------------------- */
-
 gchar *
 am_plugins_default_dir (void)
 {
@@ -522,8 +520,6 @@ am_plugin_row_free (gpointer data)
   g_free (row->uri);
   g_free (row);
 }
-
-/* ----- the protocol ----------------------------------------------------- */
 
 /* Sets a string member, or null for NULL. */
 static void

@@ -275,8 +275,6 @@ fixture_teardown (Fixture *f, gconstpointer unused)
   g_free (f->root);
 }
 
-/* ---- helpers ------------------------------------------------------------ */
-
 static gboolean
 run_sync (Fixture *f, gboolean dry_run, gboolean force, AmSyncResult *result, GError **error)
 {
@@ -419,8 +417,6 @@ joined (GPtrArray *items)
   return g_string_free (out, FALSE);
 }
 
-/* ---- pure functions ----------------------------------------------------- */
-
 static void
 test_normalise_name (void)
 {
@@ -530,8 +526,6 @@ test_prepare_image_converts_and_scales (void)
   g_bytes_unref (out);
   g_free (bmp);
 }
-
-/* ---- the sync ------------------------------------------------------------ */
 
 static void
 test_first_sync_sets_name_picture_and_face (gconstpointer unused)

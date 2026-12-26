@@ -44,8 +44,6 @@ free_identity (AmAtprotoIdentity *ident)
   am_atproto_identity_clear (ident);
 }
 
-/* ----- loopback ids and the callback listener -------------------------- */
-
 static void
 test_loopback_ids (void)
 {
@@ -149,8 +147,6 @@ test_no_redirect_times_out_to_none (void)
   g_assert_null (params);
   am_oauth_callback_server_free (server);
 }
-
-/* ----- DPoP calls against a local PDS ---------------------------------- */
 
 /* The decoded JSON of one JWT segment: 0 is the header, 1 the claims. */
 static gchar *
@@ -618,8 +614,6 @@ test_loopback_client_metadata_matches_its_client_id (void)
   g_free (client_id);
   g_free (redirect);
 }
-
-/* ----- logout ----------------------------------------------------------- */
 
 static guint16
 unused_loopback_port (void)

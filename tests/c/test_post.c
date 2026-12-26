@@ -197,8 +197,6 @@ count_requests (Fixture *f, const gchar *prefix)
   return n;
 }
 
-/* ---- Graphemes ---- */
-
 static void
 test_graphemes (void)
 {
@@ -211,8 +209,6 @@ test_graphemes (void)
   g_assert_cmpuint (am_post_grapheme_count ("\xF0\x9F\x87\xAC\xF0\x9F\x87\xA7"), ==, 1); /* flag */
   g_assert_cmpuint (am_post_grapheme_count ("\xE2\x9D\xA4\xEF\xB8\x8F"), ==, 1);       /* variation selector */
 }
-
-/* ---- Facets ---- */
 
 static gchar *
 resolve_bob (const gchar *handle, gpointer user_data, GError **error)
@@ -371,8 +367,6 @@ test_facets_numeric_and_email_are_not_tags_or_mentions (void)
   g_ptr_array_unref (f);
 }
 
-/* ---- Limits and defaults ---- */
-
 static void
 test_validate_limits (void)
 {
@@ -455,8 +449,6 @@ test_default_langs_from_env (void)
   g_strfreev (langs);
   g_unsetenv ("LC_ALL");
 }
-
-/* ---- Publishing against the fake PDS ---- */
 
 static void
 test_text_post (Fixture *f, gconstpointer unused)
