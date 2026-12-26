@@ -30,31 +30,31 @@ the Meson test names in `meson.build` (`C oauth`, `C atproto`, and so on).
 | Python file | Tests | Covered (existing or added) | Goes with the Python deletion | Deferred |
 |---|---:|---:|---:|---:|
 | `tests/test_atproto.py` | 40 | 30 | 1 | 9 |
-| `tests/test_cli.py` | 14 | 10 | 1 | 3 |
+| `tests/test_cli.py` | 14 | 12 | 1 | 1 |
 | `tests/test_desktop.py` | 70 | 70 | 0 | 0 |
 | `tests/test_oauth.py` | 13 | 13 | 0 | 0 |
 | `tests/test_sync.py` | 35 | 33 | 1 | 1 |
 | `tests/test_wolfram.py` | 14 | 12 | 2 | 0 |
-| **Total** | **186** | **168** | **5** | **13** |
+| **Total** | **186** | **170** | **5** | **11** |
 
-Of the 168 covered rows, 28 are `added:`: 11 from the previous change, 11
+Of the 170 covered rows, 28 are `added:`: 11 from the previous change, 11
 from the change that closed the raw-socket, TLS, directory, nonce, Bearer,
 status text and logout cases, and 6 from the poller seam change (#86). Two more covered rows
 (`/cli/config/legacy-file-is-read` and `/sync/prepare-image/converts-and-scales`)
 extend an existing C test with a new one, and are marked `covered` with the new
 test named.
 
-The 13 deferred rows are all handle cases (DNS seam, tracked in #85).
+The 11 deferred rows are all handle cases (tracked in #85).
 
 Deferred, by blocker:
 
-- **libwolfram DNS seam (needs a Wolfram change):** the handle half of resolution
+- **Handle-resolution C ports (open work, #85):** the handle half of resolution
   (`resolve`, `resolve_handle`, the resolver fallback, the well-known fallback),
-  `resolve_did` with a handle claim, the DNS error kinds, the two skipped cases in
-  `tests/c/test_cli.c`, and the sync handle label. libwolfram resolves a handle by
-  DNS TXT and well-known before any resolver. Nothing in C may work around it.
-  The Wolfram issue for a DNS seam is ewanc26/wolfram#373; the 13 cases are tracked
-  in #85.
+  `resolve_did` with a handle claim, the DNS error kinds, the syntax-failure branch
+  of `unresolvable-asks-for-did`, and the sync handle label. libwolfram now has a
+  DNS TXT resolver seam (ewanc26/wolfram#377), so the two previously skipped CLI
+  cases are covered using that and `wf_xrpc_set_handler`; the remaining Python
+  cases need their deleted tests recovered from history and ported.
 - **Raw-socket transport (done):** a truncated body, a drip-fed body and an
   unresponsive server are `AM_FAKE_RAW_*` modes of `am-fake-server`. The app's 60 s
   deadline is a constant, so the drip-feed and unresponsive cases call libwolfram
@@ -122,9 +122,9 @@ Deferred, by blocker:
 |---|---|
 | `RequiresWolfram.test_missing_library_is_a_clear_config_error` | goes with the Python deletion: the absence probe. libwolfram is a build-time dependency in Meson, so the C binary cannot start without it |
 | `SetCommand.test_did_needs_no_handle_lookup` | added: `/cli/set/did-needs-no-handle-lookup` (a local PLC fake; one request, for the DID document) |
-| `SetCommand.test_handle_is_resolved_when_possible` | deferred: DNS seam. Skipped in C as `/cli/handle/is-resolved-when-possible` |
-| `SetCommand.test_unresolvable_handle_asks_for_did` | deferred: the syntax refusal is covered (`/cli/handle/unresolvable-asks-for-did`). The branch for a DNS failure needs the DNS seam |
-| `SetCommand.test_handle_lookup_offline_is_temporary` | deferred: DNS seam. Skipped in C as `/cli/handle/lookup-offline-is-temporary` |
+| `SetCommand.test_handle_is_resolved_when_possible` | covered: `/cli/handle/is-resolved-when-possible` (libwolfram's DNS TXT resolver and `.well-known` transport seams, with the DID document answered for a local PLC fake) |
+| `SetCommand.test_unresolvable_handle_asks_for_did` | deferred: the syntax refusal is covered (`/cli/handle/unresolvable-asks-for-did`). The branch for a DNS failure still needs a C port |
+| `SetCommand.test_handle_lookup_offline_is_temporary` | covered: `/cli/handle/lookup-offline-is-temporary` (both lookup seams report `WF_ERR_NETWORK`, no resolver fallback, `EX_TEMPFAIL` and no DID saved) |
 | `SetCommand.test_legacy_config_is_still_used` | covered: `/cli/config/path` (the legacy path) and added `/cli/config/legacy-file-is-read` (the value is read) |
 | `SetCommand.test_malformed_did` | covered: `/cli/set/refuses-unsupported-did` (`did:key:`, `did:plc:` and `did:plc:short`, with no request) |
 | `NotificationSettings.test_types_are_saved_and_reported` | added: `/cli/notifications/status-text` (the status text, captured from a trapped child). The saved value and exit codes are `/cli/notifications/types` |

@@ -3,6 +3,7 @@
 #pragma once
 
 #include <glib.h>
+#include <wolfram/xrpc.h>
 #include "am-error.h"
 
 G_BEGIN_DECLS
@@ -78,5 +79,10 @@ gboolean am_atproto_cid_matches (const gchar *cid, const guint8 *data, gsize len
 /* TRUE for the errors Python's TemporaryError covers (nothing is known to be wrong:
  * try again later): AM_ERROR_TEMPORARY, AM_ERROR_NETWORK and AM_ERROR_ACCOUNT_INACTIVE. */
 gboolean am_atproto_error_is_temporary (const GError *error);
+
+/* Test seam: install an XRPC handler on transports created by this module (resolve_did,
+ * resolve_handle and the XRPC queries). Pass NULL to restore real network I/O. Not for
+ * production use. */
+void am_atproto_set_transport_handler_for_test (wf_xrpc_handler_fn fn, void *userdata);
 
 G_END_DECLS

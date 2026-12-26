@@ -106,6 +106,18 @@ am_atproto_profile_clear (AmAtprotoProfile *profile)
   g_clear_pointer (&profile->avatar_mime, g_free);
 }
 
+/* Test seam: install an XRPC handler on every transport this module creates.
+ * Pass NULL to restore real network I/O. Not for production use. */
+static wf_xrpc_handler_fn test_xrpc_handler;
+static void *test_xrpc_handler_data;
+
+void
+am_atproto_set_transport_handler_for_test (wf_xrpc_handler_fn fn, void *userdata)
+{
+  test_xrpc_handler = fn;
+  test_xrpc_handler_data = userdata;
+}
+
 /* A libwolfram client used as the transport for one origin, set up as Python's Http:
  * https only for an https base, at most five redirects, a response size limit, the
  * whole-response deadline and the app's user agent. */
@@ -124,6 +136,8 @@ transport_new (const gchar *base, gsize max_bytes, const gchar *ca_file)
   if (ca_file != NULL)
     wf_xrpc_client_set_ca_bundle (client, ca_file);
   wf_xrpc_client_set_user_agent (client, AM_ATPROTO_USER_AGENT);
+  if (test_xrpc_handler != NULL)
+    wf_xrpc_set_handler (client, test_xrpc_handler, test_xrpc_handler_data);
   return client;
 }
 
