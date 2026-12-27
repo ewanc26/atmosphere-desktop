@@ -159,8 +159,8 @@ test_session = executable('test_session', 'tests/c/test_session.c',
   dependencies: [glib_dep, gio_dep, wolfram_dep, libsecret_dep, json_glib_dep])
 test('C session', test_session, timeout: 120)
 
-# The atproto cases run against a local fake PLC and PDS (never a real one). Handle
-# lookups are not covered: libwolfram's handle resolution goes to DNS.
+# The atproto cases run against a local fake PLC and PDS (never a real one); handle
+# lookups use libwolfram's DNS TXT resolver and XRPC transport handler seams.
 test_atproto = executable('test_atproto', 'tests/c/test_atproto.c',
   link_with: [am_core, am_fake_server],
   include_directories: src_inc,

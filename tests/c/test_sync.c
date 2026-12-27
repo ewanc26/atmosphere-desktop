@@ -4,8 +4,8 @@
  * 127.0.0.1 (am-fake-server, with a throwaway self-signed certificate made for each run).
  * AccountsService is a fake org.freedesktop.Accounts on the private bus that
  * tests/c/private-bus.sh sets up, never the host's. The no-write test checks that every
- * request the module makes to the PDS is a GET. Handle lookups are not covered: libwolfram
- * resolves handles over DNS, which the fake cannot stand in for. */
+ * request the module makes to the PDS is a GET. Handle lookups use libwolfram's DNS TXT
+ * resolver seam and XRPC transport handler seam, never real DNS or HTTP. */
 #define _DEFAULT_SOURCE  /* symlink and flock are POSIX, not C11 */
 
 #include <errno.h>
@@ -50,6 +50,7 @@ typedef struct
   AmAtprotoClient *client;
   AmFakeAccounts *fake;    /* NULL when AccountsService is not used */
   AmAccounts *accounts;    /* NULL when AccountsService is not used */
+  const gchar *claimed_handle; /* alsoKnownAs handle in the DID document (wire handler) */
 
   /* What the fake PDS serves. Changed between runs, never during one. */
   gchar *name;             /* displayName, or NULL */
@@ -181,6 +182,72 @@ handle_pds (const AmFakeRequest *request, AmFakeReply *reply, gpointer data)
     }
 }
 
+/* Test-only transport handler for the renamed-handle case: answers the .well-known
+ * lookup after DNS TXT returns WF_ERR_NOT_FOUND, serves the DID document with the
+ * handle the test claims, and delegates every other request to the local fake. */
+static wf_status
+handle_wire (void *userdata, const char *method, const char *url,
+             const char *content_type, const char *body, size_t body_len,
+             const wf_http_header *headers, size_t header_count, wf_response *out)
+{
+  Fixture *f = userdata;
+  wf_status status;
+
+  (void) content_type;
+  (void) body;
+  (void) body_len;
+  (void) headers;
+  (void) header_count;
+  if (g_str_has_suffix (url, "/.well-known/atproto-did"))
+    return am_test_wire_reply (out, 200, DID "\n");
+  if (g_str_has_suffix (url, "/" DID))
+    {
+      gchar *doc = g_strdup_printf ("{\"id\":\"%s\",\"alsoKnownAs\":[\"at://%s\"],"
+                                    "\"service\":[{\"id\":\"#atproto_pds\","
+                                    "\"type\":\"AtprotoPersonalDataServer\","
+                                    "\"serviceEndpoint\":\"%s\"}]}",
+                                    DID, f->claimed_handle, f->pds);
+
+      status = am_test_wire_reply (out, 200, doc);
+      g_free (doc);
+      return status;
+    }
+  if (g_str_has_prefix (url, f->base))
+    {
+      AmFakeRequest req = { 0 };
+      AmFakeReply rep = { 0 };
+      gsize len;
+
+      req.method = (gchar *) method;
+      req.target = (gchar *) (url + strlen (f->base));
+      req.headers = NULL;
+      req.body = "";
+      req.body_len = 0;
+      handle_pds (&req, &rep, f);
+      len = rep.body != NULL ? (rep.body_len != 0 ? rep.body_len : strlen (rep.body)) : 0;
+      memset (out, 0, sizeof *out);
+      out->status = (long) rep.status;
+      if (rep.body != NULL)
+        {
+          out->body = malloc (len + 1);
+          if (out->body == NULL)
+            {
+              g_free (rep.headers);
+              g_free (rep.body);
+              return WF_ERR_ALLOC;
+            }
+          memcpy (out->body, rep.body, len);
+          out->body[len] = '\0';
+          out->body_len = len;
+        }
+      status = rep.status >= 200 && rep.status < 300 ? WF_OK : WF_ERR_HTTP;
+      g_free (rep.headers);
+      g_free (rep.body);
+      return status;
+    }
+  return am_test_wire_reply (out, 404, "{\"error\":\"NotFound\"}");
+}
+
 static void
 fixture_setup (Fixture *f, gconstpointer unused)
 {
@@ -216,6 +283,7 @@ fixture_setup (Fixture *f, gconstpointer unused)
   f->client = am_atproto_client_new (f->base, NULL, f->cert);
 
   f->name = g_strdup ("Alice");
+  f->claimed_handle = "alice.test";
   f->active = TRUE;
   f->profile_missing = FALSE;
   f->blob_status = 0;
@@ -259,6 +327,8 @@ fixture_teardown (Fixture *f, gconstpointer unused)
   if (f->fake != NULL)
     am_fake_accounts_stop (f->fake);
   am_atproto_client_free (f->client);
+  am_atproto_set_transport_handler_for_test (NULL, NULL);
+  wf_handle_set_dns_txt_resolver (NULL, NULL);
   am_fake_server_free (f->server);
   am_fake_server_free (f->server2);
   g_free (f->base2);
@@ -603,6 +673,38 @@ test_second_sync_is_a_no_op (gconstpointer unused)
       blob_fetches++;
   g_assert_cmpuint (blob_fetches, ==, 1);
   g_free (sp);
+  am_sync_result_clear (&r);
+  fixture_teardown (&f, NULL);
+}
+
+/* NormalSync.test_renamed_handle_is_only_a_label: the DID document now claims a new
+ * handle, and that handle resolves to the same DID. The handle is a label on the state
+ * and result, not a reason to write to AccountsService. */
+static void
+test_renamed_handle_is_only_a_label (gconstpointer unused)
+{
+  AmTestDnsFake dns = { WF_ERR_NOT_FOUND, NULL, NULL };
+  Fixture f = { 0 };
+  AmSyncResult r;
+  GVariant *state;
+
+  (void) unused;
+  fixture_setup (&f, NULL);
+  wf_handle_set_dns_txt_resolver (am_test_fake_dns_txt, &dns);
+  am_atproto_set_transport_handler_for_test (handle_wire, &f);
+  sync_ok (&f, &r, FALSE);
+  g_assert_cmpstr (r.handle, ==, "alice.test");
+  am_sync_result_clear (&r);
+  clear_writes (&f);
+
+  wf_did_cache_clear ();
+  f.claimed_handle = "alice.example.com";
+  sync_ok (&f, &r, FALSE);
+  g_assert_cmpstr (r.handle, ==, "alice.example.com");
+  g_assert_cmpuint (account_writes (&f), ==, 0);
+  state_load (&f, &state);
+  assert_state (state, "handle", "alice.example.com");
+  g_variant_unref (state);
   am_sync_result_clear (&r);
   fixture_teardown (&f, NULL);
 }
@@ -1494,6 +1596,7 @@ main (int argc, char **argv)
   g_test_add_func ("/sync/prepare-image/converts-and-scales", test_prepare_image_converts_and_scales);
   g_test_add_data_func ("/sync/first-sync", NULL, test_first_sync_sets_name_picture_and_face);
   g_test_add_data_func ("/sync/second-sync-is-a-no-op", NULL, test_second_sync_is_a_no_op);
+  g_test_add_data_func ("/sync/renamed-handle-is-only-a-label", NULL, test_renamed_handle_is_only_a_label);
   g_test_add_data_func ("/sync/new-avatar-replaces-picture", NULL, test_new_avatar_cid_replaces_picture);
   g_test_add_data_func ("/sync/dry-run-writes-nothing", NULL, test_dry_run_writes_nothing);
   g_test_add_data_func ("/sync/dry-run-calls-no-setter", NULL, test_dry_run_calls_no_setter);

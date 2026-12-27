@@ -1,8 +1,7 @@
 /* Tests for the C atproto module (src/atproto.c), ported from the Python atproto tests.
- * No real PDS or PLC is contacted: the PLC directory and the PDS are a local fake on
- * 127.0.0.1 (am-fake-server). Handle lookups are not covered here: libwolfram's
- * handle resolution goes to DNS and the well-known file, which the fake cannot stand
- * in for (see the PR). */
+ * No real PDS, PLC, resolver or DNS is contacted: the PLC directory and the PDS are a
+ * local fake on 127.0.0.1 (am-fake-server), and handle lookups use libwolfram's DNS TXT
+ * resolver seam and XRPC transport handler seam. */
 #include <string.h>
 #include <glib.h>
 #include <glib/gstdio.h>
@@ -47,6 +46,11 @@ typedef struct
   guint n_routes;
   AmAtprotoClient *client;
   AmAtprotoIdentity ident;   /* a PDS identity pointing at the fake */
+  AmTestDnsFake dns;         /* answer for the DNS TXT seam in handle tests */
+  const gchar *well_known;   /* 200 body for /.well-known/atproto-did, or NULL for 404 */
+  const gchar *resolver_body;/* 200 body for com.atproto.identity.resolveHandle, or NULL */
+  const gchar *doc_override; /* DID document body for the PLC, or NULL for DOC_JSON */
+  GPtrArray *seen;           /* URLs answered by the wire handler */
 } Fixture;
 
 /* Expects success: the error is printed first, so a failure shows why. */
@@ -127,6 +131,9 @@ fixture_setup (Fixture *f, gconstpointer unused)
   f->ident.did = g_strdup (DID);
   f->ident.handle = g_strdup ("alice.test");
   f->ident.pds = g_strdup (f->base);
+  f->dns.status = WF_ERR_NOT_FOUND;
+  f->dns.qname = "_atproto.alice.test";
+  f->seen = g_ptr_array_new_with_free_func (g_free);
   wf_did_cache_clear ();
   route_set (f, PLC_PATH, 200, DOC_JSON);
 }
@@ -144,8 +151,71 @@ fixture_teardown (Fixture *f, gconstpointer unused)
     }
   am_atproto_identity_clear (&f->ident);
   am_atproto_client_free (f->client);
+  am_atproto_set_transport_handler_for_test (NULL, NULL);
+  wf_handle_set_dns_txt_resolver (NULL, NULL);
+  g_ptr_array_unref (f->seen);
   g_free (f->base);
   am_fake_server_free (f->server);
+}
+
+/* Answers the DNS TXT, .well-known, resolveHandle and DID document requests without
+ * any real DNS or network. The DID document is answered for the local fake's URL. */
+static wf_status
+handle_wire (void *userdata, const char *method, const char *url, const char *content_type,
+             const char *body, size_t body_len, const wf_http_header *headers, size_t header_count,
+             wf_response *out)
+{
+  Fixture *f = userdata;
+  const gchar *path;
+
+  (void) method;
+  (void) content_type;
+  (void) body;
+  (void) body_len;
+  (void) headers;
+  (void) header_count;
+  g_ptr_array_add (f->seen, g_strdup (url));
+  if (g_str_has_suffix (url, "/.well-known/atproto-did"))
+    return f->well_known != NULL
+           ? am_test_wire_reply (out, 200, f->well_known)
+           : am_test_wire_reply (out, 404, "{\"error\":\"NotFound\"}");
+  if (strstr (url, "/xrpc/com.atproto.identity.resolveHandle?") != NULL)
+    return f->resolver_body != NULL
+           ? am_test_wire_reply (out, 200, f->resolver_body)
+           : am_test_wire_reply (out, 404, "{\"error\":\"NotFound\"}");
+  if (g_str_has_prefix (url, f->base))
+    {
+      path = url + strlen (f->base);
+      if (*path == '/')
+        path++;
+      if (g_str_has_prefix (path, DID))
+        return am_test_wire_reply (out, 200, f->doc_override != NULL ? f->doc_override : DOC_JSON);
+    }
+  return am_test_wire_reply (out, 404, "{\"error\":\"NotFound\"}");
+}
+
+static void
+wire_seams_on (Fixture *f)
+{
+  wf_handle_set_dns_txt_resolver (am_test_fake_dns_txt, &f->dns);
+  am_atproto_set_transport_handler_for_test (handle_wire, f);
+}
+
+static AmAtprotoClient *
+wire_client_new (Fixture *f, const gchar *resolver_url)
+{
+  return am_atproto_client_new (f->base, resolver_url, NULL);
+}
+
+static gboolean
+wire_seen (Fixture *f, const gchar *needle)
+{
+  guint i;
+
+  for (i = 0; i < f->seen->len; i++)
+    if (strstr (f->seen->pdata[i], needle) != NULL)
+      return TRUE;
+  return FALSE;
 }
 
 static void
@@ -991,6 +1061,169 @@ test_lasting_statuses_from_the_directory_are_xrpc_errors (Fixture *f, gconstpoin
     }
 }
 
+/* -- handle resolution, through libwolfram's DNS and XRPC seams ----------------- */
+
+static void
+test_handle_both_ways (Fixture *f, gconstpointer unused)
+{
+  AmAtprotoClient *client;
+  AmAtprotoIdentity got = { NULL, NULL, NULL };
+  GError *error = NULL;
+
+  (void) unused;
+  f->dns.status = WF_OK;
+  f->dns.did = DID;
+  f->well_known = DID;
+  wire_seams_on (f);
+  client = wire_client_new (f, "https://public.api.bsky.app");
+  ASSERT_OK (am_atproto_resolve (client, "@alice.test", &got, &error), error);
+  g_assert_cmpstr (got.did, ==, DID);
+  g_assert_cmpstr (got.handle, ==, "alice.test");
+  g_assert_cmpstr (got.pds, ==, "https://pds.test");
+  g_assert_true (wire_seen (f, "/.well-known/atproto-did"));
+  am_atproto_identity_clear (&got);
+  am_atproto_client_free (client);
+}
+
+static void
+test_handle_not_claimed_by_did (Fixture *f, gconstpointer unused)
+{
+  AmAtprotoClient *client;
+  AmAtprotoIdentity got = { NULL, NULL, NULL };
+  GError *error = NULL;
+
+  (void) unused;
+  f->dns.status = WF_OK;
+  f->dns.did = DID;
+  f->doc_override = "{\"id\":\"" DID "\",\"alsoKnownAs\":[\"at://bob.test\"],\"service\":["
+    "{\"id\":\"#atproto_pds\",\"type\":\"AtprotoPersonalDataServer\",\"serviceEndpoint\":\"https://pds.test\"}]}";
+  wire_seams_on (f);
+  client = wire_client_new (f, "https://public.api.bsky.app");
+  g_assert_false (am_atproto_resolve (client, "alice.test", &got, &error));
+  ASSERT_ERROR (error, AM_ERROR_PROFILE);
+  am_atproto_identity_clear (&got);
+  am_atproto_client_free (client);
+}
+
+static void
+test_dns_only_handle_falls_back_to_resolver (Fixture *f, gconstpointer unused)
+{
+  AmAtprotoClient *client;
+  GError *error = NULL;
+  gchar *did;
+
+  (void) unused;
+  f->dns.status = WF_ERR_NOT_FOUND;
+  f->resolver_body = "{\"did\":\"" DID "\"}";
+  wire_seams_on (f);
+  client = wire_client_new (f, "https://public.api.bsky.app");
+  did = am_atproto_resolve_handle (client, "alice.test", &error);
+  g_assert_no_error (error);
+  g_assert_cmpstr (did, ==, DID);
+  g_assert_true (wire_seen (f, "/.well-known/atproto-did"));
+  g_assert_true (wire_seen (f, "/xrpc/com.atproto.identity.resolveHandle?handle=alice.test"));
+  g_free (did);
+  am_atproto_client_free (client);
+}
+
+static void
+test_well_known_with_junk_falls_back (Fixture *f, gconstpointer unused)
+{
+  AmAtprotoClient *client;
+  GError *error = NULL;
+  gchar *did;
+
+  (void) unused;
+  f->dns.status = WF_ERR_NOT_FOUND;
+  f->well_known = "<html>parked domain</html>";
+  f->resolver_body = "{\"did\":\"" DID "\"}";
+  wire_seams_on (f);
+  client = wire_client_new (f, "https://public.api.bsky.app");
+  did = am_atproto_resolve_handle (client, "alice.test", &error);
+  g_assert_no_error (error);
+  g_assert_cmpstr (did, ==, DID);
+  g_assert_true (wire_seen (f, "/.well-known/atproto-did"));
+  g_assert_true (wire_seen (f, "/xrpc/com.atproto.identity.resolveHandle?handle=alice.test"));
+  g_free (did);
+  am_atproto_client_free (client);
+}
+
+static void
+test_resolver_returning_junk (Fixture *f, gconstpointer unused)
+{
+  AmAtprotoClient *client;
+  GError *error = NULL;
+
+  (void) unused;
+  f->dns.status = WF_ERR_NOT_FOUND;
+  f->resolver_body = "{\"did\":\"not-a-did\"}";
+  wire_seams_on (f);
+  client = wire_client_new (f, "https://public.api.bsky.app");
+  g_assert_null (am_atproto_resolve_handle (client, "alice.test", &error));
+  ASSERT_ERROR (error, AM_ERROR_PROFILE);
+  g_assert_true (wire_seen (f, "/xrpc/com.atproto.identity.resolveHandle?handle=alice.test"));
+  am_atproto_client_free (client);
+}
+
+static void
+test_no_resolver_means_well_known_only (Fixture *f, gconstpointer unused)
+{
+  AmAtprotoClient *client;
+  GError *error = NULL;
+
+  (void) unused;
+  wire_seams_on (f);
+  client = wire_client_new (f, NULL);
+  g_assert_null (am_atproto_resolve_handle (client, "alice.test", &error));
+  ASSERT_ERROR (error, AM_ERROR_PROFILE);
+  g_assert_cmpuint (f->seen->len, ==, 1);
+  g_assert_true (wire_seen (f, "/.well-known/atproto-did"));
+  am_atproto_client_free (client);
+}
+
+/* libwolfram's c-ares path maps NXDOMAIN and NODATA to WF_ERR_NOT_FOUND; the DNS TXT
+ * seam supplies that status so no real lookup is made. */
+static void
+test_unknown_host_is_lasting (Fixture *f, gconstpointer unused)
+{
+  AmAtprotoClient *client;
+  GError *error = NULL;
+
+  (void) unused;
+  wire_seams_on (f);
+  client = wire_client_new (f, NULL);
+  g_assert_null (am_atproto_resolve_handle (client, "alice.test", &error));
+  g_assert_error (error, AM_ERROR, AM_ERROR_PROFILE);
+  g_assert_false (am_atproto_error_is_temporary (error));
+  g_clear_error (&error);
+  am_atproto_client_free (client);
+}
+
+/* The DNS TXT seam supplies the statuses libwolfram returns for a temporary DNS
+ * failure (EAI_AGAIN, timeouts): both are temporary network errors in C. */
+static void
+test_offline_kinds_are_temporary (Fixture *f, gconstpointer unused)
+{
+  const wf_status statuses[] = { WF_ERR_NETWORK, WF_ERR_TIMEOUT };
+  guint i;
+
+  (void) unused;
+  wire_seams_on (f);
+  for (i = 0; i < G_N_ELEMENTS (statuses); i++)
+    {
+      AmAtprotoClient *client;
+      GError *error = NULL;
+
+      f->dns.status = statuses[i];
+      client = wire_client_new (f, NULL);
+      g_assert_null (am_atproto_resolve_handle (client, "alice.test", &error));
+      g_assert_error (error, AM_ERROR, AM_ERROR_NETWORK);
+      g_assert_true (am_atproto_error_is_temporary (error));
+      g_clear_error (&error);
+      am_atproto_client_free (client);
+    }
+}
+
 int
 main (int argc, char **argv)
 {
@@ -1031,6 +1264,14 @@ main (int argc, char **argv)
   ADD ("transport/oversized-response-temporary", test_oversized_response_is_temporary);
   ADD ("transport/connection-refused-temporary", test_connection_refused_is_temporary);
   ADD ("transport/lasting-400-and-404-xrpc-error", test_lasting_statuses_from_the_directory_are_xrpc_errors);
+  ADD ("handle/both-ways", test_handle_both_ways);
+  ADD ("handle/not-claimed-by-did", test_handle_not_claimed_by_did);
+  ADD ("handle/dns-only-falls-back-to-resolver", test_dns_only_handle_falls_back_to_resolver);
+  ADD ("handle/well-known-junk-falls-back", test_well_known_with_junk_falls_back);
+  ADD ("handle/resolver-returning-junk", test_resolver_returning_junk);
+  ADD ("handle/no-resolver-is-well-known-only", test_no_resolver_means_well_known_only);
+  ADD ("handle/unknown-host-is-lasting", test_unknown_host_is_lasting);
+  ADD ("handle/offline-kinds-are-temporary", test_offline_kinds_are_temporary);
 #undef ADD
   g_test_add_func ("/atproto/cid/check", test_cid_check);
   g_test_add_func ("/atproto/transport/truncated-body-temporary", test_truncated_body_is_temporary);
