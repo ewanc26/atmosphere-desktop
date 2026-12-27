@@ -2,10 +2,11 @@
 
 Every Python behaviour test in `tests/test_*.py` mapped to the C test that asserts
 the same behaviour. The Python tests were deleted with the Python code in the
-C-only PR, so this map is the record of what they covered and what is left.
-The 13 rows with no C test are accepted as deferred and tracked: 13 handle
-cases in #85 (blocked on ewanc26/wolfram#373). The 6 poller cases in #86 are
-now `added` rows (the poller seam is `src/cli-internal.h`).
+C-only PR, so this map is the record of what they covered and where it lives
+in C. The 13 handle cases once deferred in #85 are covered using libwolfram's
+DNS TXT resolver seam (ewanc26/wolfram#377) and XRPC transport handler seam.
+The 6 poller cases in #86 are `added` rows (the poller seam is
+`src/cli-internal.h`).
 Each row was made by reading the Python test body and the C test body (for the
 C side, the assertions were read in full for the atproto, cli, oauth, wolfram,
 links, post, sync and notify poll, hold and state tests, and checked by grepping
@@ -29,32 +30,33 @@ the Meson test names in `meson.build` (`C oauth`, `C atproto`, and so on).
 
 | Python file | Tests | Covered (existing or added) | Goes with the Python deletion | Deferred |
 |---|---:|---:|---:|---:|
-| `tests/test_atproto.py` | 40 | 30 | 1 | 9 |
-| `tests/test_cli.py` | 14 | 12 | 1 | 1 |
+| `tests/test_atproto.py` | 40 | 39 | 1 | 0 |
+| `tests/test_cli.py` | 14 | 13 | 1 | 0 |
 | `tests/test_desktop.py` | 70 | 70 | 0 | 0 |
 | `tests/test_oauth.py` | 13 | 13 | 0 | 0 |
-| `tests/test_sync.py` | 35 | 33 | 1 | 1 |
+| `tests/test_sync.py` | 35 | 34 | 1 | 0 |
 | `tests/test_wolfram.py` | 14 | 12 | 2 | 0 |
-| **Total** | **186** | **170** | **5** | **11** |
+| **Total** | **186** | **181** | **5** | **0** |
 
-Of the 170 covered rows, 28 are `added:`: 11 from the previous change, 11
+Of the 181 covered rows, 39 are `added:`: 11 from the previous change, 11
 from the change that closed the raw-socket, TLS, directory, nonce, Bearer,
-status text and logout cases, and 6 from the poller seam change (#86). Two more covered rows
-(`/cli/config/legacy-file-is-read` and `/sync/prepare-image/converts-and-scales`)
-extend an existing C test with a new one, and are marked `covered` with the new
-test named.
+status text and logout cases, 6 from the poller seam change (#86), and 11 from
+the handle-resolution change (#85). Three `covered:` rows also name a new C test:
+`/cli/config/legacy-file-is-read` and `/sync/prepare-image/converts-and-scales`
+extend an existing C test, and `/cli/handle/unresolvable-lookup-fails` covers the
+DNS-failure branch alongside `/cli/handle/unresolvable-asks-for-did`.
 
-The 11 deferred rows are all handle cases (tracked in #85).
+No rows remain deferred.
 
-Deferred, by blocker:
+Previously deferred, by blocker:
 
-- **Handle-resolution C ports (open work, #85):** the handle half of resolution
+- **Handle-resolution C ports (done, #85):** the handle half of resolution
   (`resolve`, `resolve_handle`, the resolver fallback, the well-known fallback),
   `resolve_did` with a handle claim, the DNS error kinds, the syntax-failure branch
-  of `unresolvable-asks-for-did`, and the sync handle label. libwolfram now has a
-  DNS TXT resolver seam (ewanc26/wolfram#377), so the two previously skipped CLI
-  cases are covered using that and `wf_xrpc_set_handler`; the remaining Python
-  cases need their deleted tests recovered from history and ported.
+  of `unresolvable-asks-for-did`, and the sync handle label. libwolfram's DNS TXT
+  resolver seam (ewanc26/wolfram#377) and `wf_xrpc_set_handler` on the app's
+  transport (`am_atproto_set_transport_handler_for_test`) answer DNS TXT,
+  `.well-known`, `resolveHandle` and the DID document without any network access.
 - **Raw-socket transport (done):** a truncated body, a drip-fed body and an
   unresponsive server are `AM_FAKE_RAW_*` modes of `am-fake-server`. The app's 60 s
   deadline is a constant, so the drip-feed and unresponsive cases call libwolfram
@@ -79,11 +81,11 @@ Deferred, by blocker:
 | `Parsing.test_pds_must_be_https` | covered: `/atproto/resolve/pds-must-be-https`. The Python-only non-object inputs (`None`, a bare string) are JSON types the C parser never sees |
 | `Parsing.test_cid_check` | covered: `/atproto/cid/check` |
 | `Parsing.test_did_web_with_port` | added: `/atproto/tls/did-web-with-port` (a `did:web` with a port, over TLS to the local fake with a throwaway certificate; the identifier uses `127.0.0.1`, not `localhost`, so no name lookup is needed). The refusal of a `did:web` with a path is `/atproto/resolve/did-web-path-refused-no-request` |
-| `Resolution.test_handle_both_ways` | deferred: handle lookup, libwolfram DNS seam. The DID half is `/atproto/resolve/did-reads-handle-and-pds` |
-| `Resolution.test_handle_not_claimed_by_did` | deferred: the refusal happens on a handle input, which goes through DNS first |
-| `Resolution.test_dns_only_handle_falls_back_to_resolver` | deferred: libwolfram DNS seam |
-| `Resolution.test_well_known_with_junk_falls_back` | deferred: libwolfram well-known lookup, DNS seam |
-| `Resolution.test_resolver_returning_junk` | deferred: the resolver is reached only after the DNS step, DNS seam |
+| `Resolution.test_handle_both_ways` | added: `/atproto/handle/both-ways` (DNS TXT and `.well-known` both give the DID; the DID half is `/atproto/resolve/did-reads-handle-and-pds`) |
+| `Resolution.test_handle_not_claimed_by_did` | added: `/atproto/handle/not-claimed-by-did` |
+| `Resolution.test_dns_only_handle_falls_back_to_resolver` | added: `/atproto/handle/dns-only-falls-back-to-resolver` |
+| `Resolution.test_well_known_with_junk_falls_back` | added: `/atproto/handle/well-known-junk-falls-back` |
+| `Resolution.test_resolver_returning_junk` | added: `/atproto/handle/resolver-returning-junk` |
 | `Resolution.test_tombstoned_did` | covered: `/atproto/resolve/tombstoned-did-is-lasting` |
 | `Resolution.test_doc_id_mismatch` | covered: `/atproto/resolve/doc-id-mismatch-refused` |
 | `Resolution.test_invalid_input` | covered: `/atproto/resolve/invalid-input-no-request` |
@@ -97,8 +99,8 @@ Deferred, by blocker:
 | `Profiles.test_other_errors_are_lasting` | covered: `/atproto/profile/other-errors-lasting` |
 | `Profiles.test_avatar_must_match_cid` | covered: `/atproto/avatar/must-match-cid` |
 | `Profiles.test_avatar_from_deactivated_repo` | covered: `/atproto/avatar/deactivated-repo-inactive` |
-| `Options.test_empty_resolver_disables_fallback` | deferred: observable only through a handle lookup (DNS seam). `cli.c` picks the resolver with the same rule |
-| `Options.test_no_resolver_means_well_known_only` | deferred: handle lookup, DNS seam |
+| `Options.test_empty_resolver_disables_fallback` | added: `/cli/handle/empty-resolver-disables-fallback` (an empty `resolver_url` sends no `resolveHandle` request; the default does) |
+| `Options.test_no_resolver_means_well_known_only` | added: `/atproto/handle/no-resolver-is-well-known-only` |
 | `Transport.test_ok` | covered: `/atproto/profile/fields` (the success path of the same request) |
 | `Transport.test_temporary_statuses` | added: `/atproto/transport/temporary-statuses` (408, 429, 500, 502, 503, 504, and a 502 with an HTML page) |
 | `Transport.test_lasting_statuses_carry_xrpc_error` | added: 401, 403 and 410 are `/atproto/transport/lasting-statuses-keep-xrpc-error`; 400 and 404 are `/atproto/transport/lasting-400-and-404-xrpc-error`, reached through a DID lookup, the one call that passes a refusal to the caller (a profile reads 400 and 404 as "no record"). C keeps the status, not the XRPC error name, for a DID lookup |
@@ -111,8 +113,8 @@ Deferred, by blocker:
 | `Transport.test_post_sends_json_and_bearer` | added: `/session/call/procedure-sends-json-and-bearer` (in `tests/c/test_session.c`: a procedure call with a JSON body carries `Authorization: Bearer` and `Content-Type: application/json`) |
 | `Transport.test_empty_procedure_posts_an_empty_object` | goes with the Python deletion: `json_request(data=b"")` is the Python transport helper. The C POST path always has a body (`am_call_body_json`); an empty-body POST has no caller in C |
 | `Transport.test_dpop_nonce_is_reported_on_errors` | added: `/oauth/call/nonce-on-error-is-kept`. The test uses a 403, which is returned to the caller; libwolfram retries a 401 that carries a nonce, so the 401 case would succeed on retry instead of returning the error. The next proof carries the nonce from the error reply |
-| `ErrorClasses.test_unknown_host_is_lasting` | deferred: DNS (`getaddrinfo`) classification, DNS seam |
-| `ErrorClasses.test_offline_kinds_are_temporary` | deferred: the DNS kinds need a DNS seam. Connection refused is covered by `/atproto/transport/connection-refused-temporary` |
+| `ErrorClasses.test_unknown_host_is_lasting` | added: `/atproto/handle/unknown-host-is-lasting` (the DNS TXT seam returns `WF_ERR_NOT_FOUND`, as libwolfram's c-ares path does for NXDOMAIN and NODATA) |
+| `ErrorClasses.test_offline_kinds_are_temporary` | added: `/atproto/handle/offline-kinds-are-temporary` (the DNS TXT seam returns `WF_ERR_NETWORK` and `WF_ERR_TIMEOUT`; connection refused is `/atproto/transport/connection-refused-temporary`) |
 | `ErrorClasses.test_tls_failure_is_lasting` | added: `/atproto/tls/failure-is-lasting` (server certificate not trusted by the client; `AM_ERROR_PROFILE`, not temporary, and no request reaches the fake) |
 | `ErrorClasses.test_status_errors` | added: 404 is `/atproto/transport/lasting-400-and-404-xrpc-error`. 503 and 403 are covered (`/atproto/transport/temporary-statuses`, `/atproto/profile/other-errors-lasting`) |
 
@@ -123,7 +125,7 @@ Deferred, by blocker:
 | `RequiresWolfram.test_missing_library_is_a_clear_config_error` | goes with the Python deletion: the absence probe. libwolfram is a build-time dependency in Meson, so the C binary cannot start without it |
 | `SetCommand.test_did_needs_no_handle_lookup` | added: `/cli/set/did-needs-no-handle-lookup` (a local PLC fake; one request, for the DID document) |
 | `SetCommand.test_handle_is_resolved_when_possible` | covered: `/cli/handle/is-resolved-when-possible` (libwolfram's DNS TXT resolver and `.well-known` transport seams, with the DID document answered for a local PLC fake) |
-| `SetCommand.test_unresolvable_handle_asks_for_did` | deferred: the syntax refusal is covered (`/cli/handle/unresolvable-asks-for-did`). The branch for a DNS failure still needs a C port |
+| `SetCommand.test_unresolvable_handle_asks_for_did` | covered: `/cli/handle/unresolvable-asks-for-did` (syntax refusal) and `/cli/handle/unresolvable-lookup-fails` (DNS not found, `.well-known` 404 and resolver 404; the DID prompt and no config written) |
 | `SetCommand.test_handle_lookup_offline_is_temporary` | covered: `/cli/handle/lookup-offline-is-temporary` (both lookup seams report `WF_ERR_NETWORK`, no resolver fallback, `EX_TEMPFAIL` and no DID saved) |
 | `SetCommand.test_legacy_config_is_still_used` | covered: `/cli/config/path` (the legacy path) and added `/cli/config/legacy-file-is-read` (the value is read) |
 | `SetCommand.test_malformed_did` | covered: `/cli/set/refuses-unsupported-did` (`did:key:`, `did:plc:` and `did:plc:short`, with no request) |
@@ -237,7 +239,7 @@ Deferred, by blocker:
 | `NormalSync.test_first_sync_sets_name_picture_and_face` | covered: `/sync/first-sync` |
 | `NormalSync.test_second_sync_is_a_no_op` | covered: `/sync/second-sync-is-a-no-op` |
 | `NormalSync.test_new_avatar_cid_replaces_picture` | covered: `/sync/new-avatar-replaces-picture` |
-| `NormalSync.test_renamed_handle_is_only_a_label` | deferred: the handle label is verified by `am_atproto_verified_handle`, which resolves the claimed handle through libwolfram DNS (DNS seam) |
+| `NormalSync.test_renamed_handle_is_only_a_label` | added: `/sync/renamed-handle-is-only-a-label` (the DID document's new `alsoKnownAs` handle resolves through the DNS TXT and `.well-known` seams; state and result carry the label with no AccountsService writes) |
 | `NormalSync.test_pds_migration_is_followed` | covered: `/sync/pds-migration-followed` |
 | `NormalSync.test_dry_run_writes_nothing` | covered: `/sync/dry-run-writes-nothing`, `/sync/dry-run-calls-no-setter` |
 | `NormalSync.test_switching_account_starts_afresh` | covered: `/sync/switching-account-starts-afresh` |

@@ -200,22 +200,24 @@ The `cli`, the launcher and the systemd units are ported last, in E.
   of `wolfram.py`: the ctypes wrappers, the absence probe (`available`,
   `unavailable_reason`) and `tests/test_wolfram.py`.
 - Test map: `docs/c-port-test-map.md` maps every Python test in `tests/test_*.py`
-  to its C test, to a deferred item, or to the Python deletion. The deferred
-  items block deleting the Python tests that they name: the libwolfram DNS seam,
-  the `cli.c` poller and daemon wiring (which have no test seam), and the
-  raw-socket and TLS fakes.
+  to its C test or to the Python deletion. No rows are deferred: the DNS seam,
+  the `cli.c` poller and daemon wiring, and the raw-socket and TLS fakes all have
+  C tests now.
 - Group B, `xrpc`: `am_xrpc_error_fields` is not ported, because nothing in C
   calls it. `src/atproto.c` reads the error envelope with libwolfram's
   `wf_xrpc_error`, and `tests/c/test_xrpc.c` pins that model at the pinned SHA.
   Going with the deletion of `xrpc.py`: its `_error_fields` and the Python
   Transport tests in `tests/test_atproto.py`.
-- Tests for the handle path in `cli`: `tests/c/test_cli.c` covers the refusal of
-  an unresolvable handle (an invalid one, which never reaches DNS). The two cases
-  that need a DNS answer (a resolved handle, and an offline lookup) were deferred
-  until libwolfram gained a DNS TXT resolver seam and an XRPC handler seam; they
-  are now covered as `/cli/handle/is-resolved-when-possible` and
-  `/cli/handle/lookup-offline-is-temporary`. The rest of the 13 handle cases remain
-  deferred in `docs/c-port-test-map.md` (#85).
+- Tests for the handle path: `tests/c/test_cli.c` covers a resolved handle
+  (`/cli/handle/is-resolved-when-possible`), an offline lookup
+  (`/cli/handle/lookup-offline-is-temporary`), a handle that resolves to nothing
+  (`/cli/handle/unresolvable-lookup-fails`) and the empty/default resolver setting
+  (`/cli/handle/empty-resolver-disables-fallback`). `tests/c/test_atproto.c` covers
+  the `Resolution`, `Options` and `ErrorClasses` handle cases under
+  `/atproto/handle/*`, and `tests/c/test_sync.c` covers the renamed handle label as
+  `/sync/renamed-handle-is-only-a-label`. All 13 handle cases from #85 are covered
+  through libwolfram's DNS TXT resolver seam and `wf_xrpc_set_handler` on the app's
+  transport, with no real DNS or HTTP; see `docs/c-port-test-map.md`.
 - Every other module: not started.
 
 ## Landing and testing
